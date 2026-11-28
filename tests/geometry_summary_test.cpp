@@ -662,11 +662,17 @@ void test_every_example() {
     }
     const double fraction =
         measure / static_cast<double>(result.domain_box.measure());
+    // The placing generators propose once per attempt; dense_periodic
+    // counts relaxation sweeps as attempts and proposes what it places.
+    const bool relaxes = config.contains("generator") &&
+                         config["generator"].value("type", "") == "dense_periodic";
+    const std::size_t proposals_expected =
+        relaxes ? from_inputs : result.report.attempts;
     const bool ok =
         s["n_inclusions"] == primaries && placed == from_inputs &&
         near(s["volume_fraction"]["shapes"], fraction, 1e-9) &&
         (from_inputs == 0 ||
-         (proposed == result.report.attempts &&
+         (proposed == proposals_expected &&
           (from_inputs < primaries || near(of_inputs, fraction, 1e-9)))) &&
         (config.contains("shapes") ? s["inputs"].size() == config["shapes"].size()
                                    : s["inputs"].empty());

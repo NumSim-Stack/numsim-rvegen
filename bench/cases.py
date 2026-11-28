@@ -36,10 +36,17 @@ def _case(name, family, size, work, config, files=None, large=False,
             "requires": requires}
 
 
+def _generator(name):
+    # dense_periodic relaxes instead of attempting placements.
+    if name == "dense_periodic":
+        return {"type": name}
+    return {"type": name, "max_attempts": ATTEMPTS}
+
+
 def circles(n, fill, generator="periodic", gap=0.0, post=()):
     """About n circles filling `fill` of the unit square."""
     r = math.sqrt(fill / (math.pi * n))
-    gen = {"type": generator, "max_attempts": ATTEMPTS}
+    gen = _generator(generator)
     if gap:
         gen["min_gap"] = gap * r
     return {
@@ -66,7 +73,7 @@ def spheres(n, fill, generator="periodic", post=()):
         "shapes": [{"type": "sphere_input", "pos_x_dist": "pos",
                     "pos_y_dist": "pos", "pos_z_dist": "pos",
                     "radius_dist": "radius"}],
-        "generator": {"type": generator, "max_attempts": ATTEMPTS},
+        "generator": _generator(generator),
         "termination": {"type": "volume_fraction", "target_fraction": fill},
         "postprocess": list(post),
     }
@@ -257,6 +264,14 @@ def cases():
     for n in (10_000, 100_000):
         add(f"mixed_3d_{n}", "spheres + boxes, 15 %", n, "attempts",
             mixed_3d(n))
+    # Dense packings: relaxation sweeps, not attempts; no scaling check (the
+    # number of sweeps is a property of the filling, not of the size).
+    for n in (1_000, 10_000, 100_000):
+        add(f"circles_dense_{n}", "circles, dense_periodic, 65 %", n, None,
+            circles(n, 0.65, generator="dense_periodic"), large=n > 10_000)
+    for n in (1_000, 10_000, 100_000):
+        add(f"spheres_dense_{n}", "spheres, dense_periodic, 55 %", n, None,
+            spheres(n, 0.55, generator="dense_periodic"), large=n > 10_000)
     for n in (100, 400):
         add(f"fibres_{n}", "straight fibres, 5 %", n, "attempts",
             fibres(n, 0.05))

@@ -130,6 +130,7 @@
 #include "generators/rve_generator_base.h"
 #include "generators/only_inside_generator.h"
 #include "generators/periodic_generator.h"
+#include "generators/dense_periodic_generator.h"
 #include "generators/random_generator.h"
 #include "generators/voronoi_generator_2d.h"
 #include "generators/voronoi_generator_3d.h"

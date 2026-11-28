@@ -54,6 +54,14 @@ rvegen 0.1.0, 2026-11-28, AMD Ryzen 7 PRO 6850U with Radeon Graphics (16 logical
 | **spheres + boxes, 15 %** | | | | | |
 | `mixed_3d_10000` | 10 000 | 11 563 | 27 668 | 0.033 | 1.18 |
 | `mixed_3d_100000` | 100 000 | 110 601 | 277 192 | 0.719 | 2.60 |
+| **circles, dense_periodic, 65 %** | | | | | |
+| `circles_dense_1000` | 1 000 | 1 047 | 278 | 0.042 |  |
+| `circles_dense_10000` | 10 000 | 10 031 | 452 | 0.842 |  |
+| `circles_dense_100000` | 100 000 | 99 192 | 710 | 16.3 |  |
+| **spheres, dense_periodic, 55 %** | | | | | |
+| `spheres_dense_1000` | 1 000 | 1 268 | 363 | 0.190 |  |
+| `spheres_dense_10000` | 10 000 | 11 018 | 449 | 2.831 |  |
+| `spheres_dense_100000` | 100 000 | 102 561 | 537 | 42.6 |  |
 | **straight fibres, 5 %** | | | | | |
 | `fibres_100` | 100 | 100 | 1 664 | 0.003 | 1.99 |
 | `fibres_400` | 400 | 400 | 41 306 | 0.043 | 1.04 |

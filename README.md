@@ -149,7 +149,7 @@ CTest check fails if this list drifts from the registries):
 - **distributions (`distributions`)**: `constant`, `normal`, `oriented_uniform`, `uniform_real`, `von_mises`, `von_mises_a2`
 - **direction distributions (`direction_distributions`)**: `bingham`, `bingham_a2`
 - **shapes (`shapes`)**: `box_input`, `circle_input`, `ellipse_input`, `mesh_inclusion_input`, `polyline_tube_directional_input`, `polyline_tube_input`, `polyline_tube_oriented_input`, `rectangle_input`, `sphere_input`
-- **generators (`generator`)**: `only_inside`, `periodic`, `random`, `tow_weave`, `voronoi_2d`, `voronoi_3d`, `weave`
+- **generators (`generator`)**: `dense_periodic`, `only_inside`, `periodic`, `random`, `tow_weave`, `voronoi_2d`, `voronoi_3d`, `weave`
 - **terminations (`termination`)**: `number_of_inclusions`, `until_full`, `volume_fraction`
 - **post-processes (`postprocess`)**: `geometry_summary`, `gmsh_geo`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
 <!-- END list-types -->
@@ -261,6 +261,46 @@ proposed sizes are kept per input, spread evenly over the run: the
 statistics under `proposed` are over every `proposed_stride`-th proposal,
 so their `count` and histogram are those of the kept sample (compare the
 two histograms as shares, not as counts).
+
+### Dense packings: `dense_periodic`
+
+The placing generators add one inclusion at a time and reject it when it
+overlaps. That jams at about 55 % area for equal discs and 38 % volume
+for equal spheres. `dense_periodic` draws all inclusions first, overlaps
+and all, and then pushes every pair that is too close apart until none
+is, moving through the periodic faces:
+
+```json
+"generator":   {"type": "dense_periodic"},
+"termination": {"type": "volume_fraction", "target_fraction": 0.65}
+```
+
+- Circles in a 2D box, spheres in a 3D box; other shapes are refused (use
+  `periodic`). The packing is periodic. `min_gap` and `min_gap_relative`
+  are kept as by `periodic`; `wall_gap` is not supported.
+- Every drawn inclusion is kept, so the sizes are exactly the requested
+  distribution. (Placement with rejection favours small inclusions at high
+  filling; `geometry_summary` shows that difference.)
+- Reach: a few percent below random close packing. Equal discs 0.84 in
+  3 s, equal spheres 0.63 in a minute for a thousand inclusions; 0.65 and
+  0.55 take 0.05 s and 0.2 s. `max_iterations` (default 200000 sweeps)
+  bounds the work: beyond it the inclusions with the most conflicts are
+  taken out until the rest comes apart, and the run reports the fraction
+  it reached as a missed target.
+- No artificial order: inclusions start at random positions and move only
+  as far as needed. For `examples/dense_discs.json` (998 equal discs at
+  0.65) the statistics post-process gives g(r) with a contact peak of 3.9
+  at one diameter, a minimum of 0.6 at 1.5, a second peak of 1.9 at 2
+  diameters without the crystal's peak at √3, and 1.00 ± 0.02 beyond 5
+  diameters; S2(r) falls from 0.65 to φ² = 0.423 within one diameter.
+  Equal discs pushed far above 0.7 do form hexagonal patches, as real
+  discs do; a spread of sizes prevents it.
+- The report's "attempts" are relaxation sweeps. The relaxed positions
+  are plain arithmetic on the seeded draw: the same on every platform
+  that does not contract `a*b+c` into one instruction.
+
+Timings for 10^3 to 10^5 inclusions are in
+[docs/performance.md](docs/performance.md).
 
 ### Statistics: the two-point probability S2
 
@@ -375,6 +415,8 @@ points:
   orientation tensor.
 - `examples/twill_weave.json`, `examples/satin_weave.json`: weave patterns,
   warp and weft as separate phases.
+- `examples/dense_discs.json`, `examples/dense_spheres.json`: packings at
+  65 % area and 55 % volume, beyond what placement reaches.
 - `examples/voronoi_2d_gmsh.json`: polycrystal as a conforming gmsh geometry,
   one physical group per grain.
 - `examples/voronoi_3d_periodic_gmsh.json`: periodic polycrystal for gmsh:
