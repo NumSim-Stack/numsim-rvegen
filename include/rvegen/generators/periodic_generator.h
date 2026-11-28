@@ -94,10 +94,12 @@ public:
         return accepted;
       }
       ++attempts;
+      const std::size_t drawn_from = input_idx;
       auto& input = *inputs[input_idx];
       input_idx = (input_idx + 1) % inputs.size();
 
       auto primary = input.new_shape();
+      this->note_proposal(drawn_from, *primary);
       // The inclusion is the same wherever its centre is drawn modulo the
       // box, so store it at its image inside [0, L). The copies below
       // reach one lattice step: without this a centre drawn more than a

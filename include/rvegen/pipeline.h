@@ -139,6 +139,21 @@ struct target_not_reached : std::runtime_error {
           {"target_reached", !r.target_missed()}};
 }
 
+// What every entry of "shapes" proposed (generation_report::proposals), for
+// the run info: [{"proposed", "stride", "sizes", "oriented", "axis_sum"}].
+[[nodiscard]] inline nlohmann::json
+proposals_to_json(generation_report const& r) {
+  nlohmann::json out = nlohmann::json::array();
+  for (auto const& p : r.proposals) {
+    out.push_back({{"proposed", p.proposed},
+                   {"stride", p.stride},
+                   {"sizes", p.sizes},
+                   {"oriented", p.oriented},
+                   {"axis_sum", p.axis_sum}});
+  }
+  return out;
+}
+
 struct pipeline_result {
   using shape_vector = rve_generator_base<double>::shape_vector;
 
@@ -767,6 +782,7 @@ inline void run_post_processes(nlohmann::json const& config,
   result.pending_post_processes.clear();
   result.run_info = {{"seed", result.seed},
                      {"report", report_to_json(result.report)},
+                     {"proposals", proposals_to_json(result.report)},
                      {"config", config}};
   std::size_t n = 0;
   for (auto const& spec : config.at("postprocess")) {

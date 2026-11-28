@@ -90,6 +90,13 @@ public:
     return this->extent[0] * this->extent[1] * std::numbers::pi_v<T>;
   }
   [[nodiscard]] int dimension() const noexcept override { return 2; }
+  // The longer of the two semi-axes; none for a circle-like ellipse.
+  [[nodiscard]] std::optional<std::array<T, 3>>
+  orientation_axis() const override {
+    if (this->extent[0] == this->extent[1]) return std::nullopt;
+    auto const& a = this->axis[this->extent[0] > this->extent[1] ? 0 : 1];
+    return std::array<T, 3>{a[0], a[1], T{0}};
+  }
   [[nodiscard]] T volume() const override { return T{0}; }
 
   [[nodiscard]] std::array<T, 3> max_expansion() const override {
