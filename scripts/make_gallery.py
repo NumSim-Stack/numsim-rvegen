@@ -565,7 +565,10 @@ def mesh_problem(elements, names, is_3d: bool) -> str | None:
     empty = sorted(name for tag, name in groups.items() if tag not in used)
     if empty:
         return "physical group(s) without elements: " + ", ".join(empty)
-    if groups and not any(n.lower() == "matrix" for n in groups.values()):
+    # A polycrystal has grains and no matrix.
+    polycrystal = any(n.startswith("grain_") for n in groups.values())
+    if groups and not polycrystal and not any(
+            n.lower() == "matrix" for n in groups.values()):
         return "no matrix physical group"
     return None
 

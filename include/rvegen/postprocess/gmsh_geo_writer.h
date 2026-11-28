@@ -102,7 +102,19 @@ namespace rvegen {
 // surfaces exactly (no boolean operations, no tolerance games inside
 // gmsh). Physical groups: "grain_<i>" (tag i+1, i = index in the shape
 // list) per cell and "boundary" (tag N+1) for the outer faces / curves.
-// Mixing cells with other shapes, or combining with periodic, is rejected.
+// Mixing cells with other shapes is rejected.
+//
+// Periodic tessellations (periodic = true, #124): the cells of a periodic
+// generator stick out of the box and come with translated copies. Every
+// cell and copy is cut to the box, so a grain becomes up to 4 (2D) or 8
+// (3D) pieces that together tile it; "grain_<i>" holds all pieces of
+// grain i (its "grain_id"). Vertices within the merge tolerance of a wall
+// are put on the wall first, so a cell that leaves the box by less than
+// that is not cut and no sliver is made on the other side. The points on
+// a high wall are created as translates of those on the low wall, which
+// makes the two partitions identical; each boundary face (curve) on a low
+// wall is then tied to its translate with `Periodic Surface` (`Curve`).
+// Cells that are not a periodic tessellation of the box are rejected.
 // Coordinates are written box-relative with Mesh.ScalingFactor = L like
 // the inclusion path (see step 0), so the merge tolerance and gmsh's own
 // tolerances do not depend on the absolute size. Unsupported: seeds on a
@@ -584,7 +596,9 @@ private:
                               Topo const& topo,
                               domain<value_type> const& box,
                               char const* what) {
-    for (std::size_t axis = 0; axis < 3; ++axis) {
+    // The axes of the box only: in 2D every point has z = 0, which is not
+    // a wall.
+    for (std::size_t axis = 0; axis < (box.is_3d() ? 3u : 2u); ++axis) {
       for (value_type wall : {value_type{0}, box[axis]}) {
         bool all = true;
         for (auto v : verts) {
@@ -598,7 +612,8 @@ private:
         std::string{"gmsh_geo_writer: tessellation is not watertight: a "} +
         what + " near (" + raw_num(p[0]) + ", " + raw_num(p[1]) + ", " + raw_num(p[2]) +
         ") belongs to one cell only and is not on the domain boundary "
-        "(missing or mismatching neighbour cell)"};
+        "(missing or mismatching neighbour cell; the cells of a periodic "
+        "tessellation need \"periodic\": true on this writer)"};
   }
 
   using ring3 = std::vector<std::array<value_type, 3>>;
