@@ -88,10 +88,12 @@ public:
         return accepted;
       }
       ++attempts;
+      const std::size_t drawn_from = input_idx;
       auto& input = *inputs[input_idx];
       input_idx = (input_idx + 1) % inputs.size();
 
       auto candidate = input.new_shape();
+      this->note_proposal(drawn_from, *candidate);
       candidate->make_bounding_box();
       auto const* cand_bb = candidate->bounding_box();
       if (cand_bb == nullptr) continue;

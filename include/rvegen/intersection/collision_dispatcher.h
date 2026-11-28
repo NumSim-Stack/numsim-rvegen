@@ -122,6 +122,14 @@ public:
 
     [[nodiscard]] bool has_inner() const noexcept { return _row != nullptr; }
 
+    // true: the gap of this pair is tested exactly; false: by the bounding
+    // boxes (a pair without a registered gap test).
+    [[nodiscard]] bool has_gap_test(shape_base<T> const& b) const noexcept {
+      if (!_gap_row) return false;
+      const auto rhs = static_cast<std::size_t>(b.shape_id());
+      return rhs < _gap_row->size() && (*_gap_row)[rhs] != nullptr;
+    }
+
   private:
     row_t const* _row{nullptr};
     gap_row_t const* _gap_row{nullptr};

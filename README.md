@@ -151,7 +151,7 @@ CTest check fails if this list drifts from the registries):
 - **shapes (`shapes`)**: `box_input`, `circle_input`, `ellipse_input`, `mesh_inclusion_input`, `polyline_tube_directional_input`, `polyline_tube_input`, `polyline_tube_oriented_input`, `rectangle_input`, `sphere_input`
 - **generators (`generator`)**: `only_inside`, `periodic`, `random`, `tow_weave`, `voronoi_2d`, `voronoi_3d`, `weave`
 - **terminations (`termination`)**: `number_of_inclusions`, `until_full`, `volume_fraction`
-- **post-processes (`postprocess`)**: `gmsh_geo`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
+- **post-processes (`postprocess`)**: `geometry_summary`, `gmsh_geo`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
 <!-- END list-types -->
 
 Common parameters (each type's full schema, with ranges and descriptions, is
@@ -184,6 +184,7 @@ declared by its static `parameters()` method):
 |                 | `three_js`                 | `output_path` (HTML viewer; loads three.js from unpkg.com, so the page needs network access) |
 |                 | `statistics`               | `output_path` (CSV), `nx`, `ny`, `nz` (3D), `nbins`; optional `periodic`, `phase_correlations`: exact two-point probability S2, radial and along each axis, per phase; radial distribution g(r) |
 |                 | `run_summary`              | `output_path` (JSON): rvegen version, seed, the config, the generation report, shape count and volume fraction |
+|                 | `geometry_summary`         | `output_path` (JSON), `nx`, `ny`, `nz` (optional, voxel volume fractions), `histogram_bins`, `max_gap_shapes`: achieved against requested, see below |
 
 The cross-references in shape inputs (e.g. `"pos_x_dist": "uniform_x"`) refer
 to keys in the `distributions` block. The orchestrator builds distributions
@@ -222,6 +223,44 @@ to one without the keys. A gap lowers the densest packing a generator can
 reach, so a `volume_fraction` target may need more `max_attempts` or become
 unreachable; the report says which. `examples/periodic_min_gap.json` is a
 periodic pack with `min_gap` and `wall_gap` set to the mesh size.
+
+### Achieved against requested: `geometry_summary`
+
+`{"type": "geometry_summary", "output_path": "summary.json"}` writes what
+the run placed next to what was asked for, as one JSON file:
+
+- `inputs`: per entry of `shapes` the number placed and proposed, the
+  acceptance, the volume fraction, and the sizes `placed` next to the sizes
+  `proposed` (mean, std, min, max, quantiles p05 to p95 and a histogram on
+  shared edges). Proposed is every candidate the generator drew, placed or
+  not. Placement turns large candidates down more often than small ones once
+  the box fills up, so the placed sizes fall below the requested
+  distribution; this is where that shows. For shapes with a long axis
+  (tubes, ellipses) `orientation` holds the second-order orientation tensor
+  `a2`, placed and proposed.
+- `phases`: per phase the count, the volume fraction from the shape sizes,
+  the voxel volume fraction (with `nx`, `ny`[, `nz`]) and the sizes.
+- `gap`: the smallest distance between two surfaces and the statistics of
+  the distance to the nearest neighbour, periodic copies included. Left out
+  above `max_gap_shapes` inclusions (default 20000). A gap is found to
+  1e-9 of the box diagonal, so shapes closer than that read as (almost)
+  touching. The cost depends on the shapes: 20000 circles or spheres take
+  a fraction of a second, a pair with an ellipse about a millisecond (3000
+  ellipses: 5 to 10 s), weaves and mesh inclusions tens of milliseconds
+  per shape; lower `max_gap_shapes` to leave the gaps out. `exact` is false
+  when a pair without a distance test was measured by its bounding boxes.
+- `grains`: for polycrystals the grain sizes and the faces (2D: sides) per
+  grain. In a non-periodic 3D tessellation and for pieces cut by the box the
+  numbers describe the pieces.
+- `volume_fraction`, `n_inclusions`, `seed`, `report`, `rvegen_version`.
+
+Sizes are equivalent diameters: the diameter of the circle (2D) or sphere
+(3D) with the shape's area or volume. A number that does not exist (the
+mean of no shapes) is `null`. Periodic copies are counted once. Up to 8192
+proposed sizes are kept per input, spread evenly over the run: the
+statistics under `proposed` are over every `proposed_stride`-th proposal,
+so their `count` and histogram are those of the kept sample (compare the
+two histograms as shares, not as counts).
 
 ### Statistics: the two-point probability S2
 
