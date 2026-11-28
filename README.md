@@ -246,7 +246,7 @@ the run placed next to what was asked for, as one JSON file:
   1e-9 of the box diagonal, so shapes closer than that read as (almost)
   touching. The cost depends on the shapes: 20000 circles or spheres take
   a fraction of a second, a pair with an ellipse about a millisecond (3000
-  ellipses: about 10 s), weaves and mesh inclusions tens of milliseconds
+  ellipses: 5 to 10 s), weaves and mesh inclusions tens of milliseconds
   per shape; lower `max_gap_shapes` to leave the gaps out. `exact` is false
   when a pair without a distance test was measured by its bounding boxes.
 - `grains`: for polycrystals the grain sizes and the faces (2D: sides) per
