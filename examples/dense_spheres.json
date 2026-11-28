@@ -1,0 +1,18 @@
+{
+  "_comment": "Dense periodic packing of spheres with a size distribution: 55 % volume (placing one sphere at a time stops below 40 %), a gap of 2 % of the smaller diameter between any two. Every drawn sphere is kept, so the sizes are exactly the requested distribution.",
+  "domain_box": [1.0, 1.0, 1.0],
+  "seed": 5,
+  "distributions": {
+    "any": {"type": "uniform_real", "a": 0.0, "b": 1.0},
+    "radius": {"type": "uniform_real", "a": 0.05, "b": 0.09}
+  },
+  "shapes": [
+    {"type": "sphere_input", "pos_x_dist": "any", "pos_y_dist": "any", "pos_z_dist": "any", "radius_dist": "radius"}
+  ],
+  "generator": {"type": "dense_periodic", "min_gap_relative": 0.02},
+  "termination": {"type": "volume_fraction", "target_fraction": 0.55},
+  "postprocess": [
+    {"type": "voxel", "nx": 96, "ny": 96, "nz": 96, "output_path": "dense_spheres.vox"},
+    {"type": "three_js", "output_path": "dense_spheres.html"}
+  ]
+}
