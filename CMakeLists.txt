@@ -534,6 +534,16 @@ add_test(NAME generation_report_test COMMAND rvegen_generation_report_test)
 set_tests_properties(generation_report_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+# Per-grain crystal orientations (#114): Bunge angles and quaternions,
+# cubic disorientation against a search over the 24 rotations, 600 random
+# grains against the Mackenzie distribution, fibre textures, orientation
+# files, the table's ids against the voxel grid, VTK cell data.
+add_executable(rvegen_crystal_orientation_test tests/crystal_orientation_test.cpp)
+target_link_libraries(rvegen_crystal_orientation_test PRIVATE rvegen_lib)
+add_test(NAME crystal_orientation_test COMMAND rvegen_crystal_orientation_test)
+set_tests_properties(crystal_orientation_test PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
 # Achieved against requested (#128): sizes placed and proposed per input,
 # orientation tensors, surface gaps, phases and grains, against independent
 # calculations; valid JSON for 0, 1 and many inclusions; every example.

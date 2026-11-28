@@ -39,7 +39,9 @@ jobs:
             build_type: Release
             cxx_flags: ""
             full: true
-            timeout: 30
+            # Two full builds, both test runs, the benchmarks and the wheel:
+            # 22 to 30 minutes on a hosted runner.
+            timeout: 45
           # Debug keeps assertions and the dynamic_cast checks in
           # collision_dispatcher::dispatch alive, and ASan + UBSan flag the
           # UB class behind #75 (uniform_real a > b) and #80 (PLY
