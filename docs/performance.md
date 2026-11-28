@@ -54,6 +54,14 @@ rvegen 0.1.0, 2026-11-28, AMD Ryzen 7 PRO 6850U with Radeon Graphics (16 logical
 | **spheres + boxes, 15 %** | | | | | |
 | `mixed_3d_10000` | 10 000 | 11 563 | 27 668 | 0.033 | 1.18 |
 | `mixed_3d_100000` | 100 000 | 110 601 | 277 192 | 0.719 | 2.60 |
+| **circles, dense_periodic, 65 %** | | | | | |
+| `circles_dense_1000` | 1 000 | 1 047 | 278 | 0.042 |  |
+| `circles_dense_10000` | 10 000 | 10 031 | 452 | 0.842 |  |
+| `circles_dense_100000` | 100 000 | 99 192 | 710 | 16.3 |  |
+| **spheres, dense_periodic, 55 %** | | | | | |
+| `spheres_dense_1000` | 1 000 | 1 268 | 363 | 0.190 |  |
+| `spheres_dense_10000` | 10 000 | 11 018 | 449 | 2.831 |  |
+| `spheres_dense_50000` | 50 000 | 52 139 | 480 | 16.5 |  |
 | **straight fibres, 5 %** | | | | | |
 | `fibres_100` | 100 | 100 | 1 664 | 0.003 | 1.99 |
 | `fibres_400` | 400 | 400 | 41 306 | 0.043 | 1.04 |
@@ -198,4 +206,11 @@ dynamic types of two shapes; it documents why the dispatcher is a table.
 - Two mesh inclusions that nearly touch: 0.1 to 0.8 ms per test.
 - Dense packings: the attempts grow steeply towards the densest fill a
   random sequential placement reaches; `max_attempts` is the bound.
+- `dense_periodic` asked for more than it can relax (equal discs above
+  0.85, equal spheres above 0.63): it uses all of `max_iterations`, takes
+  inclusions out and uses up to as many sweeps again. A thousand discs
+  asked for 0.95 take a minute at the default 200 000 and end at 0.81;
+  lower `max_iterations` for a quick answer. The sweeps of a packing that
+  can be relaxed grow slowly with the count (280 to 710 from a thousand to
+  100 000 discs), so the time grows a little faster than the count.
 - A voxel grid of 256^3 adds 0.6 s to a run whatever is in it.
