@@ -40,10 +40,16 @@
 // The voxelization costs O(nx·ny·nz · shapes) is_inside calls (128³ ≈
 // 2.1 M voxels), so `nz` has no default: a 3D domain without it throws
 // from run(), making the user pick the z resolution and therefore the
-// cost. The FFTs need 16 bytes per voxel and stored phase; a box that is
-// not periodic is padded to about 1.5 times the voxels per axis.
+// cost. The FFTs need 8 bytes per voxel and phase plus 24 per voxel, and
+// their time grows with the square of the number of phases; a box that is
+// not periodic is padded to about 1.5 times the voxels per axis. A run
+// that would need more than "max_memory_gb" (default 8) is refused before
+// it starts.
 
 #include <algorithm>
+#include <cstdint>
+#include <locale>
+#include <limits>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -83,7 +89,8 @@ public:
                       ? std::optional<bool>{handler.template get<bool>("periodic")}
                       : std::nullopt},
         _phase_correlations{
-            handler.template get<bool>("phase_correlations")} {}
+            handler.template get<bool>("phase_correlations")},
+        _max_memory_gb{handler.template get<double>("max_memory_gb")} {}
 
   // More phases than this and the columns per phase and pair of phases
   // are left out: n phases are n (n + 1) / 2 correlations of four columns.
@@ -99,6 +106,7 @@ public:
   // nullopt: follow the generator of the run (see the header comment).
   void set_periodic(std::optional<bool> periodic) noexcept { _periodic = periodic; }
   void set_phase_correlations(bool on) noexcept { _phase_correlations = on; }
+  void set_max_memory_gb(double gb) noexcept { _max_memory_gb = gb; }
 
   void set_phases(phase_collection<value_type> const* phases) noexcept override {
     _phases = phases;
@@ -107,7 +115,15 @@ public:
     _info = info;
   }
 
-  // How the box ends for S2: as set, else as the run was generated.
+  [[nodiscard]] std::uint64_t memory_limit() const noexcept {
+    const double bytes = _max_memory_gb * 1073741824.0;
+    return bytes >= 1.8e19 ? std::numeric_limits<std::uint64_t>::max()
+                           : static_cast<std::uint64_t>(bytes);
+  }
+
+  // How the box ends for S2: as set, else as the run was generated: the
+  // "periodic" generator and a generator with "periodic": true wrap, every
+  // other one (the weaves too) is taken as a bounded box.
   [[nodiscard]] bool periodic() const {
     if (_periodic) return *_periodic;
     if (_info == nullptr || !_info->is_object()) return false;
@@ -155,6 +171,9 @@ public:
         .template add<numsim_core::description_label<"S2: true wraps lags around the box (a periodic RVE), false counts only pairs inside it; left out, as the generator of the run">>();
     s.template optional<bool>("phase_correlations", true)
         .template add<numsim_core::description_label<"with phases: S2 columns for every phase and pair of phases">>();
+    s.template optional<double>("max_memory_gb", 8.0)
+        .template add<numsim_core::unit_label<"GiB">>()
+        .template add<numsim_core::description_label<"S2: a grid whose FFTs would need more memory than this is refused before the run starts">>();
     return s;
   }
 
@@ -162,6 +181,10 @@ public:
     if (_output_path.empty()) {
       throw std::runtime_error{
           "statistics_post_process: output_path not set"};
+    }
+    if (!(_max_memory_gb > 0.0)) {
+      throw std::runtime_error{
+          "statistics_post_process: \"max_memory_gb\" must be > 0"};
     }
     if (domain_box.is_3d() && _nz == 0) {
       throw std::runtime_error{
@@ -183,7 +206,7 @@ public:
     const auto s2 = two_point_correlations(
         shapes, domain_box, _nx, _ny, is_3d ? _nz : std::size_t{1}, _nbins,
         wrap ? two_point_boundary::periodic : two_point_boundary::bounded,
-        with_phases ? _phases : nullptr);
+        with_phases ? _phases : nullptr, nullptr, 0.0, memory_limit());
     auto rdf = is_3d ? radial_distribution_3d(shapes, domain_box, _nbins)
                      : radial_distribution_2d(shapes, domain_box, _nbins);
 
@@ -210,6 +233,8 @@ public:
     // Everything is computed: a grid that cannot be used has thrown by
     // now, before the file exists.
     std::ofstream out{_output_path};
+    // Decimal points whatever locale the program has set.
+    out.imbue(std::locale::classic());
     if (!out) {
       throw std::runtime_error{
           "statistics_post_process: cannot open '" + _output_path + "'"};
@@ -280,6 +305,7 @@ private:
   std::size_t _nbins{32};
   std::optional<bool> _periodic;
   bool _phase_correlations{true};
+  double _max_memory_gb{8.0};
   phase_collection<value_type> const* _phases{nullptr};
   nlohmann::json const* _info{nullptr};
 };

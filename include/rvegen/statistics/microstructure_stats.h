@@ -64,8 +64,8 @@ template <typename T>
 // S2(l) is the probability that two points a lag l apart both lie in an
 // inclusion. On an nx x ny (x nz) grid of voxel centres it is a count of
 // voxel pairs, which the FFT gives for every lag at once
-// (two_point_fft.h): no random sampling, and the same numbers on every
-// platform. Reported are
+// (two_point_fft.h): no random sampling, and for a given voxel grid the
+// same numbers on every platform. Reported are
 //   * the value at lag 0, which is the volume fraction of the grid,
 //   * the radial average: all lags of a length within a bin,
 //   * the profiles along x, y and z: the lags along that axis only. For an
@@ -81,9 +81,16 @@ template <typename T>
 // including the matrix) and for every pair of phases (first point in one,
 // second in the other; the average of both orders).
 //
-// Cost: the voxelization, O(nx*ny*nz * shapes), plus a few FFTs of the
-// grid. A bounded box is padded by its largest lag, to about 1.5 times the
-// voxels per axis; 16 bytes per padded voxel and stored phase.
+// Cost: the voxelization, O(nx*ny*nz * shapes), plus the FFTs of the
+// grid: two without phases; with P phases P + 1 forward and P (P + 1) / 2
+// inverse ones, so the time grows with the square of the number of phases.
+// A bounded box is padded by its largest lag, to about 1.5 times the
+// voxels per axis with the default max_r (up to 2 times with a max_r of a
+// whole edge). Memory: 8 bytes per padded voxel for every phase plus 24
+// for the work arrays (128^3 without phases: about 80 MB periodic, 240 MB
+// bounded). A run that would need more than `max_bytes` is refused before
+// anything is allocated.
+inline constexpr std::uint64_t default_two_point_bytes = std::uint64_t{8} << 30;
 // ---------------------------------------------------------------------------
 struct s2_sample {
   double r;       // bin centre, in domain units
@@ -121,7 +128,8 @@ template <typename T>
     std::size_t nx, std::size_t ny, std::size_t nz, std::size_t nbins = 32,
     two_point_boundary boundary = two_point_boundary::periodic,
     std::type_identity_t<phase_collection<T>> const* phases = nullptr,
-    cancel_fn const* cancel = nullptr, double max_r = 0.0) {
+    cancel_fn const* cancel = nullptr, double max_r = 0.0,
+    std::uint64_t max_bytes = default_two_point_bytes) {
   two_point_statistics out;
   out.boundary = boundary;
   out.nbins = nbins;
@@ -140,6 +148,31 @@ template <typename T>
   const bool wrap = boundary == two_point_boundary::periodic;
   const voxel_correlator correlator{out.grid, extent, {wrap, wrap, wrap},
                                     out.max_r, nbins};
+
+  {
+    // The phases and what belongs to none; one spectrum without phases.
+    const std::size_t stored = phases != nullptr ? phases->size() + 1 : 1;
+    const std::uint64_t need =
+        correlator.peak_bytes(stored) +
+        4 * std::uint64_t{out.grid[0]} * out.grid[1] * out.grid[2];
+    if (need > max_bytes) {
+      auto const& m = correlator.padded_shape();
+      throw std::invalid_argument{
+          "two-point statistics: a grid of " + std::to_string(out.grid[0]) +
+          " x " + std::to_string(out.grid[1]) + " x " +
+          std::to_string(out.grid[2]) + " voxels (padded to " +
+          std::to_string(m[0]) + " x " + std::to_string(m[1]) + " x " +
+          std::to_string(m[2]) + ")" +
+          (phases != nullptr
+               ? " with " + std::to_string(phases->size()) + " phases"
+               : std::string{}) +
+          " needs about " + std::to_string(need >> 20) +
+          " MiB, more than the limit of " + std::to_string(max_bytes >> 20) +
+          " MiB; use a coarser grid" +
+          (phases != nullptr ? ", leave out the phase correlations" : "") +
+          " or raise the limit"};
+    }
+  }
 
   // One voxelization serves both questions: a voxel holds 0 where no shape
   // is, else 1 + the phase id of the shape that covers it (1 + 0 for a

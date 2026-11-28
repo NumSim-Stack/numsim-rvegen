@@ -5,7 +5,10 @@
 #ifdef POCKETFFT_HDRONLY_H
 #error "rvegen's include of pocketfft blocks the program's own"
 #endif
-#if defined(POCKETFFT_NAMESPACE) || defined(POCKETFFT_THROW)
+#if defined(POCKETFFT_NAMESPACE) || defined(POCKETFFT_THROW) ||               \
+    defined(POCKETFFT_NO_MULTITHREADING) || defined(POCKETFFT_NO_VECTORS) ||   \
+    defined(POCKETFFT_CACHE_SIZE) || defined(POCKETFFT_NO_EXCEPTIONS) ||       \
+    defined(POCKETFFT_PTHREADS) || defined(POCKETFFT_USE_POSIX_MEMALIGN)
 #error "rvegen's pocketfft settings leaked"
 #endif
 

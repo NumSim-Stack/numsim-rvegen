@@ -227,8 +227,8 @@ periodic pack with `min_gap` and `wall_gap` set to the mesh size.
 S2 at a lag is the probability that two points that far apart both lie in
 an inclusion. The `statistics` post-process counts it exactly on its
 nx x ny (x nz) voxel grid: the pair counts for every lag come from an FFT
-and are integers, so there is no sampling noise and the file is the same on
-every platform. The CSV has a row for r = 0, where S2 is the volume
+and are integers, so there is no sampling noise and a given voxel grid
+gives the same S2 on every platform. The CSV has a row for r = 0, where S2 is the volume
 fraction of the grid, and one per bin up to half the smallest box edge:
 
 ```
@@ -247,8 +247,15 @@ fraction of the grid, and one per bin up to half the smallest box edge:
   `"phase_correlations": false` leaves them out, as do more than 12 phases.
 - A field is empty where a bin holds no lag, which happens with bins
   narrower than a voxel, along the axes first.
-- Cost: the voxelization plus a few FFTs, 16 bytes per voxel and phase. A
-  box that is not periodic is padded to about 1.5 times the voxels per axis.
+- Cost: the voxelization plus the FFTs. Memory is 8 bytes per voxel and
+  phase plus 24 per voxel (128^3 without phases: about 80 MB periodic,
+  240 MB bounded); the time grows with the square of the number of phases.
+  A box that is not periodic is padded to about 1.5 times the voxels per
+  axis. A grid that would need more than `"max_memory_gb"` (default 8) is
+  refused before the run starts.
+- Left out, `periodic` follows the generator: the `periodic` generator and
+  a tessellation with `"periodic": true` wrap; everything else, the weaves
+  included, counts as a bounded box unless the key says otherwise.
 
 From C++ the same is `two_point_correlations` (`statistics/microstructure_stats.h`).
 The FFT is the bundled pocketfft header (BSD 3-Clause), kept in a namespace

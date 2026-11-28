@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -43,6 +44,8 @@ double fft_isolation_first();
 double fft_isolation_second();
 
 namespace {
+
+constexpr std::uint64_t FIXED_GRID_CHECKSUM = 17147122318203290408ull;
 
 int failures = 0;
 
@@ -74,8 +77,22 @@ bool same(double a, double b) {   // equal, NaN included
 // The reference: every ordered pair of voxels (p, q), its lag q - p.
 rvegen::two_point_profile brute_force(
     std::vector<phase_id> const& grid, std::array<std::size_t, 3> const& n,
+    std::array<double, 3> const& extent, std::array<bool, 3> const& periodic,
+    double max_r, std::size_t nbins, phase_id a, phase_id b);
+
+rvegen::two_point_profile brute_force(
+    std::vector<phase_id> const& grid, std::array<std::size_t, 3> const& n,
     std::array<double, 3> const& extent, bool periodic, double max_r,
     std::size_t nbins, phase_id a, phase_id b) {
+  return brute_force(grid, n, extent,
+                     std::array<bool, 3>{periodic, periodic, periodic}, max_r,
+                     nbins, a, b);
+}
+
+rvegen::two_point_profile brute_force(
+    std::vector<phase_id> const& grid, std::array<std::size_t, 3> const& n,
+    std::array<double, 3> const& extent, std::array<bool, 3> const& periodic,
+    double max_r, std::size_t nbins, phase_id a, phase_id b) {
   using rvegen::portable_detail::rounded;
   std::vector<std::uint64_t> count(nbins, 0), pairs(nbins, 0);
   std::array<std::vector<std::uint64_t>, 3> axis_count, axis_pairs;
@@ -85,9 +102,10 @@ rvegen::two_point_profile brute_force(
   const std::array<double, 3> d{extent[0] / double(n[0]),
                                 extent[1] / double(n[1]),
                                 extent[2] / double(n[2])};
-  auto lag = [&](std::size_t p, std::size_t q, std::size_t len) {
+  auto lag = [&](std::size_t p, std::size_t q, std::size_t ax) {
+    const std::size_t len = n[ax];
     auto l = static_cast<std::ptrdiff_t>(q) - static_cast<std::ptrdiff_t>(p);
-    if (periodic) {   // the shortest of the equivalent lags, +len/2 on a tie
+    if (periodic[ax]) {   // the shortest of the equivalent lags, +len/2 on a tie
       const auto m = static_cast<std::ptrdiff_t>(len);
       if (2 * l > m) l -= m;
       if (2 * l <= -m) l += m;
@@ -104,9 +122,9 @@ rvegen::two_point_profile brute_force(
         for (std::size_t k1 = 0; k1 < n[2]; ++k1)
           for (std::size_t j1 = 0; j1 < n[1]; ++j1)
             for (std::size_t i1 = 0; i1 < n[0]; ++i1) {
-              const auto lx = lag(i0, i1, n[0]);
-              const auto ly = lag(j0, j1, n[1]);
-              const auto lz = lag(k0, k1, n[2]);
+              const auto lx = lag(i0, i1, 0);
+              const auto ly = lag(j0, j1, 1);
+              const auto lz = lag(k0, k1, 2);
               const double x = double(lx) * d[0], y = double(ly) * d[1],
                            z = double(lz) * d[2];
               const double yz2 = rounded(y * y) + rounded(z * z);
@@ -459,6 +477,77 @@ void test_phases() {
   }
 }
 
+// Random small grids with every mix of periodic and bounded axes, sizes
+// from 1 (2 and 3 included) and ranges from "lag 0 only" to "every lag".
+void test_random_setups() {
+  std::mt19937 engine{2024};
+  auto draw = [&](std::uint32_t k) { return engine() % k; };
+  std::size_t compared = 0;
+  for (int round = 0; round < 400; ++round) {
+    const std::array<std::size_t, 3> n{1 + draw(6), 1 + draw(6), 1 + draw(5)};
+    const std::array<double, 3> extent{0.5 + 0.25 * draw(5), 0.5 + 0.25 * draw(5),
+                                       0.5 + 0.25 * draw(5)};
+    const std::array<bool, 3> periodic{draw(2) == 1, draw(2) == 1, draw(2) == 1};
+    constexpr std::array<double, 5> ranges{0.01, 0.3, 0.6, 1.1, 10.0};
+    constexpr std::array<std::size_t, 4> bins{1, 3, 7, 50};
+    const double max_r = ranges[draw(5)];
+    const std::size_t nbins = bins[draw(4)];
+    std::vector<phase_id> grid(n[0] * n[1] * n[2]);
+    for (auto& v : grid) v = static_cast<phase_id>(draw(3));
+    const rvegen::voxel_correlator c{n, extent, periodic, max_r, nbins};
+    const auto A = c.transform(grid, [](phase_id v) { return v == 1; });
+    const auto B = c.transform(grid, [](phase_id v) { return v == 2; });
+    const bool ok =
+        same(c.correlate(A, A),
+             brute_force(grid, n, extent, periodic, max_r, nbins, 1, 1)) &&
+        same(c.correlate(A, B),
+             brute_force(grid, n, extent, periodic, max_r, nbins, 1, 2)) &&
+        same(c.correlate(B, A),
+             brute_force(grid, n, extent, periodic, max_r, nbins, 1, 2));
+    if (!ok) {
+      std::cerr << "random setup " << round << ": " << n[0] << " x " << n[1]
+                << " x " << n[2] << ", max_r " << max_r << ", " << nbins
+                << " bins differs from the pair count\n";
+      ++failures;
+    }
+    ++compared;
+  }
+  REQUIRE(compared == 400);
+}
+
+// The reduction of a grid made from integers alone, as a checksum of the
+// bits of every number: the same on every compiler and machine.
+void test_fixed_grid_has_fixed_bits() {
+  const std::array<std::size_t, 3> n{9, 8, 5};
+  std::vector<phase_id> grid(n[0] * n[1] * n[2]);
+  for (std::size_t k = 0; k < n[2]; ++k)
+    for (std::size_t j = 0; j < n[1]; ++j)
+      for (std::size_t i = 0; i < n[0]; ++i)
+        grid[(k * n[1] + j) * n[0] + i] =
+            static_cast<phase_id>((i * i + 3 * j + 5 * k * k + i * j * k) % 7 < 3);
+  std::uint64_t hash = 1469598103934665603ull;
+  auto mix = [&](double v) {
+    std::uint64_t bits = 0;
+    if (!std::isnan(v)) std::memcpy(&bits, &v, sizeof bits);
+    for (int byte = 0; byte < 8; ++byte) {
+      hash ^= (bits >> (8 * byte)) & 0xffu;
+      hash *= 1099511628211ull;
+    }
+  };
+  for (bool periodic : {true, false}) {
+    const rvegen::voxel_correlator c{
+        n, {0.9, 0.8, 0.5}, {periodic, periodic, !periodic}, 0.45, 11};
+    const auto A = c.transform(grid, [](phase_id v) { return v == 1; });
+    const auto p = c.correlate(A, A);
+    mix(p.zero);
+    for (double v : p.radial) mix(v);
+    for (auto const& axis : p.axis)
+      for (double v : axis) mix(v);
+  }
+  std::cout << "  fixed grid checksum " << hash << '\n';
+  REQUIRE(hash == FIXED_GRID_CHECKSUM);
+}
+
 void test_bad_arguments() {
   auto rejects = [](auto&& f) {
     try { f(); } catch (std::invalid_argument const&) { return true; }
@@ -474,6 +563,43 @@ void test_bad_arguments() {
   REQUIRE(rejects([&] {
     rvegen::voxel_correlator c{{0, 8, 1}, unit, {true, true, true}, 0.5, 4};
   }));
+  // Edges that are not lengths; a flat axis may have none.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  for (double bad : {nan, inf, -1.0, 0.0}) {
+    REQUIRE(rejects([&] {
+      rvegen::voxel_correlator c{{4, 4, 1}, {bad, 1.0, 0.0}, {true, true, true}, 0.5, 4};
+    }));
+  }
+  REQUIRE(!rejects([&] {
+    rvegen::voxel_correlator c{{4, 4, 1}, {1.0, 1.0, 0.0}, {true, true, true}, 0.5, 4};
+  }));
+  REQUIRE(rejects([&] {
+    rvegen::voxel_correlator c{{4, 4, 1}, unit, {true, true, true}, 0.5,
+                               rvegen::voxel_correlator::max_bins + 1};
+  }));
+  // A grid whose transforms would not fit the memory limit is refused
+  // before anything is allocated, and the message says what to do.
+  {
+    const rvegen::domain<double> box{{1.0, 1.0, 1.0}};
+    std::vector<std::unique_ptr<rvegen::shape_base<double>>> none;
+    std::string message;
+    try {
+      (void)rvegen::two_point_correlations(
+          none, box, 64, 64, 64, 8, rvegen::two_point_boundary::bounded,
+          nullptr, nullptr, 0.0, std::uint64_t{20} << 20);
+    } catch (std::invalid_argument const& e) {
+      message = e.what();
+    }
+    REQUIRE(message.find("96 x 96 x 96") != std::string::npos);
+    REQUIRE(message.find("limit of 20 MiB") != std::string::npos);
+    REQUIRE(message.find("coarser grid") != std::string::npos);
+    // The same grid fits when it wraps (no padding): 64^3 * 36 bytes, 9 MiB against 29.
+    const auto fits = rvegen::two_point_correlations(
+        none, box, 64, 64, 64, 8, rvegen::two_point_boundary::periodic,
+        nullptr, nullptr, 0.0, std::uint64_t{20} << 20);
+    REQUIRE(fits.inclusion.zero == 0.0);
+  }
   // A bounded box is padded: 1500^3 voxels are allowed, padded they are
   // more than the limit.
   REQUIRE(rejects([&] {
@@ -714,6 +840,8 @@ int main() {
   test_single_disc_and_sphere();
   test_isotropic_packing_and_aligned_fibres();
   test_phases();
+  test_random_setups();
+  test_fixed_grid_has_fixed_bits();
   test_bad_arguments();
   test_post_process();
   test_post_process_3d();

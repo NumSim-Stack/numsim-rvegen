@@ -475,6 +475,14 @@ def check_csv(path):
         column = [number(f[c]) for f in fields]
         if column[0] is None:
             fail(f"{path.name}: {columns[c]} is empty at r = 0")
+        # Along an axis lag 0 is the same lag: the same value as the radial
+        # column of that set, which is the column the profiles follow.
+        if re.match(r"S2_[xyz]", columns[c]):
+            # r, S2, g, S2_x..: the set's S2 is column 1; with phases each
+            # S2[..] is followed directly by its profiles.
+            radial = c - 1 - "xyz".index(columns[c][3]) if "[" in columns[c] else 1
+            if abs(column[0] - number(fields[0][radial])) > 1e-9:
+                fail(f"{path.name}: {columns[c]} differs from its S2 at r = 0")
         values = [v for v in column if v is not None]
         # A probability; in a periodic box every lag has the same number of
         # pairs, and none can beat lag 0.

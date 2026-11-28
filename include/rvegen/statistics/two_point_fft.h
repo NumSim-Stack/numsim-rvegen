@@ -6,8 +6,9 @@
 // with p in A and p + l in B is, for every lag l at once, the correlation
 // of the two indicator arrays, which an FFT gives in O(N log N). The
 // numbers are counts, so the result of the inverse transform is rounded to
-// integers: what comes out does not depend on the FFT, the compiler or the
-// machine, and no random sampling is involved.
+// integers: for a given voxel grid what comes out does not depend on the
+// FFT, the compiler or the machine (with IEEE arithmetic, so not under
+// -ffast-math), and no random sampling is involved.
 //
 //   periodic axis      the lag wraps around (circular correlation): every
 //                      lag has the same number of pairs, the voxel count.
@@ -73,6 +74,17 @@ public:
                    std::size_t nbins)
       : _n{n}, _periodic{periodic}, _max_r{max_r}, _nbins{nbins} {
     if (nbins == 0) throw std::invalid_argument{"two-point statistics: nbins must be >= 1"};
+    if (nbins > max_bins)
+      throw std::invalid_argument{
+          "two-point statistics: nbins must not exceed " + std::to_string(max_bins)};
+    for (std::size_t a = 0; a < 3; ++a) {
+      // An axis with more than one voxel needs a length; a flat one (one
+      // voxel) may have extent 0.
+      if (!std::isfinite(extent[a]) || extent[a] < 0.0 ||
+          (n[a] > 1 && !(extent[a] > 0.0)))
+        throw std::invalid_argument{
+            "two-point statistics: the box needs positive finite edges"};
+    }
     if (!(max_r > 0.0) || !std::isfinite(max_r))
       throw std::invalid_argument{"two-point statistics: the largest distance must be > 0"};
     _voxels = checked_voxel_count(n[0], n[1], n[2]);
@@ -108,9 +120,18 @@ public:
     _half = _m[2] * _m[1] * (_m[0] / 2 + 1);
   }
 
-  // Doubles this object holds at a time while correlating, per stored
-  // spectrum and for the work arrays: what a caller can show as memory.
+  // More bins than this are refused: every bin costs 64 bytes of tallies
+  // per correlation, and no grid has that many distinct distances to show.
+  static constexpr std::size_t max_bins = std::size_t{1} << 20;
+
   [[nodiscard]] std::size_t padded_voxels() const noexcept { return _padded; }
+  // Bytes in use at the peak with `stored` spectra kept at a time: each
+  // spectrum is 8 bytes per padded voxel, and transform() and correlate()
+  // need three work arrays of that size (rounded up; the grid itself, 4
+  // bytes per voxel, is the caller's).
+  [[nodiscard]] std::uint64_t peak_bytes(std::size_t stored) const noexcept {
+    return 8 * std::uint64_t{_padded} * (std::uint64_t{stored} + 3);
+  }
   [[nodiscard]] std::array<std::size_t, 3> const& padded_shape() const noexcept {
     return _m;
   }
@@ -226,7 +247,9 @@ private:
           const std::uint64_t pairs = pairs_along(lx, 0) * pyz;
           // A count lies in [0, pairs]; anything else (NaN included) is a
           // transform that has lost the integers, reported below.
-          const double nearest = std::nearbyint(value);
+          // floor(v + 0.5), not nearbyint: independent of the rounding
+          // mode the program has set.
+          const double nearest = std::floor(value + 0.5);
           if (!(nearest >= 0.0) || !(nearest <= double(pairs))) {
             worst = 1.0;
             continue;
