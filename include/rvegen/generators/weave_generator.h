@@ -104,20 +104,48 @@
 //     registry or a generator-base relaxation).
 //   * Other patterns (twill 3/1, satin 8, basket weave) — add a case
 //     to `interlacing()`; the clearance argument covers any ±1 matrix.
-//   * Non-circular (lenticular) yarn cross-sections, which are what
-//     let real fabrics pack tighter than the r ≤ s/(π√2) bound.
 //   * Tow + yarn hierarchy (each warp/weft as a bundle of fibres
 //     rather than a single tube).
 //   * Variable yarn radius along the centerline (yarn compression
 //     at intersections).
 
+// Flat yarns (#113). A circular tube cannot fill more than about a third
+// of the box (r < s/(π√2)); real fabrics have flat yarns. The second
+// constructor takes a `yarn_section` (ellipse or lens, half width a, half
+// thickness b) and builds `swept_yarn` shapes: the section stays upright
+// and is sheared along the same crimp (see shapes/swept_yarn.h).
+//
+// Clearance for flat yarns. Take a crossing where the warp passes over.
+// The warp's lower surface is z_w(x) − h(y − y_i) and the weft's upper
+// surface z_f(y) + h(x − x_j), with h the half height of the section, so
+// the gap between them is
+//
+//   [z_w(x) − z_c − h(x − x_j)] + [z_c − z_f(y) − h(y − y_i)]
+//
+// a sum of a term in x and a term in y, each to be looked at only where
+// the yarns lie above each other (|x − x_j| ≤ a, |y − y_i| ≤ a). The
+// smallest gap is therefore the sum of the two minima, and each minimum
+// is found exactly: on a segment of the polyline the term is a straight
+// line minus a concave function, hence convex, and is minimised by
+// bisection. The yarns clear each other when that sum is ≥ 0. Nothing is
+// estimated: the test is on the polylines that are emitted, and a yarn
+// that fails it with the requested number of segments gets more of them
+// (an inscribed polyline lies below the crimp peak) up to the cap. A
+// float (no change of side) only raises the over-yarn, so the half-cosine
+// on both sides of a crossing is the worst case for every pattern.
+// Further: 2a ≤ spacing (parallel yarns, and the two terms above stay
+// within half a spacing of the crossing) and amplitude + b ≤ Lz/2.
+// There is no fold-over condition: an upright section cannot fold.
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -127,6 +155,7 @@
 
 #include "../shapes/polyline_tube.h"
 #include "../shapes/shape_base.h"
+#include "../shapes/swept_yarn.h"
 
 namespace rvegen {
 
@@ -224,9 +253,84 @@ public:
     _n_seg_weft = segments_for(_n_warp, q_clearance);
   }
 
+  // Flat yarns: an elliptical or lenticular section instead of a radius
+  // (see the header comment). 3D boxes only.
+  weave_generator(domain<value_type> const& domain_box,
+                  std::size_t n_warp_yarns,
+                  std::size_t n_weft_yarns,
+                  yarn_section<value_type> section,
+                  value_type amplitude,
+                  std::size_t n_segments_per_yarn = 32,
+                  weave_pattern pattern = weave_pattern::plain)
+      : _domain{domain_box},
+        _n_warp{n_warp_yarns},
+        _n_weft{n_weft_yarns},
+        _yarn_radius{value_type{0}},
+        _amplitude{amplitude},
+        _n_segments{n_segments_per_yarn},
+        _n_seg_warp{0},
+        _n_seg_weft{0},
+        _pattern{pattern},
+        _section{section} {
+    if (n_warp_yarns == 0 || n_weft_yarns == 0) {
+      throw std::runtime_error{
+          "weave_generator: n_warp_yarns and n_weft_yarns must both be ≥ 1"};
+    }
+    if (n_segments_per_yarn < 2 || n_segments_per_yarn > max_segments_per_yarn) {
+      throw std::runtime_error{
+          "weave_generator: n_segments_per_yarn must be between 2 and "
+          + std::to_string(max_segments_per_yarn)};
+    }
+    const std::size_t repeat = weave_pattern_repeat(pattern);
+    if (n_warp_yarns % repeat != 0 || n_weft_yarns % repeat != 0) {
+      throw std::runtime_error{
+          "weave_generator: n_warp_yarns and n_weft_yarns must both be "
+          "multiples of the pattern repeat (" + std::to_string(repeat) +
+          ") so the interlacing tiles the periodic cell"};
+    }
+    if (!_domain.is_3d()) {
+      throw std::runtime_error{
+          "weave_generator: yarns with a width and a thickness need a 3D "
+          "domain"};
+    }
+    const std::size_t q = validate_section();
+    _n_seg_warp = segments_for(_n_weft, q);
+    _n_seg_weft = segments_for(_n_warp, q);
+  }
+
   // Upper limit on segments per yarn centerline, for both the request
   // and the automatic refinement.
   static constexpr std::size_t max_segments_per_yarn = 4096;
+
+  // The section of flat yarns; empty for circular tubes.
+  [[nodiscard]] std::optional<yarn_section<value_type>> const&
+  section() const noexcept { return _section; }
+  [[nodiscard]] value_type yarn_radius() const noexcept { return _yarn_radius; }
+  [[nodiscard]] value_type amplitude() const noexcept { return _amplitude; }
+
+  // The smallest amplitude at which flat yarns of this section clear each
+  // other at the given spacings (for the smooth crimp; a polyline needs a
+  // little more). What to raise `amplitude` to when a weave is refused.
+  [[nodiscard]] static value_type
+  min_amplitude(yarn_section<value_type> const& section, value_type spacing_x,
+                value_type spacing_y) {
+    const value_type b = section.half_thickness;
+    value_type lo = value_type{0}, hi = b;
+    const std::size_t fine = 512;
+    auto margin = [&](value_type A) {
+      return side_margin(section, A, spacing_x, fine) +
+             side_margin(section, A, spacing_y, fine);
+    };
+    for (int i = 0; i < 60 && margin(hi) < value_type{0}; ++i) {
+      lo = hi;
+      hi *= value_type{2};
+    }
+    for (int i = 0; i < 100; ++i) {
+      const value_type mid = (lo + hi) / value_type{2};
+      (margin(mid) < value_type{0} ? lo : hi) = mid;
+    }
+    return hi;
+  }
 
   // Optional phase-name tags applied to every produced yarn. By
   // default both are empty (untagged); writers attach a
@@ -299,6 +403,10 @@ public:
                               / static_cast<value_type>(n_seg_warp);
         centerline.push_back({x, y, zc + crimp(i, x, Lx, _n_weft, true)});
       }
+      if (_section) {
+        out.push_back(flat_yarn(0, y, centerline, _warp_phase));
+        continue;
+      }
       auto tube = std::make_unique<polyline_tube<value_type>>(
           centerline, _yarn_radius);
       tube->set_count_end_caps(false);   // wall to wall: caps outside the box
@@ -321,6 +429,10 @@ public:
                               / static_cast<value_type>(n_seg_weft);
         centerline.push_back({x, y, zc - crimp(j, y, Ly, _n_warp, false)});
       }
+      if (_section) {
+        out.push_back(flat_yarn(1, x, centerline, _weft_phase));
+        continue;
+      }
       auto tube = std::make_unique<polyline_tube<value_type>>(
           centerline, _yarn_radius);
       tube->set_count_end_caps(false);
@@ -342,8 +454,167 @@ private:
   std::size_t _n_seg_warp;
   std::size_t _n_seg_weft;
   weave_pattern _pattern;
+  std::optional<yarn_section<value_type>> _section;
   std::string _warp_phase;
   std::string _weft_phase;
+
+  [[nodiscard]] std::unique_ptr<shape_base<value_type>>
+  flat_yarn(int axis, value_type transverse,
+            std::vector<std::array<value_type, 3>> const& centerline,
+            std::string const& phase) const {
+    std::vector<value_type> t, z;
+    t.reserve(centerline.size());
+    z.reserve(centerline.size());
+    for (auto const& p : centerline) {
+      t.push_back(p[static_cast<std::size_t>(axis)]);
+      z.push_back(p[2]);
+    }
+    auto yarn = std::make_unique<swept_yarn<value_type>>(
+        axis, transverse, *_section, std::move(t), std::move(z));
+    yarn->make_bounding_box();
+    if (!phase.empty()) yarn->set_phase_name(phase);
+    return yarn;
+  }
+
+  // The smallest value, over the offsets d in [0, a] from a crossing, of
+  //   A·c(d) − h(d)
+  // with c the half-cosine crimp cos(π d / s) sampled with q segments per
+  // half spacing and joined by straight lines, and h the half height of
+  // the section. See the header comment: the gap between a warp and a
+  // weft is the sum of this for the two directions.
+  [[nodiscard]] static value_type
+  side_margin(yarn_section<value_type> const& section, value_type A,
+              value_type s, std::size_t q) {
+    using std::numbers::pi_v;
+    const value_type a = section.half_width;
+    const value_type h = s / static_cast<value_type>(2 * q);
+    value_type best = A - section.half_thickness;   // d = 0
+    for (std::size_t k = 0; k < q; ++k) {
+      const value_type d0 = h * static_cast<value_type>(k);
+      if (!(d0 < a)) break;
+      const value_type d1 = std::min(h * static_cast<value_type>(k + 1), a);
+      const value_type z0 = A * std::cos(pi_v<value_type> * static_cast<value_type>(k)
+                                         / static_cast<value_type>(2 * q));
+      const value_type z1 = A * std::cos(pi_v<value_type> * static_cast<value_type>(k + 1)
+                                         / static_cast<value_type>(2 * q));
+      auto gap = [&](value_type d) {
+        return z0 + (z1 - z0) * (d - d0) / h - section.half_height(d);
+      };
+      // Convex on the segment: narrow down on the minimum.
+      value_type lo = d0, hi = d1;
+      for (int i = 0; i < 100; ++i) {
+        const value_type m1 = lo + (hi - lo) / value_type{3};
+        const value_type m2 = hi - (hi - lo) / value_type{3};
+        (gap(m1) < gap(m2) ? hi : lo) = (gap(m1) < gap(m2) ? m2 : m1);
+      }
+      best = std::min({best, gap(d0), gap(d1), gap((lo + hi) / value_type{2})});
+    }
+    return best;
+  }
+
+  // Checks flat yarns and returns the segments per half spacing they need.
+  [[nodiscard]] std::size_t validate_section() const {
+    auto const& sec = *_section;
+    const value_type a = sec.half_width, b = sec.half_thickness;
+    const value_type A = _amplitude;
+    if (!(a > value_type{0}) || !(b > value_type{0}) || !std::isfinite(a) ||
+        !std::isfinite(b)) {
+      throw std::runtime_error{
+          "weave_generator: yarn_width and yarn_thickness must be positive "
+          "and finite"};
+    }
+    if (!sec.valid()) {
+      throw std::runtime_error{
+          "weave_generator: a lenticular section cannot be thicker than "
+          "wide (yarn_thickness must be ≤ yarn_width) — two arcs do not "
+          "close into such an outline; use yarn_section 'ellipse'"};
+    }
+    if (!(A > value_type{0}) || !std::isfinite(A)) {
+      throw std::runtime_error{
+          "weave_generator: amplitude must be positive and finite"};
+    }
+    const value_type sx = _domain[0] / static_cast<value_type>(_n_weft);
+    const value_type sy = _domain[1] / static_cast<value_type>(_n_warp);
+    const value_type tol = value_type{1}
+        + value_type{64} * std::numeric_limits<value_type>::epsilon();
+    if (!(value_type{2} * a <= std::min(sx, sy) * tol)) {
+      throw std::runtime_error{
+          "weave_generator: yarn_width must be ≤ the yarn spacing "
+          "min(Lx/n_weft_yarns, Ly/n_warp_yarns) = " +
+          text(std::min(sx, sy)) + " — wider yarns overlap their "
+          "neighbours"};
+    }
+    if (A + b > z_centre() * tol) {
+      throw std::runtime_error{
+          "weave_generator: amplitude + yarn_thickness/2 must be ≤ Lz/2 so "
+          "the yarns stay inside [0, Lz]"};
+    }
+    // Rounding only: a weave built to touch must not be refused.
+    const value_type slack = -value_type{64}
+        * std::numeric_limits<value_type>::epsilon() * (A + b);
+    // The segments per half spacing each family really gets for a common
+    // q (segments_for): a warp crosses the wefts, spacing sx.
+    auto per_family = [&](std::size_t n_crossing, std::size_t q) {
+      const std::size_t step = 2 * n_crossing;
+      return std::max((_n_segments + step - 1) / step, q);
+    };
+    auto margin = [&](value_type amp, std::size_t q) {
+      return side_margin(sec, amp, sx, per_family(_n_weft, q)) +
+             side_margin(sec, amp, sy, per_family(_n_warp, q));
+    };
+    auto clear = [&](std::size_t q) { return margin(A, q) >= slack; };
+    const std::size_t step = 2 * std::max(_n_warp, _n_weft);
+    const std::size_t q_max = std::max<std::size_t>(1, max_segments_per_yarn / step);
+    // An amplitude to recommend: the smallest at which the polyline with
+    // a moderate number of segments clears, rounded up to four digits.
+    // The smooth minimum itself is no advice — a polyline is below the
+    // crimp between its points and needs ever more segments towards it.
+    auto enough = [&](value_type smooth_min) {
+      const std::size_t q = std::min<std::size_t>(q_max, 8);
+      value_type lo = smooth_min, hi = smooth_min;
+      for (int i = 0; i < 200 && margin(hi, q) < value_type{0}; ++i) {
+        lo = hi;
+        hi *= value_type{1.05};
+      }
+      for (int i = 0; i < 60; ++i) {
+        const value_type mid = (lo + hi) / value_type{2};
+        (margin(mid, q) < value_type{0} ? lo : hi) = mid;
+      }
+      const value_type unit = std::pow(
+          value_type{10}, std::floor(std::log10(hi)) - value_type{3});
+      return std::ceil(hi / unit * (value_type{1} + value_type{1e-9})) * unit;
+    };
+    if (side_margin(sec, A, sx, 512) + side_margin(sec, A, sy, 512) < slack) {
+      const value_type needed = min_amplitude(sec, sx, sy);
+      if (!(needed < value_type{1000} * b)) {
+        throw std::runtime_error{
+            "weave_generator: warp and weft overlap next to the crossings "
+            "whatever the amplitude — yarns as wide as their spacing leave "
+            "no room to pass each other; reduce yarn_width"};
+      }
+      throw std::runtime_error{
+          "weave_generator: warp and weft overlap next to the crossings — "
+          "with this yarn_width and yarn_thickness the amplitude must be "
+          "more than " + text(needed) + " (it is " + text(A) + "); " +
+          text(enough(needed)) + " is enough. Or make the yarns narrower"};
+    }
+    for (std::size_t q = 1; q <= q_max; ++q) {
+      if (clear(q)) return q;
+    }
+    throw std::runtime_error{
+        "weave_generator: the polyline needs more than " +
+        std::to_string(max_segments_per_yarn) + " segments per yarn to keep "
+        "warp and weft apart — the amplitude " + text(A) + " is too close "
+        "to the smallest possible one; " +
+        text(enough(min_amplitude(sec, sx, sy))) + " is enough"};
+  }
+
+  // A length for an error message: six significant digits.
+  [[nodiscard]] static std::string text(value_type v) {
+    char buffer[64];
+    std::snprintf(buffer, sizeof buffer, "%.6g", static_cast<double>(v));
+    return buffer;
+  }
 
   [[nodiscard]] value_type z_centre() const noexcept {
     return _domain.is_3d() ? _domain[2] * value_type{0.5} : value_type{0};
