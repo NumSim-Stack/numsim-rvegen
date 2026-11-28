@@ -1,0 +1,8 @@
+{
+  "_comment": "Periodic 3D Voronoi polycrystal as a conforming gmsh geometry: every cell and its periodic copies are cut to the box, so a grain is one physical group of up to eight pieces, the grains share their faces, and the faces on opposite walls are tied together with Periodic Surface constraints (matching nodes for periodic boundary conditions).",
+  "domain_box": [1.0, 1.0, 1.0],
+  "generator": {"type": "voronoi_3d", "n_seeds": 24, "seed": 11, "periodic": true},
+  "postprocess": [
+    {"type": "gmsh_geo", "output_path": "voronoi_3d_periodic_gmsh.geo", "periodic": true, "char_length_max": 0.12}
+  ]
+}
