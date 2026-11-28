@@ -599,23 +599,31 @@ void check_weave_voxel_fraction(rvegen::weave_pattern pattern, std::size_t n,
                                 double r, double A, double target) {
   using G = rvegen::weave_generator<double>;
   // Yarn lengths don't depend on Lz, so size the cell from a trial
-  // build: Lz = V_yarns / (target · Lx · Ly).
+  // build: Lz = V_yarns / (target · Lx · Ly). A yarn runs from wall to
+  // wall; the generator leaves the half spheres at its ends, which lie
+  // outside the box, out of volume() (#163).
   double V = 0.0;
   for (auto const& s : G{{1, 1, 1}, n, n, r, A, 32, pattern}.build()) {
-    V += s->volume();   // π r² · polyline length
+    V += s->volume();
   }
   const double Lz = V / target;
   const std::array<double, 3> box{1.0, 1.0, Lz};
   G gen{box, n, n, r, A, 32, pattern};
   auto yarns = gen.build();
   double V_check = 0.0;
-  for (auto const& s : yarns) V_check += s->volume();
+  for (auto const& s : yarns) {
+    V_check += s->volume();
+    auto const& tube = dynamic_cast<rvegen::polyline_tube<double> const&>(*s);
+    REQUIRE(!tube.count_end_caps());
+    // A copy keeps the setting.
+    REQUIRE(std::abs(s->clone()->volume() - s->volume()) == 0.0);
+  }
   const double vf_analytic = V_check / Lz;
   REQUIRE(std::abs(vf_analytic - target) < 1e-12);
 
   // The yarns never overlap (clearance ≥ 2r), so the union's volume is
-  // the sum of the tube volumes; the polyline-joint correction is
-  // O(r³θ³) per node (θ ≈ 0.27 rad here), < 0.1 % in total.
+  // the sum of the tube volumes (which include the joints at the nodes
+  // of the polyline, O(r³θ³) each, θ ≈ 0.27 rad here).
   //
   // Tolerance from the voxel size. Near-cubic voxels of edge dx; a
   // yarn cross-section is a disc of R = r/dx voxels whose boundary

@@ -70,11 +70,6 @@ public:
   // ---- shape_base contract ----------------------------------------------
   [[nodiscard]] T area() const override { return T{0}; }   // 3D shape
 
-  // Tube volume = π · r² · total_centerline_length. Approximation:
-  // ignores the spherical end-caps and the curvature-weighted surplus
-  // at sharp corners (Steiner-tube-like correction), but accurate to
-  // a few percent for smooth centerlines and good enough for the
-  // generator's volume_fraction termination.
   [[nodiscard]] int dimension() const noexcept override { return 3; }
   // From the first to the last point of the centreline; none for a tube
   // that closes on itself.
@@ -88,15 +83,64 @@ public:
   }
   // The tube diameter, whatever the direction of the centreline.
   [[nodiscard]] T min_width() const override { return T{2} * _radius; }
+  // The volume of what is_inside() describes: everything within r of the
+  // centreline (#163).
+  //
+  //   pi r^2 L                  the cylinders around the segments
+  // + 4/3 pi r^3                the two half spheres at the ends
+  // + sum over the corners of   (2/3 t - 4/3 tan(t/2)) r^3
+  //
+  // with t the turning angle at a corner (0 = straight on). At a corner
+  // the ball around the vertex adds the wedge of angle t that neither
+  // cylinder reaches (2/3 t r^3), and the two cylinders overlap on the
+  // inside of the bend in a region of volume 4/3 tan(t/2) r^3 that reaches
+  // r tan(t/2) along both segments.
+  //
+  // Exact for a straight tube (a capsule), and for a tube with corners
+  // when the pieces only meet where the formula expects it: the overlap
+  // of every corner stays within its two segments, the overlaps of two
+  // corners on one segment do not run into each other (they can where the
+  // tube turns the same way twice within r (tan(t1/2) + tan(t2/2)), a
+  // tight U), and pieces that are not neighbours stay more than 2r apart.
+  // Otherwise it is an estimate: the overlap at a corner is cut down to
+  // the shorter of its segments, which keeps the result between the
+  // largest single piece and the sum of the pieces, but a tight U comes
+  // out about 15 % too large and an exact reversal by half.
+  //
+  // A tube that runs from wall to wall of the box (a weave yarn) has its
+  // two half spheres outside the box; set_count_end_caps(false) leaves
+  // them out, so the volume is that of the part in the box.
   [[nodiscard]] T volume() const override {
     if (_centerline.size() < 2) return T{0};
+    constexpr T pi = T{3.14159265358979323846};
+    const T r = _radius;
+    const T caps = _count_end_caps ? T{4} / T{3} * pi : T{0};
+    // Directions and lengths of the segments that have a length.
+    std::vector<point_type> dir;
+    std::vector<T> len;
     T length = T{0};
     for (std::size_t i = 1; i < _centerline.size(); ++i) {
       const auto d = _centerline[i] - _centerline[i - 1];
-      length += std::sqrt(gte::Dot(d, d));
+      const T l = std::sqrt(gte::Dot(d, d));
+      if (!(l > T{0})) continue;   // a repeated point: no corner
+      dir.push_back(d);
+      len.push_back(l);
+      length += l;
     }
-    constexpr T pi = T{3.14159265358979323846};
-    return pi * _radius * _radius * length;
+    // All points in one place: is_inside() is a ball.
+    if (dir.empty()) return caps * r * r * r;
+    T corners = T{0};
+    for (std::size_t i = 1; i < dir.size(); ++i) {
+      const T cosine = std::clamp(
+          gte::Dot(dir[i - 1], dir[i]) / (len[i - 1] * len[i]), T{-1}, T{1});
+      const T turn = std::acos(cosine);
+      // tan(t/2) = sqrt((1 - cos t) / (1 + cos t)): without limit as the
+      // tube folds back, so no further than the shorter segment.
+      T reach = std::sqrt((T{1} - cosine) / std::max(T{1} + cosine, T{1e-30}));
+      if (r > T{0}) reach = std::min(reach, std::min(len[i - 1], len[i]) / r);
+      corners += T{2} / T{3} * turn - T{4} / T{3} * reach;
+    }
+    return pi * r * r * length + (caps + corners) * r * r * r;
   }
 
   [[nodiscard]] std::array<T, 3> max_expansion() const override {
@@ -175,6 +219,11 @@ public:
   }
   void set_radius(T r) noexcept { _radius = r; }
 
+  // Whether volume() includes the half spheres at the two ends (default).
+  // Off for a tube whose ends lie in the walls of the box.
+  void set_count_end_caps(bool on) noexcept { _count_end_caps = on; }
+  [[nodiscard]] bool count_end_caps() const noexcept { return _count_end_caps; }
+
 private:
   static point_type make_vec(std::array<T, 3> const& a) {
     point_type v;
@@ -202,6 +251,7 @@ private:
 
   std::vector<point_type> _centerline;
   T _radius{T{0}};
+  bool _count_end_caps{true};
 };
 
 } // namespace rvegen
