@@ -149,7 +149,7 @@ CTest check fails if this list drifts from the registries):
 - **distributions (`distributions`)**: `constant`, `normal`, `oriented_uniform`, `uniform_real`, `von_mises`, `von_mises_a2`
 - **direction distributions (`direction_distributions`)**: `bingham`, `bingham_a2`
 - **shapes (`shapes`)**: `box_input`, `circle_input`, `ellipse_input`, `mesh_inclusion_input`, `polyline_tube_directional_input`, `polyline_tube_input`, `polyline_tube_oriented_input`, `rectangle_input`, `sphere_input`
-- **generators (`generator`)**: `only_inside`, `periodic`, `random`, `tow_weave`, `voronoi_2d`, `voronoi_3d`, `weave`
+- **generators (`generator`)**: `dense_periodic`, `only_inside`, `periodic`, `random`, `tow_weave`, `voronoi_2d`, `voronoi_3d`, `weave`
 - **terminations (`termination`)**: `number_of_inclusions`, `until_full`, `volume_fraction`
 - **post-processes (`postprocess`)**: `geometry_summary`, `gmsh_geo`, `grain_orientations`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
 <!-- END list-types -->
@@ -352,6 +352,87 @@ The two answer different questions.
 The other columns can be studied with any termination. From C++ the same
 is `rvegen::run_ensemble` (`rvegen/ensemble.h`).
 
+### Dense packings: `dense_periodic`
+
+The placing generators add one inclusion at a time and reject it when it
+overlaps. That jams at about 55 % area for equal discs and 38 % volume
+for equal spheres. `dense_periodic` draws all inclusions first, overlaps
+and all, and then pushes every pair that is too close apart until none
+is, moving through the periodic faces:
+
+```json
+"generator":   {"type": "dense_periodic"},
+"termination": {"type": "volume_fraction", "target_fraction": 0.65}
+```
+
+- Circles in a 2D box, spheres in a 3D box; other shapes are refused (use
+  `periodic`). The packing is periodic. `min_gap` and `min_gap_relative`
+  are kept as by `periodic`; `wall_gap` is not supported.
+- Every drawn inclusion is kept, so the sizes are exactly the requested
+  distribution. (Placement with rejection favours small inclusions at high
+  filling; `geometry_summary` shows that difference.)
+- Reach: a few percent below random close packing. Equal discs 0.84 in
+  3 s, equal spheres 0.63 in a minute for a thousand inclusions; 0.65 and
+  0.55 take 0.05 s and 0.2 s. `max_iterations` (default 200000 sweeps)
+  bounds the work: beyond it the inclusions with the most conflicts are
+  taken out, in growing batches, and the rest relaxed for at most as many
+  sweeps again; the run reports the fraction it reached as a missed
+  target. Asked for 0.86, a thousand discs end at 0.857 after 36 s; lower
+  `max_iterations` for a quicker, looser answer. `until_full` is refused:
+  every drawn inclusion is kept, so it has no end here.
+- No artificial order: inclusions start at random positions and move only
+  as far as needed. For `examples/dense_discs.json` (998 equal discs at
+  0.65) the statistics post-process gives g(r) with a contact peak of 3.9
+  at one diameter, a minimum of 0.6 at 1.5, a second peak of 1.9 at 2
+  diameters without the crystal's peak at √3, and 1.00 ± 0.02 beyond 5
+  diameters; S2(r) falls from 0.65 to φ² = 0.423 within one diameter.
+  Equal discs pushed far above 0.7 do form hexagonal patches, as real
+  discs do; a spread of sizes prevents it.
+- The report's "attempts" are relaxation sweeps. The relaxed positions
+  are plain arithmetic on the seeded draw: bit for bit the same on builds
+  that do not fuse `a*b+c` into one instruction; builds that do (GCC on
+  aarch64 or with `-march=x86-64-v3`) give the same inclusions with
+  positions that differ in the last digits (1e-13 of the box).
+
+Timings for 10^3 to 10^5 inclusions are in
+[docs/performance.md](docs/performance.md).
+
+### Woven RVEs: flat yarns and tows
+
+Round yarns stay below 40 % of the box: warp and weft must pass each
+other. Real fabrics have flat yarns. Give `weave` a
+`yarn_width` and a `yarn_thickness` instead of `yarn_radius`:
+
+```json
+"generator": {"type": "weave", "n_warp_yarns": 4, "n_weft_yarns": 4,
+              "yarn_section": "lenticular",
+              "yarn_width": 0.2375, "yarn_thickness": 0.06, "amplitude": 0.0318}
+```
+
+- `yarn_section` is `ellipse` (default) or `lenticular` (two circular
+  arcs, the thinner edges let the yarns be wider; not thicker than wide). The section stays
+  upright along the crimp, so the yarn volume is exactly its section area
+  times the box length, and the yarn ends flat in the walls and continues
+  in its periodic neighbour.
+- Warp and weft are checked against each other exactly, on the polylines
+  that are written. If they overlap the run stops and names an `amplitude`
+  that is enough for this width and thickness (a little above the
+  smallest one of the smooth crimp, which a polyline cannot reach). The densest box is
+  `Lz = 2 (amplitude + yarn_thickness / 2)`.
+- Reachable: 59 % yarn volume with elliptical yarns (width 0.8 to 0.85 of
+  the spacing), 62 % with lenticular ones (width 0.95), for any thickness.
+  All three patterns work.
+- `tow_weave` with flat yarns takes `fibre_radius` and `fibre_fraction`
+  (the share of the yarn section the fibres fill, 0.6 by default) and
+  places as many fibres on a hexagonal lattice as that needs. The fibres
+  follow the crimp, never closer than a diameter and never outside their
+  yarn. A steep crimp or thick fibres lower what is reachable (about 0.80
+  at best); the error names it. At most 20000 fibres per yarn. `examples/flat_tow_weave.json` has 42 % of
+  the box in fibres.
+- Flat yarns are `swept_yarn` shapes: voxel, VTK and viewer output and the
+  statistics take them; the gmsh writer does not (as for round yarns).
+  Round-yarn configs give what they always gave.
+
 ### Statistics: the two-point probability S2
 
 S2 at a lag is the probability that two points that far apart both lie in
@@ -510,6 +591,10 @@ points:
 - `examples/twill_weave.json`, `examples/satin_weave.json`: weave patterns,
   warp and weft as separate phases.
 - `examples/ensemble_discs.json`: the config of the ensemble study above.
+- `examples/dense_discs.json`, `examples/dense_spheres.json`: packings at
+  65 % area and 55 % volume, beyond what placement reaches.
+- `examples/flat_weave.json`, `examples/flat_tow_weave.json`: flat yarns
+  (62 % yarn volume) and fibres packed into them (42 % fibre).
 - `examples/voronoi_2d_gmsh.json`: polycrystal as a conforming gmsh geometry,
   one physical group per grain.
 - `examples/voronoi_3d_periodic_gmsh.json`: periodic polycrystal for gmsh:
@@ -677,7 +762,7 @@ include/rvegen/
   types.h                   parameter_handler_t, parameter_controller_t aliases
 
   shapes/                   shape_base + circle, ellipse, sphere, rectangle, box,
-                            polyline_tube, convex_polygon, voronoi_cell,
+                            polyline_tube, swept_yarn, convex_polygon, voronoi_cell,
                             mesh_inclusion (bounding_box_base hierarchy alongside)
   intersection/             collision_details overload set, dispatcher, AABB helpers
   distributions/            distribution_base + uniform_real, normal, constant,

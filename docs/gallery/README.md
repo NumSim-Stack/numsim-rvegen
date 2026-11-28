@@ -57,6 +57,24 @@ versions mesh differently, so the element counts in their titles change.
 
 <img src="dense_circles_svg-svg.png" alt="dense_circles_svg: SVG" width="440">
 
+## dense_discs
+
+[`dense_discs.json`](../../examples/dense_discs.json) · 2D 1×1 · circle_input · generator `dense_periodic` · 1055 shapes
+
+> Dense periodic packing: 998 equal discs at 65 % area, well above the 55 % at which placing one disc at a time jams. All discs are drawn first and then pushed apart until none overlap (generator dense_periodic). The statistics file has S2(r) and g(r): g(r) has the liquid-like peaks of a random dense packing and no crystal order.
+
+<img src="dense_discs-svg.png" alt="dense_discs: SVG" width="440">
+<img src="dense_discs-statistics.png" alt="dense_discs: statistics: S2(r) and g(r)" width="440">
+
+## dense_spheres
+
+[`dense_spheres.json`](../../examples/dense_spheres.json) · 3D 1×1×1 · sphere_input · generator `dense_periodic` · 524 shapes
+
+> Dense periodic packing of spheres with a size distribution: 55 % volume (placing one sphere at a time stops below 40 %), a gap of 2 % of the smaller diameter between any two. Every drawn sphere is kept, so the sizes are exactly the requested distribution.
+
+<img src="dense_spheres-voxel.png" alt="dense_spheres: voxel grid (.vox)" width="440">
+<img src="dense_spheres-three_js.png" alt="dense_spheres: three.js viewer (screenshot)" width="440">
+
 ## dense_spheres_3d
 
 [`dense_spheres_3d.json`](../../examples/dense_spheres_3d.json) · 3D 1×1×1 · sphere_input · generator `only_inside` · 49 shapes
@@ -105,6 +123,23 @@ versions mesh differently, so the element counts in their titles change.
 
 <img src="fibres_statistics-three_js.png" alt="fibres_statistics: three.js viewer (screenshot)" width="440">
 <img src="fibres_statistics-statistics.png" alt="fibres_statistics: statistics: S2(r) and g(r)" width="440">
+
+## flat_tow_weave
+
+[`flat_tow_weave.json`](../../examples/flat_tow_weave.json) · 3D 0.5×0.5×0.0868 ·  · generator `tow_weave` · 928 shapes
+
+> Tow-level plain weave with flat yarns: every elliptical yarn is filled with fibres on a hexagonal lattice to 72 % of its section (232 fibres per yarn), 42 % of the box is fibre. The voxel grid is a preview, so its resolution check is switched off.
+
+<img src="flat_tow_weave-voxel.png" alt="flat_tow_weave: voxel grid (.vox)" width="440">
+
+## flat_weave
+
+[`flat_weave.json`](../../examples/flat_weave.json) · 3D 1×1×0.1236 ·  · generator `weave` · 8 shapes
+
+> Plain weave with flat (lenticular) yarns: 0.95 of the spacing wide and a quarter as thick, 62 % of the box is yarn. Round yarns stay below 40 %. The box is exactly as high as the fabric: Lz = 2 (amplitude + thickness / 2).
+
+<img src="flat_weave-voxel.png" alt="flat_weave: voxel grid (.vox)" width="440">
+<img src="flat_weave-three_js.png" alt="flat_weave: three.js viewer (screenshot)" width="440">
 
 ## mesh_inclusions_3d
 

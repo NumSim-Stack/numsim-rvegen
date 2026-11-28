@@ -2,6 +2,7 @@
 
 #include <numsim-core/object_registry.h>
 
+#include "../generators/dense_periodic_generator.h"
 #include "../generators/only_inside_generator.h"
 #include "../generators/periodic_generator.h"
 #include "../generators/random_generator.h"
@@ -34,6 +35,12 @@ inline void register_periodic_generator() {
 }
 
 template <typename T = double>
+inline void register_dense_periodic_generator() {
+  generator_registry_t<T>::instance()
+      .template register_type<dense_periodic_generator<T>>("dense_periodic");
+}
+
+template <typename T = double>
 inline void register_random_generator() {
   generator_registry_t<T>::instance()
       .template register_type<random_generator<T>>("random");
@@ -53,6 +60,7 @@ inline void register_deterministic_generators() {
 template <typename T = double>
 inline void register_all_generators() {
   register_only_inside_generator<T>();
+  register_dense_periodic_generator<T>();
   register_periodic_generator<T>();
   register_random_generator<T>();
   register_deterministic_generators<T>();

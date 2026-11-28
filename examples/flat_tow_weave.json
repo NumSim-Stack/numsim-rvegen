@@ -1,0 +1,15 @@
+{
+  "_comment": "Tow-level plain weave with flat yarns: every elliptical yarn is filled with fibres on a hexagonal lattice to 72 % of its section (232 fibres per yarn), 42 % of the box is fibre. The voxel grid is a preview, so its resolution check is switched off.",
+  "domain_box": [0.5, 0.5, 0.0868],
+  "generator": {
+    "type": "tow_weave",
+    "n_warp_yarns": 2, "n_weft_yarns": 2,
+    "yarn_width": 0.2, "yarn_thickness": 0.04,
+    "amplitude": 0.0234,
+    "n_segments_per_yarn": 16,
+    "fibre_radius": 0.0025, "fibre_fraction": 0.72
+  },
+  "postprocess": [
+    {"type": "voxel", "nx": 260, "ny": 260, "nz": 45, "min_voxels_per_feature": 0, "output_path": "flat_tow_weave.vox"}
+  ]
+}
