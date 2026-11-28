@@ -231,9 +231,9 @@ template <typename T>
                                      ellipse<T> const& rhs, T gap) {
   // Outside the outer bound: farther than gap. Inside the inner bound:
   // closer. In between, the distance decides.
-  if (!detail::gte_ellipses_collide<T>(detail::inflated<T>(lhs, gap), rhs))
+  if (!detail::ellipses_collide<T>(detail::inflated<T>(lhs, gap), rhs))
     return false;
-  if (detail::gte_ellipses_collide<T>(detail::grown<T>(lhs, gap), rhs))
+  if (detail::ellipses_collide<T>(detail::grown<T>(lhs, gap), rhs))
     return true;
   gte::Ellipse2<T> const& other = lhs;
   const T distance = detail::min_over_ellipse<T>(
