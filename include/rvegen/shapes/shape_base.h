@@ -47,6 +47,7 @@ public:
       : _info{other._info},
         _inclusion_id{other._inclusion_id},
         _image_shift{other._image_shift},
+        _source_input{other._source_input},
         _bounding_box{other._bounding_box ? other._bounding_box->clone()
                                           : nullptr} {}
 
@@ -64,6 +65,7 @@ protected:
       _info = other._info;
       _inclusion_id = other._inclusion_id;
       _image_shift = other._image_shift;
+      _source_input = other._source_input;
       _bounding_box = other._bounding_box ? other._bounding_box->clone()
                                           : nullptr;
     }
@@ -183,10 +185,29 @@ public:
     return _image_shift[0] == 0 && _image_shift[1] == 0 && _image_shift[2] == 0;
   }
 
+  // Which entry of the config's "shapes" drew this shape (#128): set by
+  // the generators that place shapes from inputs, empty for everything
+  // else (grains, yarns, shapes built by hand). Kept out of `info()` like
+  // inclusion_id(). Copied by clone().
+  [[nodiscard]] std::optional<std::size_t> source_input() const noexcept {
+    return _source_input;
+  }
+  void set_source_input(std::size_t index) noexcept { _source_input = index; }
+
+  // The direction a shape is long in, as a unit vector, for the orientation
+  // statistics (#128): the end-to-end direction of a tube, the major axis
+  // of an ellipse. Empty for a shape without one (the default). The sign
+  // carries no meaning: p and -p are the same orientation.
+  [[nodiscard]] virtual std::optional<std::array<value_type, 3>>
+  orientation_axis() const {
+    return std::nullopt;
+  }
+
 protected:
   rvegen::info _info;
   std::optional<std::size_t> _inclusion_id{};
   std::array<int, 3> _image_shift{0, 0, 0};
+  std::optional<std::size_t> _source_input{};
   std::unique_ptr<bounding_box_base<value_type>> _bounding_box{};
 };
 

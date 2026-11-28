@@ -77,7 +77,11 @@ public:
     j["n_inclusions"] = inclusions;
     j["volume_fraction"] = current_volume_fraction<T>(shapes, domain_box);
     if (_info != nullptr && _info->is_object())
-      for (auto const& [key, value] : _info->items()) j[key] = value;
+      for (auto const& [key, value] : _info->items()) {
+        // The proposals (thousands of sizes per input) belong to the
+        // geometry_summary writer, which reduces them to statistics.
+        if (key != "proposals") j[key] = value;
+      }
     return j;
   }
 
