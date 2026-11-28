@@ -4,6 +4,7 @@
 
 #include "../postprocess/gmsh_geo_writer.h"
 #include "../postprocess/post_process_base.h"
+#include "../postprocess/grain_orientation_writer.h"
 #include "../postprocess/run_summary_writer.h"
 #include "../postprocess/statistics_post_process.h"
 #include "../postprocess/svg_3d_writer.h"
@@ -69,6 +70,12 @@ inline void register_statistics_post_process() {
 }
 
 template <typename T = double>
+inline void register_grain_orientation_writer() {
+  post_process_registry_t<T>::instance()
+      .template register_type<grain_orientation_writer<T>>("grain_orientations");
+}
+
+template <typename T = double>
 inline void register_run_summary_writer() {
   post_process_registry_t<T>::instance()
       .template register_type<run_summary_writer<T>>("run_summary");
@@ -84,6 +91,7 @@ inline void register_all_post_processes() {
   register_svg_3d_writer<T>();
   register_statistics_post_process<T>();
   register_run_summary_writer<T>();
+  register_grain_orientation_writer<T>();
 }
 
 } // namespace rvegen

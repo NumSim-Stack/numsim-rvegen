@@ -348,7 +348,7 @@ struct misorientation_histogram {
   double bin_degrees{0.0};
   std::size_t pairs{0};
   std::vector<double> density;     // per degree; sums to 1 / bin_degrees
-  std::vector<double> mackenzie;   // the random reference at the bin centre
+  std::vector<double> mackenzie;   // the random reference, averaged over the bin
   double mean_degrees{0.0};
 };
 
@@ -367,8 +367,18 @@ misorientation_distribution(std::vector<orientation_quaternion> const& q,
   out.bin_degrees = max_cubic_disorientation_degrees / static_cast<double>(bins);
   out.density.assign(bins, 0.0);
   out.mackenzie.resize(bins);
-  for (std::size_t b = 0; b < bins; ++b)
-    out.mackenzie[b] = mackenzie_density((static_cast<double>(b) + 0.5) * out.bin_degrees);
+  // The average of the density over the bin (midpoint rule), so that it
+  // compares with the binned counts also where the density bends.
+  constexpr std::size_t parts = 64;
+  for (std::size_t b = 0; b < bins; ++b) {
+    double sum = 0.0;
+    for (std::size_t k = 0; k < parts; ++k)
+      sum += mackenzie_density(
+          (static_cast<double>(b) +
+           (static_cast<double>(k) + 0.5) / static_cast<double>(parts)) *
+          out.bin_degrees);
+    out.mackenzie[b] = sum / static_cast<double>(parts);
+  }
   const std::size_t n = q.size();
   if (n < 2) return out;
   const std::size_t all = n * (n - 1) / 2;
