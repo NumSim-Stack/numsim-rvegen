@@ -60,6 +60,7 @@
 
 #include "../shapes/polyline_tube.h"
 #include "../shapes/shape_base.h"
+#include "../shapes/swept_yarn.h"
 #include "weave_generator.h"
 
 namespace rvegen {
@@ -101,6 +102,61 @@ public:
     }
   }
 
+  // Flat yarns (#113): fibres of the given radius on a hexagonal lattice
+  // inside the section, as many as give at least `fibre_fraction` of the
+  // section's area (the fibre fraction inside a yarn, typically 0.6 to
+  // 0.8). `base` must have been built with a yarn_section.
+  //
+  // A fibre is the yarn's centreline moved sideways and up or down, so it
+  // ends in the walls like the yarn and meets its periodic neighbour.
+  // Two curves that differ by a vertical shift w are w·cos(θ) apart where
+  // the crimp has the slope angle θ, so fibres are laid out in the section
+  // squeezed in z by cos(θ_max): there they are discs of the fibre radius,
+  // at least a diameter apart and inside the squeezed outline, which keeps
+  // the round fibres apart and inside the yarn along the whole crimp. The
+  // steeper the crimp, the fewer fibres fit.
+  struct flat_tow {
+    T fibre_radius;
+    T fibre_fraction;
+  };
+  tow_weave_generator(weave_generator<T> base, flat_tow tow)
+      : _base{std::move(base)}, _n_fibres{0}, _fibre_radius_factor{T{0}} {
+    if (!_base.section()) {
+      throw std::runtime_error{
+          "tow_weave_generator: fibre_radius and fibre_fraction are for "
+          "yarns with a yarn_width and yarn_thickness"};
+    }
+    if (!(tow.fibre_radius > T{0}) || !std::isfinite(tow.fibre_radius)) {
+      throw std::runtime_error{
+          "tow_weave_generator: fibre_radius must be positive and finite"};
+    }
+    if (!(tow.fibre_fraction > T{0}) || !(tow.fibre_fraction < T{1})) {
+      throw std::runtime_error{
+          "tow_weave_generator: fibre_fraction must lie in (0, 1)"};
+    }
+    _fibre_radius = tow.fibre_radius;
+    // The slope of the crimp is the same for every yarn of a family; take
+    // the steeper family for both.
+    T slope{0};
+    for (auto const& s : _base.build()) {
+      if (auto* yarn = dynamic_cast<swept_yarn<T> const*>(s.get()))
+        slope = std::max(slope, yarn->max_slope());
+    }
+    _squeeze = T{1} / std::sqrt(T{1} + slope * slope);   // cos of the angle
+    _flat_offsets = pack_section(*_base.section(), _fibre_radius, _squeeze,
+                                 tow.fibre_fraction);
+  }
+
+  // Flat yarns: the fibres per yarn, and their share of the section area.
+  [[nodiscard]] std::size_t fibres_per_yarn() const noexcept {
+    return _base.section() ? _flat_offsets.size() : _n_fibres;
+  }
+  [[nodiscard]] T fibre_fraction_in_yarn() const noexcept {
+    if (!_base.section()) return T{0};
+    return static_cast<T>(_flat_offsets.size()) * std::numbers::pi_v<T> *
+           _fibre_radius * _fibre_radius / _base.section()->area();
+  }
+
   [[nodiscard]] std::size_t n_fibres_per_tow() const noexcept {
     return _n_fibres;
   }
@@ -113,6 +169,33 @@ public:
   [[nodiscard]] shape_vector build(cancel_fn const* cancel = nullptr) const {
     auto yarns = _base.build(cancel);
     shape_vector out;
+    if (_base.section()) {
+      out.reserve(yarns.size() * _flat_offsets.size());
+      for (std::size_t y = 0; y < yarns.size(); ++y) {
+        poll_cancel(cancel);
+        auto* yarn = dynamic_cast<swept_yarn<T> const*>(yarns[y].get());
+        if (!yarn) continue;
+        auto const& phase = y < _base.n_warp_yarns() ? _base.warp_phase_name()
+                                                     : _base.weft_phase_name();
+        const auto along = static_cast<std::size_t>(yarn->axis());
+        const auto other = static_cast<std::size_t>(1 - yarn->axis());
+        auto const& t = yarn->positions();
+        auto const& z = yarn->heights();
+        for (auto const& off : _flat_offsets) {
+          std::vector<std::array<T, 3>> centerline(t.size());
+          for (std::size_t k = 0; k < t.size(); ++k) {
+            centerline[k][along] = t[k];
+            centerline[k][other] = yarn->transverse() + off[0];
+            centerline[k][2] = z[k] + off[1];
+          }
+          auto fibre = std::make_unique<polyline_tube<T>>(centerline, _fibre_radius);
+          fibre->make_bounding_box();
+          if (!phase.empty()) fibre->set_phase_name(phase);
+          out.push_back(std::move(fibre));
+        }
+      }
+      return out;
+    }
     out.reserve(yarns.size() * _n_fibres);
 
     // Yarn radius is sniffed once from the first produced yarn — the
@@ -198,6 +281,87 @@ private:
   weave_generator<T> _base;
   std::size_t _n_fibres;
   T _fibre_radius_factor;
+  T _fibre_radius{T{0}};
+  T _squeeze{T{1}};
+  std::vector<std::array<T, 2>> _flat_offsets;   // (transverse, z) per fibre
+
+  // Is the disc of radius r around (d, w) inside the section squeezed in
+  // z by `squeeze`? Exact for the convex outline: a regular polygon around
+  // the disc is tested corner by corner.
+  [[nodiscard]] static bool disc_fits(yarn_section<T> const& section, T squeeze,
+                                      T d, T w, T r) {
+    constexpr int corners = 48;
+    const T reach = r / std::cos(std::numbers::pi_v<T> / T{corners});
+    for (int k = 0; k < corners; ++k) {
+      const T phi = T{2} * std::numbers::pi_v<T> * static_cast<T>(k) / T{corners};
+      const T pd = d + reach * std::cos(phi);
+      const T pw = w + reach * std::sin(phi);
+      if (!(std::abs(pd) < section.half_width)) return false;
+      if (!(std::abs(pw) <= squeeze * section.half_height(pd))) return false;
+    }
+    return true;
+  }
+
+  // Hexagonal lattice points of pitch p (rows along the width), shifted by
+  // (sd, sw), whose discs fit. In squeezed coordinates.
+  [[nodiscard]] static std::vector<std::array<T, 2>>
+  lattice(yarn_section<T> const& section, T squeeze, T r, T p, T sd, T sw) {
+    std::vector<std::array<T, 2>> out;
+    const T row = p * std::sqrt(T{3}) / T{2};
+    const auto rows = static_cast<long>(std::ceil(squeeze * section.half_thickness / row)) + 1;
+    const auto cols = static_cast<long>(std::ceil(section.half_width / p)) + 1;
+    for (long j = -rows; j <= rows; ++j) {
+      const T w = sw + static_cast<T>(j) * row;
+      const T shift = (j % 2 != 0) ? p / T{2} : T{0};
+      for (long i = -cols; i <= cols; ++i) {
+        const T d = sd + shift + static_cast<T>(i) * p;
+        if (disc_fits(section, squeeze, d, w, r)) out.push_back({d, w});
+      }
+    }
+    return out;
+  }
+
+  // The fibre positions (transverse, z offset) for a flat yarn: the
+  // loosest lattice that reaches the fraction, or an error naming what the
+  // tightest one reaches.
+  [[nodiscard]] static std::vector<std::array<T, 2>>
+  pack_section(yarn_section<T> const& section, T r, T squeeze, T fraction) {
+    using std::numbers::pi_v;
+    const T area = section.area();
+    const auto needed = static_cast<std::size_t>(
+        std::ceil(fraction * area / (pi_v<T> * r * r) - T{1e-9}));
+    // Four placements of the lattice against the centre of the section.
+    auto best_at = [&](T p) {
+      std::vector<std::array<T, 2>> best;
+      const T row = p * std::sqrt(T{3}) / T{2};
+      for (T sd : {T{0}, p / T{2}})
+        for (T sw : {T{0}, row / T{2}}) {
+          auto pts = lattice(section, squeeze, r, p, sd, sw);
+          if (pts.size() > best.size()) best = std::move(pts);
+        }
+      return best;
+    };
+    // The pitch a full lattice would need for the fraction, then tighter
+    // in small steps down to touching fibres.
+    const T ideal = r * std::sqrt(T{2} * pi_v<T> * squeeze / (std::sqrt(T{3}) * fraction));
+    std::vector<std::array<T, 2>> found;
+    for (T p = std::max(ideal, T{2} * r);; p = std::max(p * T{0.995}, T{2} * r)) {
+      found = best_at(p);
+      if (found.size() >= needed || !(p > T{2} * r)) break;
+    }
+    if (found.size() < needed) {
+      throw std::runtime_error{
+          "tow_weave_generator: fibres of radius " + std::to_string(r) +
+          " cannot fill " + std::to_string(fraction) + " of the yarn section; "
+          "touching fibres reach " +
+          std::to_string(static_cast<T>(found.size()) * pi_v<T> * r * r / area) +
+          " (" + std::to_string(found.size()) + " fibres). Thinner fibres, a "
+          "smaller amplitude or a lower fibre_fraction fit"};
+    }
+    // Back from squeezed to real z.
+    for (auto& q : found) q[1] /= squeeze;
+    return found;
+  }
 
   // Number of rings K needed for n points: centre + 6k per ring k,
   // i.e. the smallest K with 1 + 3K(K+1) ≥ n.

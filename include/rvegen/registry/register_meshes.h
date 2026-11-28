@@ -6,6 +6,7 @@
 #include "../shapes/ellipse.h"
 #include "../shapes/mesh_inclusion.h"
 #include "../shapes/polyline_tube.h"
+#include "../shapes/swept_yarn.h"
 #include "../shapes/rectangle.h"
 #include "../shapes/sphere.h"
 #include "../shapes/voronoi_cell.h"
@@ -16,6 +17,7 @@
 #include "../visualization/mesh_dispatcher.h"
 #include "../visualization/mesh_inclusion_mesh.h"
 #include "../visualization/polyline_tube_mesh.h"
+#include "../visualization/swept_yarn_mesh.h"
 #include "../visualization/rectangle_mesh.h"
 #include "../visualization/sphere_mesh.h"
 #include "../visualization/voronoi_cell_mesh.h"
@@ -39,6 +41,7 @@ inline void register_all_meshes() {
   d.template register_shape<rectangle<T>>();
   d.template register_shape<ellipse<T>>();
   d.template register_shape<polyline_tube<T>>();
+  d.template register_shape<swept_yarn<T>>();
   // Polycrystal / Voronoi shapes (#114): 2D cell as a flat polygon fan,
   // 3D cell as a per-face fan against the cell's outward winding.
   d.template register_shape<convex_polygon<T>>();

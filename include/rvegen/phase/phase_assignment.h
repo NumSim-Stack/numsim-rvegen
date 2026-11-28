@@ -49,6 +49,7 @@
 #include "../shapes/ellipse.h"
 #include "../shapes/mesh_inclusion.h"
 #include "../shapes/polyline_tube.h"
+#include "../shapes/swept_yarn.h"
 #include "../shapes/rectangle.h"
 #include "../shapes/shape_base.h"
 #include "../shapes/sphere.h"
@@ -66,6 +67,7 @@ template <typename T>
   if (dynamic_cast<sphere<T> const*>(&s)) return "sphere";
   if (dynamic_cast<box<T> const*>(&s)) return "box";
   if (dynamic_cast<polyline_tube<T> const*>(&s)) return "polyline_tube";
+  if (dynamic_cast<swept_yarn<T> const*>(&s)) return "swept_yarn";
   if (dynamic_cast<convex_polygon<T> const*>(&s)) return "convex_polygon";
   if (dynamic_cast<voronoi_cell<T> const*>(&s)) return "voronoi_cell";
   if (dynamic_cast<mesh_inclusion<T> const*>(&s)) return "mesh_inclusion";
@@ -74,7 +76,8 @@ template <typename T>
 
 inline bool is_known_shape_type_name(std::string const& n) {
   for (auto const* k : {"circle", "ellipse", "rectangle", "sphere", "box",
-                        "polyline_tube", "convex_polygon", "voronoi_cell",
+                        "polyline_tube", "swept_yarn", "convex_polygon",
+                        "voronoi_cell",
                         "mesh_inclusion"})
     if (n == k) return true;
   return false;
