@@ -3,6 +3,6 @@
   "domain_box": [1.0, 1.0],
   "generator": {"type": "voronoi_2d", "n_seeds": 30, "seed": 9},
   "postprocess": [
-    {"type": "gmsh_geo", "output_path": "voronoi_2d_gmsh.geo"}
+    {"type": "gmsh_geo", "tessellation": true, "output_path": "voronoi_2d_gmsh.geo"}
   ]
 }

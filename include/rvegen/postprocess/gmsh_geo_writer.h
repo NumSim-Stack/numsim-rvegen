@@ -114,6 +114,8 @@ namespace rvegen {
 // a high wall are created as translates of those on the low wall, which
 // makes the two partitions identical; each boundary face (curve) on a low
 // wall is then tied to its translate with `Periodic Surface` (`Curve`).
+// The tolerance is 1e-5 of the longest box edge, also for a thin box: a
+// box thinner than about 1e-3 of its length is visibly changed by it.
 // Cells that are not a periodic tessellation of the box are rejected.
 // Coordinates are written box-relative with Mesh.ScalingFactor = L like
 // the inclusion path (see step 0), so the merge tolerance and gmsh's own
@@ -195,7 +197,7 @@ public:
     s.template insert<bool>("recombine_quads")
         .template add<numsim_core::description_label<"if true, emits Mesh.RecombineAll = 1 in the header — gmsh recombines the triangular mesh into quadrilateral / hexahedral elements. Useful for FE-RVE workflows that need structured-style elements. Default false.">>();
     s.template insert<bool>("tessellation")
-        .template add<numsim_core::description_label<"if true, 2D convex_polygon shapes are written as a conforming tessellation (partition of the domain with shared edges, physical groups grain_<i> and boundary) instead of inclusions in a matrix. 3D voronoi_cell shapes are always written this way. Not combinable with periodic. Default false.">>();
+        .template add<numsim_core::description_label<"if true, 2D convex_polygon shapes are written as a conforming tessellation (partition of the domain with shared edges, physical groups grain_<i> and boundary) instead of inclusions in a matrix. 3D voronoi_cell shapes are always written this way. With periodic for the cells of a periodic tessellation. Default false.">>();
     return s;
   }
 
@@ -609,11 +611,15 @@ private:
     }
     auto const& p = topo.points[verts.front() - 1];
     throw std::runtime_error{
-        std::string{"gmsh_geo_writer: tessellation is not watertight: a "} +
+        std::string{"gmsh_geo_writer: tessellation is not watertight: "} +
         what + " near (" + raw_num(p[0]) + ", " + raw_num(p[1]) + ", " + raw_num(p[2]) +
         ") belongs to one cell only and is not on the domain boundary "
-        "(missing or mismatching neighbour cell; the cells of a periodic "
-        "tessellation need \"periodic\": true on this writer)"};
+        "(missing or mismatching neighbour cell" +
+        (topo.periodic
+             ? "; a vertex exactly at the merge tolerance from a wall can do "
+               "this too: move the seeds slightly)"
+             : "; the cells of a periodic tessellation need \"periodic\": "
+               "true on this writer)")};
   }
 
   using ring3 = std::vector<std::array<value_type, 3>>;
@@ -799,6 +805,16 @@ private:
           faces.push_back(std::move(ring));
         }
         if (periodic) {
+          // A cell without vertices (a seed swallowed by its neighbours
+          // in a weighted tessellation) cannot be cut.
+          const bool empty = faces.empty() ||
+              std::any_of(faces.begin(), faces.end(),
+                          [](ring3 const& r) { return r.size() < 3; });
+          if (empty) {
+            throw std::runtime_error{"gmsh_geo_writer: degenerate cell #" +
+                                     std::to_string(i) +
+                                     " (no area or volume)"};
+          }
           faces = clip_to_box(std::move(faces), topo.extent, topo.tol, is_3d);
           if (faces.empty()) continue;   // a copy that only touches the box
         }
@@ -930,7 +946,7 @@ private:
         write_ids(f->lines);
         out << "};\nPlane Surface(" << f->id << ") = {" << f->id << "};\n";
         if (f->uses == 1) {
-          require_on_wall(f->verts, topo, box, "face");
+          require_on_wall(f->verts, topo, box, "a face");
           boundary.push_back(f->id);
         }
       }
@@ -954,7 +970,7 @@ private:
               raw_num(topo.tol) + ", so they do not form a valid tessellation"};
         }
         if (uses == 1) {
-          require_on_wall({key.first, key.second}, topo, box, "edge");
+          require_on_wall({key.first, key.second}, topo, box, "an edge");
           boundary.push_back(id);
         }
       }

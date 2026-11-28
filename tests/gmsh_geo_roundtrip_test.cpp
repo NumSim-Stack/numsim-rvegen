@@ -1182,6 +1182,76 @@ void test_periodic_tessellation_always_matches() {
   REQUIRE(written == 175);
 }
 
+// One to four seeds (a cell meets its own copies), weighted cells, and
+// cells without a grain_id (grouped by inclusion then).
+void test_periodic_tessellation_few_seeds_and_weights() {
+  for (std::size_t n : {1u, 2u, 3u, 4u}) {
+    const box_t box{1.0, 0.9, 0.0};
+    rvegen::voronoi_generator_2d<double> gen{box[0], box[1],
+                                             uniform_seeds<2>(n, box, 40 + n), true};
+    check_periodic_tessellation(rvegen::voronoi_to_shapes(gen), box, n,
+                                "gmsh_rt_ptess_few_2d_" + std::to_string(n), 0.08, 1e-9);
+  }
+  for (std::size_t n : {1u, 2u, 3u}) {
+    const box_t box{1.0, 0.9, 1.1};
+    rvegen::voronoi_generator_3d<double> gen{
+        box[0], box[1], box[2], uniform_seeds<3>(n, box, 50 + n),
+        rvegen::voronoi_backend::in_house, true};
+    check_periodic_tessellation(rvegen::voronoi_to_shapes(gen), box, n,
+                                "gmsh_rt_ptess_few_3d_" + std::to_string(n), 0.25, 1e-9);
+  }
+  {
+    const box_t box{1.0, 1.0, 0.0};
+    const auto seeds = uniform_seeds<2>(30, box, 61);
+    std::vector<double> weights(seeds.size());
+    std::mt19937 eng{3};
+    for (auto& w : weights) w = std::uniform_real_distribution<double>{0.0, 0.002}(eng);
+    rvegen::voronoi_generator_2d<double> gen{box[0], box[1], seeds, true, weights};
+    auto shapes = rvegen::voronoi_to_shapes(gen);
+    check_periodic_tessellation(shapes, box, seeds.size(), "gmsh_rt_ptess_weighted_2d",
+                                0.05, 1e-9);
+    // The same without grain ids.
+    for (auto& s : shapes) s->info() = rvegen::info{};
+    rvegen::gmsh_geo_writer<double> writer{};
+    writer.set_tessellation(true);
+    writer.set_periodic(true);
+    const auto geo = geo_of(writer, shapes, box);
+    REQUIRE(group_size(geo, "grain_29") >= 1);
+    REQUIRE(group_size(geo, "grain_30") == 0);
+  }
+  {
+    const box_t box{1.0, 1.0, 1.0};
+    const auto seeds = uniform_seeds<3>(20, box, 62);
+    std::vector<double> weights(seeds.size());
+    std::mt19937 eng{4};
+    for (auto& w : weights) w = std::uniform_real_distribution<double>{0.0, 0.01}(eng);
+    rvegen::voronoi_generator_3d<double> gen{box[0], box[1], box[2], seeds,
+                                             rvegen::voronoi_backend::in_house, true,
+                                             weights};
+    check_periodic_tessellation(rvegen::voronoi_to_shapes(gen), box, seeds.size(),
+                                "gmsh_rt_ptess_weighted_3d", 0.2, 1e-9);
+  }
+  // A seed swallowed by its neighbour leaves a cell without vertices: an
+  // error, not a crash.
+  {
+    const box_t box{1.0, 1.0, 0.0};
+    rvegen::voronoi_generator_2d<double> gen{
+        box[0], box[1],
+        {{0.3, 0.3}, {0.32, 0.31}, {0.7, 0.6}, {0.2, 0.8}, {0.8, 0.2}}, true,
+        {0.0, -0.5, 0.0, 0.0, 0.0}};
+    rvegen::gmsh_geo_writer<double> writer{};
+    writer.set_tessellation(true);
+    writer.set_periodic(true);
+    std::string message;
+    try {
+      (void)geo_of(writer, rvegen::voronoi_to_shapes(gen), box);
+    } catch (std::exception const& e) {
+      message = e.what();
+    }
+    REQUIRE(message.find("degenerate cell") != std::string::npos);
+  }
+}
+
 void test_periodic_tessellation_refusals() {
   const box_t box{1.0, 1.0, 0.0};
   auto message = [&](shape_vector const& shapes, bool periodic) {
@@ -1484,6 +1554,7 @@ int main() {
   test_periodic_tessellation_scale();
   test_periodic_tessellation_cells_barely_outside();
   test_periodic_tessellation_always_matches();
+  test_periodic_tessellation_few_seeds_and_weights();
   test_periodic_tessellation_refusals();
   test_tessellation_rejects_mixing();
   test_tessellation_jittered_lattice();

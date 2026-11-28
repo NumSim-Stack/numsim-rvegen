@@ -176,7 +176,7 @@ declared by its static `parameters()` method):
 | **termination** | `number_of_inclusions`     | `target` (count)                         |
 |                 | `volume_fraction`          | `target_fraction` (0..1)                 |
 |                 | `until_full`               | (no params; relies on generator's cap)   |
-| **postprocess** | `gmsh_geo`                 | `output_path`, `periodic`, mesh size / order / algorithm / recombine knobs; Voronoi cells are written as a conforming polycrystal, with `periodic` also for a periodic tessellation (grains cut to the box, opposite walls tied together) |
+| **postprocess** | `gmsh_geo`                 | `output_path`, `periodic`, mesh size / order / algorithm / recombine knobs; Voronoi cells as a conforming polycrystal (3D always, 2D with `"tessellation": true`), with `periodic` also for a periodic tessellation (grains cut to the box, opposite walls tied together) |
 |                 | `voxel`                    | `output_path`, `nx`, `ny`, `nz` (phase-id grid); optional `subsamples`, `min_voxels_per_feature` |
 |                 | `vtk_legacy`               | `output_path`, `nx`, `ny`, `nz` (ParaView-readable); optional `subsamples`, `min_voxels_per_feature` |
 |                 | `svg`                      | `output_path`, `canvas_width` (2D picture) |
