@@ -86,6 +86,8 @@ public:
     if (!(length > T{0})) return std::nullopt;
     return std::array<T, 3>{d[0] / length, d[1] / length, d[2] / length};
   }
+  // The tube diameter, whatever the direction of the centreline.
+  [[nodiscard]] T min_width() const override { return T{2} * _radius; }
   [[nodiscard]] T volume() const override {
     if (_centerline.size() < 2) return T{0};
     T length = T{0};

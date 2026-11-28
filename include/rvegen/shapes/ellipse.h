@@ -97,6 +97,10 @@ public:
     auto const& a = this->axis[this->extent[0] > this->extent[1] ? 0 : 1];
     return std::array<T, 3>{a[0], a[1], T{0}};
   }
+  // Twice the minor semi-axis, whatever the rotation.
+  [[nodiscard]] T min_width() const override {
+    return T{2} * std::min(this->extent[0], this->extent[1]);
+  }
   [[nodiscard]] T volume() const override { return T{0}; }
 
   [[nodiscard]] std::array<T, 3> max_expansion() const override {
