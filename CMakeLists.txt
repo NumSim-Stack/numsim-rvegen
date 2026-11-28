@@ -534,6 +534,35 @@ add_test(NAME generation_report_test COMMAND rvegen_generation_report_test)
 set_tests_properties(generation_report_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+# Property, differential and fuzz tests (#131). Iteration counts are the
+# CI budget; RVEGEN_TEST_SCALE=<n> in the environment multiplies them.
+foreach(_property_test
+    broad_phase_reference_test
+    collision_sampling_test
+    mesh_fuzz_test
+    voronoi_point_location_test)
+  add_executable(rvegen_${_property_test} tests/${_property_test}.cpp)
+  target_link_libraries(rvegen_${_property_test} PRIVATE rvegen_lib)
+  add_test(NAME ${_property_test} COMMAND rvegen_${_property_test})
+  set_tests_properties(${_property_test} PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR} LABELS "property")
+endforeach()
+
+# libFuzzer target for the mesh readers (clang only): -DRVEGEN_BUILD_FUZZERS=ON.
+# tests/fuzz/mesh_reader_fuzzer.cpp says how to run it.
+option(RVEGEN_BUILD_FUZZERS "Build the libFuzzer mesh reader target (clang)" OFF)
+if(RVEGEN_BUILD_FUZZERS)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "RVEGEN_BUILD_FUZZERS needs clang (libFuzzer), not ${CMAKE_CXX_COMPILER_ID}")
+  endif()
+  add_executable(rvegen_mesh_reader_fuzzer tests/fuzz/mesh_reader_fuzzer.cpp)
+  target_link_libraries(rvegen_mesh_reader_fuzzer PRIVATE rvegen_lib)
+  target_compile_options(rvegen_mesh_reader_fuzzer PRIVATE
+    -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+  target_link_options(rvegen_mesh_reader_fuzzer PRIVATE
+    -fsanitize=fuzzer,address,undefined)
+endif()
+
 # Flat yarns (#113): the swept_yarn shape, weaves with elliptical and
 # lenticular yarns (dense, no overlap found by a direct search around every
 # crossing and across the seam, voxel fraction), tows packed into them.

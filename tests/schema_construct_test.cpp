@@ -38,6 +38,11 @@
 // three euler_*_dist keys; each mode rejects the other's keys). No
 // registered type is skipped.
 //
+// Integer keys (#131): for every registered type, each integral key
+// (size_t, int, uint64_t) set to a fractional (2.5), huge (1e30, 2^64) or,
+// for unsigned keys and int keys whose range starts at 0 or above,
+// negative (-1) value must make build_from_json throw.
+//
 // Not exercised:
 //   * Optional string keys that are not distribution references
 //     (phase_name, metadata, stl_path) are not exercised.
@@ -53,6 +58,7 @@
 #include <random>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <typeindex>
 #include <vector>
 
@@ -215,6 +221,61 @@ void attempt(std::string const& registry, std::string const& type, Fn&& fn) {
   }
 }
 
+// Is the slot integral, and may it hold -1?
+enum class integral_kind { none, may_be_negative, non_negative };
+template <typename T>
+integral_kind kind_of(typed_t<T> const& p) {
+  if constexpr (std::is_unsigned_v<T>) {
+    return integral_kind::non_negative;
+  } else {
+    for (auto const& c : p.checks()) {
+      auto const* r = dynamic_cast<numsim_core::range_hint_base const*>(c.get());
+      if (r && std::any_cast<T>(r->min_value()) >= T{0})
+        return integral_kind::non_negative;
+    }
+    return integral_kind::may_be_negative;
+  }
+}
+integral_kind integral_slot(base_t const& base) {
+  if (auto const* p = dynamic_cast<typed_t<std::size_t> const*>(&base)) return kind_of(*p);
+  if (auto const* p = dynamic_cast<typed_t<std::uint64_t> const*>(&base)) return kind_of(*p);
+  if (auto const* p = dynamic_cast<typed_t<int> const*>(&base)) return kind_of(*p);
+  return integral_kind::none;
+}
+
+int rejected = 0;
+template <typename Registry, typename... Args>
+void reject_bad_integers(Registry& reg, std::string const& name, std::string const& skip,
+                         Args&... extra) {
+  for (auto const& type : reg.registered_types()) {
+    if (type == skip) continue;
+    auto const& schema = reg.schema(type);
+    for (auto const& [key, param] : schema) {
+      const auto kind = integral_slot(*param);
+      if (kind == integral_kind::none) continue;
+      std::vector<json> bad{json(2.5), json(1e30), json::parse("18446744073709551616")};
+      if (kind == integral_kind::non_negative) bad.push_back(json(-1));
+      for (auto const& value : bad) {
+        auto cfg = make_config(schema, type);
+        cfg[key] = value;
+        bool threw = false;
+        try {
+          (void)rvegen::build_from_json(reg, cfg, extra...);
+        } catch (std::exception const&) {
+          threw = true;
+        }
+        if (threw) {
+          ++rejected;
+        } else {
+          std::cerr << "FAIL " << name << "/" << type << ": \"" << key << "\": "
+                    << value.dump() << " accepted\n";
+          ++failures;
+        }
+      }
+    }
+  }
+}
+
 template <typename Registry, typename... Args>
 void run_registry(Registry& reg, std::string const& name,
                   std::string const& skip, Args&... extra) {
@@ -348,6 +409,23 @@ int main() {
     std::filesystem::remove(stl, ec);
   }
 
+  // Integer keys reject fractional, huge and (where not allowed) negative
+  // values, for every registered type.
+  reject_bad_integers(rvegen::distribution_registry_t<>::instance(), "distribution", "",
+                      engine);
+  reject_bad_integers(rvegen::direction_distribution_registry_t<>::instance(),
+                      "direction_distribution", "", engine);
+  reject_bad_integers(rvegen::generator_registry_t<>::instance(), "generator", "");
+  reject_bad_integers(rvegen::termination_registry_t<>::instance(), "termination", "",
+                      box);
+  reject_bad_integers(rvegen::post_process_registry_t<>::instance(), "post_process", "");
+  reject_bad_integers(rvegen::input_registry_t<>::instance(), "input",
+                      "mesh_inclusion_input", dists);
+  if (rejected < 100) {
+    std::cerr << "FAIL only " << rejected << " bad integer values tried\n";
+    ++failures;
+  }
+
   run_shape<rvegen::circle<>>("circle");
   run_shape<rvegen::rectangle<>>("rectangle");
   run_shape<rvegen::ellipse<>>("ellipse");
@@ -359,6 +437,6 @@ int main() {
     return EXIT_FAILURE;
   }
   std::cout << "schema_construct_test: PASS (" << constructed
-            << " types constructed)\n";
+            << " types constructed, " << rejected << " bad integer values rejected)\n";
   return EXIT_SUCCESS;
 }
