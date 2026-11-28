@@ -1,0 +1,18 @@
+{
+  "_comment": "Dense periodic packing: 998 equal discs at 65 % area, well above the 55 % at which placing one disc at a time jams. All discs are drawn first and then pushed apart until none overlap (generator dense_periodic). The statistics file has S2(r) and g(r): g(r) has the liquid-like peaks of a random dense packing and no crystal order.",
+  "domain_box": [1.0, 1.0],
+  "seed": 3,
+  "distributions": {
+    "any": {"type": "uniform_real", "a": 0.0, "b": 1.0},
+    "radius": {"type": "constant", "value": 0.0144}
+  },
+  "shapes": [
+    {"type": "circle_input", "pos_x_dist": "any", "pos_y_dist": "any", "radius_dist": "radius"}
+  ],
+  "generator": {"type": "dense_periodic"},
+  "termination": {"type": "volume_fraction", "target_fraction": 0.65},
+  "postprocess": [
+    {"type": "svg", "canvas_width": 800.0, "output_path": "dense_discs.svg"},
+    {"type": "statistics", "nx": 1024, "ny": 1024, "nbins": 120, "output_path": "dense_discs.csv"}
+  ]
+}

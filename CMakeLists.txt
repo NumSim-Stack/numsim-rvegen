@@ -563,6 +563,15 @@ if(RVEGEN_BUILD_FUZZERS)
     -fsanitize=fuzzer,address,undefined)
 endif()
 
+# Dense periodic packings (#112): equal discs to 0.65 and equal spheres to
+# 0.55 without overlap or crystal order, drawn sizes kept, gaps kept,
+# seeded runs repeat, targets beyond reach reported.
+add_executable(rvegen_dense_packing_test tests/dense_packing_test.cpp)
+target_link_libraries(rvegen_dense_packing_test PRIVATE rvegen_lib)
+add_test(NAME dense_packing_test COMMAND rvegen_dense_packing_test)
+set_tests_properties(dense_packing_test PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
 # Flat yarns (#113): the swept_yarn shape, weaves with elliptical and
 # lenticular yarns (dense, no overlap found by a direct search around every
 # crossing and across the seam, voxel fraction), tows packed into them.

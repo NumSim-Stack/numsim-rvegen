@@ -29,7 +29,8 @@
 // "periodic" says how the box ends. true: lags wrap around, right for an
 // RVE that was generated periodic. false: only pairs inside the box are
 // counted, right for everything else. Left out, it follows the generator
-// ("periodic" generator, or a generator with "periodic": true), and is
+// ("periodic" or "dense_periodic" generator, or a generator with
+// "periodic": true), and is
 // false when the post-process runs outside the pipeline.
 //
 // With phases declared, the same four columns follow for every phase
@@ -133,7 +134,8 @@ public:
     if (generator == config->end() || !generator->is_object()) return false;
     auto const type = generator->find("type");
     if (type != generator->end() && type->is_string() &&
-        type->template get<std::string>() == "periodic") {
+        (type->template get<std::string>() == "periodic" ||
+         type->template get<std::string>() == "dense_periodic")) {
       return true;
     }
     auto const flag = generator->find("periodic");
