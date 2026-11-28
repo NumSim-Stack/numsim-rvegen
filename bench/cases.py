@@ -269,7 +269,7 @@ def cases():
     for n in (1_000, 10_000, 100_000):
         add(f"circles_dense_{n}", "circles, dense_periodic, 65 %", n, None,
             circles(n, 0.65, generator="dense_periodic"), large=n > 10_000)
-    for n in (1_000, 10_000, 100_000):
+    for n in (1_000, 10_000, 50_000):
         add(f"spheres_dense_{n}", "spheres, dense_periodic, 55 %", n, None,
             spheres(n, 0.55, generator="dense_periodic"), large=n > 10_000)
     for n in (100, 400):
