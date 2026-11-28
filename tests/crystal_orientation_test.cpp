@@ -14,8 +14,11 @@
 
 #include <algorithm>
 #include <array>
+#include <clocale>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -35,6 +38,8 @@
 #include "rvegen/statistics/crystal_orientation.h"
 
 namespace {
+
+constexpr std::uint64_t RANDOM_ORIENTATION_CHECKSUM = 17471188585366214585ull;
 
 int failures = 0;
 
@@ -230,10 +235,44 @@ void test_random_matches_mackenzie() {
   // Seeded: the same again, and different with another seed.
   REQUIRE(rvegen::random_orientations(600, 2024) == q);
   REQUIRE(rvegen::random_orientations(600, 2025) != q);
-  // A subset of the pairs when there are more than asked for.
+  // A random sample of the pairs when there are more than asked for: as
+  // many as asked, the same every time, and without a pattern (two
+  // orientations taking turns: 3/4 of... half the pairs are misoriented).
   const auto thinned = rvegen::misorientation_distribution(q, 21, 5000);
-  REQUIRE(thinned.pairs <= 5000 && thinned.pairs > 4000);
+  REQUIRE(thinned.pairs == 5000);
   REQUIRE(near(thinned.mean_degrees, 40.7358, 0.6));
+  REQUIRE(rvegen::misorientation_distribution(q, 21, 5000).density == thinned.density);
+  {
+    std::vector<orientation_quaternion> two;
+    for (int i = 0; i < 3001; ++i) two.push_back(q[i % 2]);
+    const double apart = rvegen::cubic_disorientation(q[0], q[1]) / deg;
+    const double exact = rvegen::misorientation_distribution(two, 8, 100'000'000).mean_degrees;
+    REQUIRE(near(exact, apart * 1500.0 * 1501.0 / (3001.0 * 1500.0), 1e-9));
+    REQUIRE(near(rvegen::misorientation_distribution(two, 8, 20000).mean_degrees,
+                 exact, 0.02 * apart));
+  }
+  // The cost follows max_pairs, not the number of grains.
+  {
+    const auto many = rvegen::random_orientations(200000, 1);
+    const auto h = rvegen::misorientation_distribution(many, 16, 20000);
+    REQUIRE(h.pairs == 20000 && near(h.mean_degrees, 40.7358, 0.4));
+  }
+  // The random source, bit for bit: a checksum of 1000 quaternions that
+  // holds on every compiler and machine.
+  {
+    std::uint64_t hash = 1469598103934665603ull;
+    for (auto const& g : rvegen::random_orientations(1000, 12345))
+      for (double c : g) {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &c, sizeof bits);
+        for (int byte = 0; byte < 8; ++byte) {
+          hash ^= (bits >> (8 * byte)) & 0xffu;
+          hash *= 1099511628211ull;
+        }
+      }
+    std::cout << "  random orientations checksum " << hash << '\n';
+    REQUIRE(hash == RANDOM_ORIENTATION_CHECKSUM);
+  }
   // No pairs: zeros, not NaN.
   const auto one = rvegen::misorientation_distribution({q[0]}, 4);
   REQUIRE(one.pairs == 0 && one.density == std::vector<double>(4, 0.0));
@@ -330,6 +369,32 @@ void test_files() {
               .find("expected 4") != std::string::npos);
   REQUIRE(message("1 2 nan\n", orientation_file_format::bunge_degrees)
               .find("not a number") != std::string::npos);
+  REQUIRE(message("1 2 0x10\n", orientation_file_format::bunge_degrees)
+              .find("not a number") != std::string::npos);
+  REQUIRE(message("1 2 1e999\n", orientation_file_format::bunge_degrees)
+              .find("out of range") != std::string::npos);
+  // A byte-order mark, an explicit sign, exponents.
+  const auto marked = read("\xEF\xBB\xBF+90 0 0\n1.5e1 -2E0 .5\n",
+                           orientation_file_format::bunge_degrees);
+  REQUIRE(marked.size() == 2);
+  REQUIRE(same_rotation(marked[0], rvegen::quaternion_from_bunge(90 * deg, 0, 0)));
+  REQUIRE(same_rotation(marked[1],
+                        rvegen::quaternion_from_bunge(15 * deg, -2 * deg, 0.5 * deg)));
+  // The decimal point does not follow the program's locale.
+  if (std::setlocale(LC_ALL, "de_DE.UTF-8") != nullptr ||
+      std::setlocale(LC_ALL, "en_DK.utf8") != nullptr) {
+    const auto local = read("1.5 2.5 3.5\n", orientation_file_format::bunge_degrees);
+    REQUIRE(same_rotation(local[0],
+                          rvegen::quaternion_from_bunge(1.5 * deg, 2.5 * deg, 3.5 * deg)));
+    std::setlocale(LC_ALL, "C");
+  }
+  // The name of each format.
+  REQUIRE(rvegen::orientation_file_format_from_name("bunge_radians") ==
+          orientation_file_format::bunge_radians);
+  REQUIRE(rvegen::orientation_file_format_from_name("bunge_degrees") ==
+          orientation_file_format::bunge_degrees);
+  REQUIRE(rvegen::orientation_file_format_from_name("quaternion") ==
+          orientation_file_format::quaternion);
   bool threw = false;
   try {
     (void)rvegen::orientation_file_format_from_name("euler");
@@ -348,7 +413,7 @@ rvegen::pipeline_options quiet(bool post = false) {
 void test_pipeline() {
   for (int dimension : {2, 3}) {
     for (bool periodic : {false, true}) {
-      json config = {{"domain_box", dimension == 3 ? json{1.0, 1.0, 1.0} : json{1.0, 1.0, 0.0}},
+      json config = {{"domain_box", dimension == 3 ? json{1.5, 0.75, 0.5} : json{1.5, 0.75, 0.0}},
                      {"seed", 4},
                      {"generator",
                       {{"type", dimension == 3 ? "voronoi_3d" : "voronoi_2d"},
@@ -379,8 +444,9 @@ void test_pipeline() {
 
       // The table: one row per grain, ids as in the voxel grid.
       const std::size_t n = 24, nz = dimension == 3 ? n : 1;
-      const auto grid = rvegen::sample_voxel_grid(result.shapes, result.domain_box, n, n, nz);
-      const std::set<rvegen::phase_id> in_grid(grid.begin(), grid.end());
+      const auto table_grid =
+          rvegen::sample_voxel_grid(result.shapes, result.domain_box, n, n, nz);
+      const std::set<rvegen::phase_id> in_grid(table_grid.begin(), table_grid.end());
       std::ostringstream table;
       rvegen::grain_orientation_writer<double>{"unused"}.write(table, result.shapes,
                                                                result.domain_box);
@@ -413,12 +479,25 @@ void test_pipeline() {
       std::ostringstream vtk;
       rvegen::grain_orientation_writer<double> writer{
           "unused", rvegen::grain_orientation_writer<double>::format::vtk};
-      writer.set_grid(n, n, nz);
+      // A grid that differs along every axis, in a box that does too.
+      (void)nz;
+      const std::size_t gx = 12, gy = 3, gz = dimension == 3 ? 8 : 1;
+      const auto grid = rvegen::sample_voxel_grid(result.shapes, result.domain_box, gx, gy, gz);
+      writer.set_grid(gx, gy, gz);
       writer.write(vtk, result.shapes, result.domain_box);
       std::istringstream text{vtk.str()};
       std::vector<std::size_t> ids;
       std::vector<std::array<double, 4>> cells;
+      std::vector<std::array<double, 3>> angles;
       while (std::getline(text, line)) {
+        if (line.starts_with("euler_bunge 3 ")) {
+          for (std::size_t c = 0; c < grid.size(); ++c) {
+            std::array<double, 3> e{};
+            for (double& x : e) text >> x;
+            angles.push_back(e);
+          }
+          continue;
+        }
         if (line == "LOOKUP_TABLE default") {
           for (std::size_t c = 0; c < grid.size(); ++c) {
             std::size_t id = 0;
@@ -441,6 +520,19 @@ void test_pipeline() {
           cells_match = cells_match && near(cells[c][k], grains.at(ids[c])[k], 1e-6);
       }
       REQUIRE(cells_match);
+      // The angles are degrees and describe the cell's quaternion.
+      REQUIRE(angles.size() == grid.size());
+      bool angles_match = angles.size() == grid.size();
+      for (std::size_t c = 0; angles_match && c < grid.size(); ++c)
+        angles_match = same_rotation(
+            rvegen::quaternion_from_bunge(angles[c][0] * deg, angles[c][1] * deg,
+                                          angles[c][2] * deg),
+            grains.at(ids[c]), 1e-5);
+      REQUIRE(angles_match);
+      REQUIRE(vtk.str().find(dimension == 3 ? "DIMENSIONS 13 4 9\n"
+                                            : "DIMENSIONS 13 4 1\n") != std::string::npos);
+      REQUIRE(vtk.str().find(dimension == 3 ? "SPACING 0.125 0.25 0.0625\n"
+                                            : "SPACING 0.125 0.25 1\n") != std::string::npos);
       REQUIRE(vtk.str().find("CELL_DATA " + std::to_string(grid.size())) != std::string::npos);
       REQUIRE(vtk.str().find("euler_bunge 3 " + std::to_string(grid.size()) + " float") !=
               std::string::npos);
@@ -494,6 +586,72 @@ void test_pipeline_sources_and_refusals() {
   REQUIRE(message({{"type", "voronoi_3d"}, {"n_seeds", 5}, {"orientations", "fibre"},
                    {"fibre_crystal_axis", {1, 1}}, {"fibre_sample_axis", {0, 0, 1}}})
               .find("needs three numbers") != std::string::npos);
+  // A key of another kind of orientations: said, not ignored.
+  REQUIRE(message({{"type", "voronoi_3d"}, {"n_seeds", 5}, {"orientation_seed", 3}})
+              .find("'orientation_seed' needs \"orientations\"") != std::string::npos);
+  REQUIRE(message({{"type", "voronoi_3d"}, {"n_seeds", 5}, {"fibre_scatter_degrees", 5.0}})
+              .find("'fibre_scatter_degrees' needs \"orientations\": \"fibre\"") !=
+          std::string::npos);
+  REQUIRE(message({{"type", "voronoi_3d"}, {"n_seeds", 5}, {"orientations", "random"},
+                   {"orientation_path", "x.txt"}})
+              .find("'orientation_path' needs \"orientations\": \"file\"") !=
+          std::string::npos);
+  REQUIRE(message({{"type", "voronoi_3d"}, {"n_seeds", 5}, {"orientations", "random"},
+                   {"fibre_crystal_axis", {1, 0, 0}}})
+              .find("'fibre_crystal_axis' needs") != std::string::npos);
+  // The other two file formats through the pipeline.
+  {
+    std::ofstream file{list};
+    for (int g = 0; g < 10; ++g) file << 0.1 * g << " 0.5 0.25\n";
+  }
+  {
+    json c = config;
+    c["generator"]["orientation_format"] = "bunge_radians";
+    const auto grains = rvegen::grain_orientations(rvegen::run_pipeline(c, quiet()).shapes);
+    for (std::size_t g = 0; g < 10; ++g)
+      REQUIRE(same_rotation(grains.at(g + 1),
+                            rvegen::quaternion_from_bunge(0.1 * double(g), 0.5, 0.25)));
+    std::ofstream file{list};
+    for (int g = 0; g < 10; ++g) file << "2 0 0 " << g << "\n";
+    file.close();
+    c["generator"]["orientation_format"] = "quaternion";
+    const auto q = rvegen::grain_orientations(rvegen::run_pipeline(c, quiet()).shapes);
+    for (std::size_t g = 0; g < 10; ++g) {
+      const double norm = std::sqrt(4.0 + double(g * g));
+      REQUIRE(near(q.at(g + 1)[0], 2.0 / norm) && near(q.at(g + 1)[3], double(g) / norm));
+    }
+  }
+  // The orientations do not follow the stream that placed the seeds: with
+  // the generator's seed alone they differ from random_orientations(seed).
+  {
+    const auto grains = rvegen::grain_orientations(
+        rvegen::run_pipeline(json{{"domain_box", {1.0, 1.0, 1.0}}, {"seed", 2},
+                                  {"generator", {{"type", "voronoi_3d"}, {"n_seeds", 10},
+                                                 {"seed", 77}, {"orientations", "random"}}}},
+                             quiet()).shapes);
+    REQUIRE(grains.at(1) != rvegen::random_orientations(10, 77)[0]);
+    REQUIRE(grains.at(1) ==
+            rvegen::random_orientations(10, 77ull ^ 0x9e3779b97f4a7c15ull)[0]);
+  }
+  // The scatter of a fibre texture arrives in degrees.
+  {
+    const auto grains = rvegen::grain_orientations(
+        rvegen::run_pipeline(json{{"domain_box", {1.0, 1.0, 1.0}}, {"seed", 2},
+                                  {"generator", {{"type", "voronoi_3d"}, {"n_seeds", 400},
+                                                 {"orientations", "fibre"},
+                                                 {"fibre_crystal_axis", {0, 0, 1}},
+                                                 {"fibre_sample_axis", {0, 0, 1}},
+                                                 {"fibre_scatter_degrees", 6.0}}}},
+                             quiet()).shapes);
+    double squares = 0.0;
+    for (auto const& [id, q] : grains) {
+      const double tilt =
+          std::acos(std::clamp(rvegen::crystal_to_sample(q, {0, 0, 1})[2], -1.0, 1.0));
+      squares += tilt * tilt;
+    }
+    REQUIRE(near(std::sqrt(squares / 400.0) / deg, 6.0 * std::sqrt(2.0 / 3.0), 0.5));
+  }
+
   // The writer without orientations says where they come from; no file.
   std::remove(out.c_str());
   REQUIRE(message({{"type", "voronoi_3d"}, {"n_seeds", 5}},
@@ -534,6 +692,9 @@ void test_pipeline_sources_and_refusals() {
     double angle = 0.0, density = 0.0, reference = 0.0;
     fields >> angle >> density >> reference;
     REQUIRE(!fields.fail());
+    // The reference column is Mackenzie's density, averaged over the bin.
+    REQUIRE(reference > 0.0);
+    REQUIRE(near(reference, rvegen::mackenzie_density(angle), 0.004));
     area += density;
     ++rows;
   }

@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -54,10 +55,13 @@ inline constexpr double pi = std::numbers::pi;
 
 [[nodiscard]] inline orientation_quaternion
 multiply(orientation_quaternion const& p, orientation_quaternion const& q) {
-  return {p[0] * q[0] - p[1] * q[1] - p[2] * q[2] - p[3] * q[3],
-          p[0] * q[1] + p[1] * q[0] + p[2] * q[3] - p[3] * q[2],
-          p[0] * q[2] - p[1] * q[3] + p[2] * q[0] + p[3] * q[1],
-          p[0] * q[3] + p[1] * q[2] - p[2] * q[1] + p[3] * q[0]};
+  // Every product rounded on its own (no fused multiply-add), so the
+  // result has the same bits with every compiler setting.
+  using portable_detail::mul;
+  return {mul(p[0], q[0]) - mul(p[1], q[1]) - mul(p[2], q[2]) - mul(p[3], q[3]),
+          mul(p[0], q[1]) + mul(p[1], q[0]) + mul(p[2], q[3]) - mul(p[3], q[2]),
+          mul(p[0], q[2]) - mul(p[1], q[3]) + mul(p[2], q[0]) + mul(p[3], q[1]),
+          mul(p[0], q[3]) + mul(p[1], q[2]) - mul(p[2], q[1]) + mul(p[3], q[0])};
 }
 
 [[nodiscard]] inline orientation_quaternion
@@ -69,8 +73,9 @@ conjugate(orientation_quaternion const& q) {
 // quaternion without a direction.
 [[nodiscard]] inline orientation_quaternion
 normalized(orientation_quaternion q) {
-  const double norm =
-      std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+  using portable_detail::mul;
+  const double norm = std::sqrt(mul(q[0], q[0]) + mul(q[1], q[1]) +
+                                mul(q[2], q[2]) + mul(q[3], q[3]));
   if (!(norm > 0.0) || !std::isfinite(norm))
     throw std::invalid_argument{
         "orientation: a quaternion needs finite components, not all zero"};
@@ -191,7 +196,9 @@ inline const double max_cubic_disorientation_degrees =
 // ---- sources ---------------------------------------------------------------
 
 // n uniformly random orientations (no texture). The same seed gives the
-// same quaternions on every platform.
+// same quaternions, bit for bit, on every platform (portable sampler and
+// math, no fused multiply-add). The fibre source and the Euler angles use
+// the platform's math library and agree across platforms to rounding.
 [[nodiscard]] inline std::vector<orientation_quaternion>
 random_orientations(std::size_t n, std::uint64_t seed) {
   std::mt19937_64 engine{seed};
@@ -210,8 +217,11 @@ random_orientations(std::size_t n, std::uint64_t seed) {
 // (lattice coordinates, e.g. {1, 1, 1}) lies along `sample_axis` (box
 // coordinates, e.g. the drawing direction {0, 0, 1}); the rotation about
 // that axis is uniformly random. With scatter the lattice is turned on top
-// by an angle |N(0, scatter)| about a uniformly random axis, so `scatter`
-// (radians) is the spread of the angle between the two directions.
+// by an angle |N(0, scatter)| about a uniformly random axis: `scatter`
+// (radians) is the spread of that extra rotation. The angle between the
+// two directions is smaller, since only the part of the rotation normal
+// to the axis tilts it: its mean is 0.63 scatter, its rms 0.82 scatter.
+// This is a simple spread, not a Gaussian orientation distribution.
 [[nodiscard]] inline std::vector<orientation_quaternion>
 fibre_orientations(std::size_t n, std::array<double, 3> const& crystal_axis,
                    std::array<double, 3> const& sample_axis,
@@ -250,11 +260,12 @@ fibre_orientations(std::size_t n, std::array<double, 3> const& crystal_axis,
   for (std::size_t i = 0; i < n; ++i) {
     const double spin = 2.0 * pi * u(engine);
     auto q = multiply(about_axis(s, spin), align);
+    // A uniformly random axis and a half-normal angle; drawn also without
+    // scatter, so that changing the scatter leaves the spins as they are.
+    const double z = 2.0 * u(engine) - 1.0, azimuth = 2.0 * pi * u(engine);
+    const double rho = std::sqrt(std::max(0.0, 1.0 - z * z));
+    const double angle = scatter * std::abs(normal_draw(engine));
     if (scatter > 0.0) {
-      // A uniformly random axis and a half-normal angle.
-      const double z = 2.0 * u(engine) - 1.0, azimuth = 2.0 * pi * u(engine);
-      const double rho = std::sqrt(std::max(0.0, 1.0 - z * z));
-      const double angle = scatter * std::abs(normal_draw(engine));
       q = multiply(q, about_axis({rho * std::cos(azimuth), rho * std::sin(azimuth), z},
                                  angle));
     }
@@ -277,7 +288,8 @@ orientation_file_format_from_name(std::string const& name) {
 
 // One orientation per line: "phi1 Phi phi2" (Bunge) or "w x y z". Numbers
 // are separated by blanks, tabs, commas or semicolons; empty lines and
-// what follows a '#' are skipped. A quaternion is normalised.
+// what follows a '#' are skipped. A quaternion is normalised. Numbers are
+// read with a decimal point whatever locale the program has set.
 [[nodiscard]] inline std::vector<orientation_quaternion>
 read_orientations(std::istream& in, orientation_file_format format,
                   std::string const& name = "orientation file") {
@@ -287,23 +299,24 @@ read_orientations(std::istream& in, orientation_file_format format,
   std::size_t number = 0;
   while (std::getline(in, line)) {
     ++number;
+    if (number == 1 && line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
     if (auto const hash = line.find('#'); hash != std::string::npos)
       line.erase(hash);
     for (char& ch : line)
       if (ch == ',' || ch == ';' || ch == '\t' || ch == '\r') ch = ' ';
     std::istringstream fields{line};
-    fields.imbue(std::locale::classic());
     std::vector<double> values;
     std::string field;
     while (fields >> field) {
-      std::size_t used = 0;
       double value = 0.0;
-      try {
-        value = std::stod(field, &used);
-      } catch (std::exception const&) {
-        used = 0;
-      }
-      if (used != field.size() || !std::isfinite(value))
+      // from_chars: no locale. A leading '+' is allowed in such files.
+      char const* first = field.data() + (field.starts_with('+') ? 1 : 0);
+      char const* const last = field.data() + field.size();
+      auto const [end, error] = std::from_chars(first, last, value);
+      if (error == std::errc::result_out_of_range)
+        throw std::runtime_error{name + ", line " + std::to_string(number) +
+                                 ": '" + field + "' is out of range"};
+      if (error != std::errc{} || end != last || !std::isfinite(value))
         throw std::runtime_error{name + ", line " + std::to_string(number) +
                                  ": '" + field + "' is not a number"};
       values.push_back(value);
@@ -355,8 +368,9 @@ struct misorientation_histogram {
 // Disorientation angles (cubic) between all pairs of the given orientations,
 // in `bins` bins from 0 to the largest possible angle. All pairs, not only
 // neighbours: the uncorrelated distribution, which is what a texture alone
-// determines. Beyond `max_pairs` a fixed, evenly spread subset of the pairs
-// is taken.
+// determines. With more pairs than `max_pairs`, that many random pairs
+// are drawn instead (seeded: the same every time), so the cost is bounded
+// by max_pairs whatever the number of grains.
 [[nodiscard]] inline misorientation_histogram
 misorientation_distribution(std::vector<orientation_quaternion> const& q,
                             std::size_t bins,
@@ -381,19 +395,31 @@ misorientation_distribution(std::vector<orientation_quaternion> const& q,
   }
   const std::size_t n = q.size();
   if (n < 2) return out;
-  const std::size_t all = n * (n - 1) / 2;
-  const std::size_t stride = all > max_pairs ? (all + max_pairs - 1) / max_pairs : 1;
   double sum = 0.0;
-  std::size_t index = 0;
-  for (std::size_t i = 0; i < n; ++i) {
-    for (std::size_t j = i + 1; j < n; ++j, ++index) {
-      if (index % stride != 0) continue;
-      const double degrees =
-          cubic_disorientation(q[i], q[j]) * 180.0 / orientation_detail::pi;
-      const auto b = static_cast<std::size_t>(degrees / out.bin_degrees);
-      out.density[std::min(b, bins - 1)] += 1.0;
-      sum += degrees;
-      ++out.pairs;
+  auto add = [&](std::size_t i, std::size_t j) {
+    const double degrees =
+        cubic_disorientation(q[i], q[j]) * 180.0 / orientation_detail::pi;
+    const auto b = static_cast<std::size_t>(degrees / out.bin_degrees);
+    out.density[std::min(b, bins - 1)] += 1.0;
+    sum += degrees;
+    ++out.pairs;
+  };
+  if (max_pairs == 0)
+    throw std::invalid_argument{"misorientation: max_pairs must be >= 1"};
+  const bool sample = 0.5L * static_cast<long double>(n) *
+                          static_cast<long double>(n - 1) >
+                      static_cast<long double>(max_pairs);
+  if (!sample) {
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = i + 1; j < n; ++j) add(i, j);
+  } else {
+    std::mt19937_64 engine{0x6d69736f72ull};
+    portable_uniform_int<std::size_t> first{0, n - 1}, other{0, n - 2};
+    for (std::size_t k = 0; k < max_pairs; ++k) {
+      const std::size_t i = first(engine);
+      std::size_t j = other(engine);
+      if (j >= i) ++j;   // uniform over the other grains
+      add(i, j);
     }
   }
   for (double& d : out.density)

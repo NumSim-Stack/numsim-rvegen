@@ -76,7 +76,7 @@ inline void add_voronoi_fields(parameter_controller_t& s) {
   s.template optional<double>("fibre_scatter_degrees", 0.0)
       .template add<min_only<0.0>>()
       .template add<numsim_core::unit_label<"degrees">>()
-      .template add<numsim_core::description_label<"orientations 'fibre': spread of the angle between the two axes (half-normal)">>();
+      .template add<numsim_core::description_label<"orientations 'fibre': spread (half-normal) of an extra rotation about a random axis; the angle between the two axes then has a mean of 0.63 and an rms of 0.82 times this">>();
   s.template insert<std::string>("orientation_path")
       .template add<numsim_core::description_label<"orientations 'file': text file with one orientation per line, in grain order">>();
   s.template optional<std::string>("orientation_format", std::string{"bunge_degrees"})
@@ -91,10 +91,31 @@ void assign_orientations(Vec& shapes, parameter_handler_t const& h,
                          std::uint64_t pipeline_seed, char const* who) {
   const auto kind = h.template get<std::string>("orientations");
   auto const given = [&](char const* key) { return h.contains(key); };
-  // Without orientations their other keys have nothing to act on.
-  if (kind == "none") {
-    return;
+  // A key that belongs to another kind of orientations has nothing to
+  // act on: said, so a forgotten "orientations" does not pass unnoticed.
+  auto const axis_given = [&](char const* key) {
+    return given(key) && !h.template get<std::vector<double>>(key).empty();
+  };
+  auto const refuse = [&](char const* key, char const* needs) {
+    throw std::runtime_error{std::string{who} + ": '" + key +
+                             "' needs \"orientations\": " + needs};
+  };
+  if (kind == "none" && given("orientation_seed"))
+    refuse("orientation_seed", "\"random\" or \"fibre\"");
+  if (kind != "fibre") {
+    for (char const* key : {"fibre_crystal_axis", "fibre_sample_axis"})
+      if (axis_given(key)) refuse(key, "\"fibre\"");
+    if (h.template get<double>("fibre_scatter_degrees") != 0.0)
+      refuse("fibre_scatter_degrees", "\"fibre\"");
   }
+  if (kind != "file") {
+    if (given("orientation_path") &&
+        !h.template get<std::string>("orientation_path").empty())
+      refuse("orientation_path", "\"file\"");
+    if (h.template get<std::string>("orientation_format") != "bunge_degrees")
+      refuse("orientation_format", "\"file\"");
+  }
+  if (kind == "none") return;
   std::size_t grains = 0;
   for (auto const& s : shapes)
     if (s->info().contains("grain_id"))
