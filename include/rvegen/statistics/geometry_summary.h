@@ -12,7 +12,8 @@
 //     "volume_fraction": {"shapes": .., "voxel": .. | null},
 //     "inputs": [{"index", "type", "phase", "placed", "proposed",
 //                 "acceptance", "volume_fraction",
-//                 "size": {"placed": STATS, "proposed": STATS | null},
+//                 "size": {"placed": STATS, "proposed": STATS | null,
+//                          "proposed_stride": 1 | 2 | 4 ...},
 //                 "orientation": {"placed": A2, "proposed": A2 | null} | null}],
 //     "phases": [{"name", "id", "count", "volume_fraction",
 //                 "voxel_volume_fraction", "size": STATS}],
@@ -71,9 +72,14 @@ struct geometry_summary_options {
   std::size_t histogram_bins{20};
   // Voxel grid for the voxel volume fractions; nx = 0: none ("voxel": null).
   std::size_t nx{0}, ny{0}, nz{0};
-  // Surface gaps cost a few dozen distance tests per pair of neighbours:
-  // with more inclusions than this they are left out ("gap": {"skipped"}).
+  // Surface gaps cost a few dozen distance tests per pair of neighbours
+  // (microseconds for circles, spheres and boxes, about a millisecond for
+  // a pair with an ellipse, more for meshes and long tubes): with more
+  // inclusions than this they are left out ("gap": {"skipped"}).
   std::size_t max_gap_shapes{20000};
+  // Asked between inclusions while the gaps are measured; true stops with
+  // generation_cancelled.
+  cancel_fn const* cancel{nullptr};
 };
 
 namespace detail {
@@ -136,7 +142,8 @@ sample_statistics(std::vector<double> values, std::size_t bins,
   if (bins > 0 && std::isfinite(lo) && std::isfinite(hi)) {
     if (!(hi > lo)) {   // one value (or none apart): a bin around it
       const double half = lo != 0.0 ? 0.5 * std::abs(lo) * 1e-6 : 0.5e-6;
-      lo -= half;
+      // Not below 0 for a sample of zeros (touching shapes).
+      lo = lo == 0.0 ? 0.0 : lo - half;
       hi += half;
     }
     std::vector<std::size_t> tally(bins, 0);
@@ -182,8 +189,10 @@ inline void add_axis(std::array<double, 6>& sum,
 
 // Distance between the surfaces of two shapes: 0 when they touch or
 // overlap, else the gap at which the dispatcher's test "closer than gap"
-// turns true, found by bisection to `tolerance`. `from` is a distance the
-// shapes are known to be at least apart (their boxes' distance).
+// turns true, found by bisection to `tolerance`: the result is an upper
+// bound that is at most `tolerance` too large, so a gap below the
+// tolerance cannot be told from a small positive one. `from` is a distance
+// the shapes are known to be at least apart (their boxes' distance).
 template <typename T>
 [[nodiscard]] double
 surface_gap(typename collision_dispatcher<T>::bound const& bound,
@@ -208,12 +217,15 @@ surface_gap(typename collision_dispatcher<T>::bound const& bound,
 
 // Per primary inclusion the distance to the surface of its nearest
 // neighbour (periodic copies of other inclusions count as neighbours, a
-// shape's own copies do not). `exact` turns false when a pair was measured
-// by its bounding boxes because it has no gap test.
+// shape's own copies do not). Each gap is exact to 1e-9 of the box
+// diagonal. `exact` turns false when a pair was measured by its bounding
+// boxes because it has no gap test (the value is then a lower bound), and
+// when a shape has no bounding box and is left out.
 template <typename T>
 [[nodiscard]] std::vector<double> nearest_surface_gaps(
     std::vector<std::unique_ptr<shape_base<T>>> const& shapes,
-    std::type_identity_t<domain<T>> const& domain_box, bool& exact) {
+    std::type_identity_t<domain<T>> const& domain_box, bool& exact,
+    cancel_fn const* cancel = nullptr) {
   exact = true;
   std::vector<double> gaps;
   // Everything with a box takes part; the grid's index is the position in
@@ -221,7 +233,11 @@ template <typename T>
   std::vector<std::size_t> boxed;
   aabb_grid<T> grid;
   for (std::size_t s = 0; s < shapes.size(); ++s) {
-    if (!shapes[s] || shapes[s]->bounding_box() == nullptr) continue;
+    if (!shapes[s]) continue;
+    if (shapes[s]->bounding_box() == nullptr) {
+      exact = false;
+      continue;
+    }
     grid.insert(*shapes[s]->bounding_box());
     boxed.push_back(s);
   }
@@ -253,6 +269,7 @@ template <typename T>
   for (std::size_t n = 0; n < boxed.size(); ++n) {
     auto const& shape = *shapes[boxed[n]];
     if (!shape.is_primary()) continue;
+    if (cancel != nullptr && *cancel && (*cancel)()) throw generation_cancelled{};
     auto const& bb = *shape.bounding_box();
     const auto bound = collision_dispatcher<T>::instance().bind_lhs(shape);
     double extent = 0.0;
@@ -279,6 +296,10 @@ template <typename T>
         const double apart = box_distance(bb, *other.bounding_box());
         if (!(apart < best)) return false;
         if (!bound.has_gap_test(other)) exact = false;
+        // One test settles most pairs: not closer than the nearest so far.
+        if (std::isfinite(best) && best > 0.0 &&
+            !bound(shape, other, static_cast<T>(best)))
+          return false;
         best = std::min(best, detail::surface_gap<T>(bound, shape, other, apart,
                                                      scale, tolerance));
         return false;   // keep going: every candidate is looked at
@@ -329,10 +350,12 @@ template <typename T>
   std::map<std::size_t, double> voxel_of_phase;
   if (options.nx > 0 && options.ny > 0) {
     const std::size_t nz = dimension == 3 ? std::max<std::size_t>(options.nz, 1) : 1;
-    const auto grid = sample_voxel_grid(shapes, domain_box, options.nx, options.ny, nz);
-    const auto covered = static_cast<double>(std::count_if(
-        grid.begin(), grid.end(), [](phase_id v) { return v != 0; }));
-    voxel_inclusions = covered / static_cast<double>(grid.size());
+    {   // its own scope: one grid in memory at a time
+      const auto grid = sample_voxel_grid(shapes, domain_box, options.nx, options.ny, nz);
+      const auto covered = static_cast<double>(std::count_if(
+          grid.begin(), grid.end(), [](phase_id v) { return v != 0; }));
+      voxel_inclusions = covered / static_cast<double>(grid.size());
+    }
     if (phases != nullptr) {
       const auto ids = sample_voxel_grid(shapes, domain_box, options.nx,
                                          options.ny, nz, *phases);
@@ -396,12 +419,13 @@ template <typename T>
 
     std::vector<double> proposed_sizes;
     std::array<double, 6> proposed_axis_sum{};
-    std::size_t proposed = 0, proposed_oriented = 0;
+    std::size_t proposed = 0, proposed_oriented = 0, stride = 1;
     bool have_proposals = false;
     if (proposals && i < proposals->size() && (*proposals)[i].is_object()) {
       auto const& p = (*proposals)[i];
       have_proposals = true;
       proposed = p.value("proposed", std::size_t{0});
+      stride = p.value("stride", std::size_t{1});
       proposed_sizes = p.value("sizes", std::vector<double>{});
       proposed_oriented = p.value("oriented", std::size_t{0});
       proposed_axis_sum = p.value("axis_sum", std::array<double, 6>{});
@@ -424,6 +448,8 @@ template <typename T>
     widen(proposed_sizes);
     entry["size"] = {
         {"measure", "equivalent_diameter"},
+        // The proposed statistics are over every `stride`-th proposal.
+        {"proposed_stride", have_proposals ? json(stride) : json(nullptr)},
         {"placed", detail::sample_statistics(placed, bins, range)},
         {"proposed", have_proposals
                          ? detail::sample_statistics(proposed_sizes, bins, range)
@@ -510,11 +536,11 @@ template <typename T>
   } else if (primaries.size() < 2) {
     out["gap"] = {{"skipped", "fewer than two inclusions"}};
   } else if (primaries.size() > options.max_gap_shapes) {
-    out["gap"] = {{"skipped", "more than " + std::to_string(options.max_gap_shapes) +
-                                  " inclusions"}};
+    out["gap"] = {{"skipped", "more inclusions than max_gap_shapes = " +
+                                  std::to_string(options.max_gap_shapes)}};
   } else {
     bool exact = true;
-    auto gaps = nearest_surface_gaps(shapes, domain_box, exact);
+    auto gaps = nearest_surface_gaps(shapes, domain_box, exact, options.cancel);
     json gap;
     gap["minimum"] = gaps.empty()
                          ? json(nullptr)

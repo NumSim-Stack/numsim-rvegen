@@ -47,6 +47,7 @@ public:
       : _info{other._info},
         _inclusion_id{other._inclusion_id},
         _image_shift{other._image_shift},
+        _source_input{other._source_input},
         _bounding_box{other._bounding_box ? other._bounding_box->clone()
                                           : nullptr} {}
 
@@ -64,6 +65,7 @@ protected:
       _info = other._info;
       _inclusion_id = other._inclusion_id;
       _image_shift = other._image_shift;
+      _source_input = other._source_input;
       _bounding_box = other._bounding_box ? other._bounding_box->clone()
                                           : nullptr;
     }

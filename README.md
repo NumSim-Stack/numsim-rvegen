@@ -242,8 +242,13 @@ the run placed next to what was asked for, as one JSON file:
   the voxel volume fraction (with `nx`, `ny`[, `nz`]) and the sizes.
 - `gap`: the smallest distance between two surfaces and the statistics of
   the distance to the nearest neighbour, periodic copies included. Left out
-  above `max_gap_shapes` inclusions (default 20000). `exact` is false when a
-  pair without a distance test was measured by its bounding boxes.
+  above `max_gap_shapes` inclusions (default 20000). A gap is found to
+  1e-9 of the box diagonal, so shapes closer than that read as (almost)
+  touching. The cost depends on the shapes: 20000 circles or spheres take
+  a fraction of a second, a pair with an ellipse about a millisecond (3000
+  ellipses: about 10 s), weaves and mesh inclusions tens of milliseconds
+  per shape; lower `max_gap_shapes` to leave the gaps out. `exact` is false
+  when a pair without a distance test was measured by its bounding boxes.
 - `grains`: for polycrystals the grain sizes and the faces (2D: sides) per
   grain. In a non-periodic 3D tessellation and for pieces cut by the box the
   numbers describe the pieces.
@@ -252,7 +257,10 @@ the run placed next to what was asked for, as one JSON file:
 Sizes are equivalent diameters: the diameter of the circle (2D) or sphere
 (3D) with the shape's area or volume. A number that does not exist (the
 mean of no shapes) is `null`. Periodic copies are counted once. Up to 8192
-proposed sizes are kept per input, spread evenly over the run.
+proposed sizes are kept per input, spread evenly over the run: the
+statistics under `proposed` are over every `proposed_stride`-th proposal,
+so their `count` and histogram are those of the kept sample (compare the
+two histograms as shares, not as counts).
 
 ### Voxel grids: resolution and partial volumes
 

@@ -333,7 +333,7 @@ void test_zero_one_many() {
     options.max_gap_shapes = 1;
     const auto skipped =
         rvegen::geometry_summary(shapes, box, nullptr, nullptr, options);
-    REQUIRE(skipped["gap"]["skipped"] == "more than 1 inclusions");
+    REQUIRE(skipped["gap"]["skipped"] == "more inclusions than max_gap_shapes = 1");
   }
 }
 
@@ -497,6 +497,96 @@ void test_grains() {
     std::cout << "  voronoi_2d " << (periodic ? "periodic" : "bounded") << ": "
               << pieces << " pieces, " << sides / double(pieces)
               << " sides on average\n";
+  }
+}
+
+void test_gap_details() {
+  const rvegen::domain<double> box{{1.0, 1.0, 0.0}};
+  {
+    // Two large circles in a periodic box: each one's own copies are
+    // nearer than the other circle and must not count as neighbours.
+    shape_vector shapes;
+    for (auto const& centre : {std::array<double, 2>{0.05, 0.5},
+                               std::array<double, 2>{0.55, 0.5}}) {
+      auto primary = make<rvegen::circle<double>>(centre[0], centre[1], 0.2);
+      auto wraps = rvegen::generate_periodic_wraps<double>(*primary, box);
+      shapes.push_back(std::move(primary));
+      for (auto& w : wraps) shapes.push_back(std::move(w));
+    }
+    bool exact = false;
+    const auto gaps = rvegen::nearest_surface_gaps(shapes, box, exact);
+    REQUIRE(exact);
+    REQUIRE(gaps.size() == 2);
+    // 0.05 to 0.55 directly; 0.55 to 1.05 (the copy of the first) as well.
+    for (double g : gaps) REQUIRE(near(g, 0.1, 1e-7));
+    // A circle of radius 0.45 whose copy across the box is 0.1 away:
+    // its nearest neighbour is the small circle further off, not the copy.
+    shape_vector lone;
+    auto big = make<rvegen::circle<double>>(0.02, 0.5, 0.45);
+    auto wraps = rvegen::generate_periodic_wraps<double>(*big, box);
+    REQUIRE(!wraps.empty());
+    lone.push_back(std::move(big));
+    for (auto& w : wraps) lone.push_back(std::move(w));
+    lone.push_back(make<rvegen::circle<double>>(0.5, 0.98, 0.01));
+    const auto own = rvegen::nearest_surface_gaps(lone, box, exact);
+    // The big circle's copy is 0.1 from it; its neighbour is the small one.
+    REQUIRE(own.size() == 2);
+    REQUIRE(near(own[0], std::hypot(0.48, 0.48) - 0.46, 1e-7));
+  }
+  {
+    // A shape without a bounding box cannot take part: said, not hidden.
+    shape_vector shapes;
+    shapes.push_back(make<rvegen::circle<double>>(0.2, 0.5, 0.05));
+    shapes.push_back(make<rvegen::circle<double>>(0.8, 0.5, 0.05));
+    shapes.push_back(std::make_unique<rvegen::circle<double>>(0.45, 0.5, 0.05));
+    bool exact = true;
+    const auto gaps = rvegen::nearest_surface_gaps(shapes, box, exact);
+    REQUIRE(!exact && gaps.size() == 2);
+    REQUIRE(rvegen::geometry_summary(shapes, box)["gap"]["exact"] == false);
+    // Touching shapes: gaps of 0 and a histogram that does not start below.
+    shape_vector touching;
+    touching.push_back(make<rvegen::circle<double>>(0.3, 0.5, 0.1));
+    touching.push_back(make<rvegen::circle<double>>(0.5, 0.5, 0.1));
+    const auto s = rvegen::geometry_summary(touching, box);
+    REQUIRE(s["gap"]["minimum"] == 0.0);
+    REQUIRE(s["gap"]["nearest_neighbour"]["histogram"]["edges"][0] == 0.0);
+  }
+  {
+    // A cancel request stops the gap search.
+    shape_vector shapes;
+    for (int i = 0; i < 5; ++i)
+      shapes.push_back(make<rvegen::circle<double>>(0.1 + 0.2 * i, 0.5, 0.05));
+    const rvegen::cancel_fn stop = [] { return true; };
+    rvegen::geometry_summary_options options;
+    options.cancel = &stop;
+    bool cancelled = false;
+    try {
+      (void)rvegen::geometry_summary(shapes, box, nullptr, nullptr, options);
+    } catch (rvegen::generation_cancelled const&) {
+      cancelled = true;
+    }
+    REQUIRE(cancelled);
+  }
+  {
+    // A copy keeps the input it came from (periodic copies are clones).
+    auto c = make<rvegen::circle<double>>(0.5, 0.5, 0.1);
+    c->set_source_input(3);
+    REQUIRE(c->clone()->source_input() == std::optional<std::size_t>{3});
+    // A bent tube: the axis runs from its first to its last point.
+    using point = gte::Vector3<double>;
+    const rvegen::polyline_tube<double> bent{
+        std::vector<point>{point{0.0, 0.0, 0.0}, point{0.0, 1.0, 0.0},
+                           point{3.0, 1.0, 4.0}},
+        0.05};
+    const auto axis = bent.orientation_axis();
+    const double length = std::sqrt(26.0);
+    REQUIRE(axis && near((*axis)[0], 3.0 / length) &&
+            near((*axis)[1], 1.0 / length) && near((*axis)[2], 4.0 / length));
+    const rvegen::polyline_tube<double> closed{
+        std::vector<point>{point{0.0, 0.0, 0.0}, point{1.0, 0.0, 0.0},
+                           point{0.0, 0.0, 0.0}},
+        0.05};
+    REQUIRE(!closed.orientation_axis());
   }
 }
 
@@ -669,6 +759,7 @@ int main() {
   test_phases();
   test_grains();
   test_surface_gap();
+  test_gap_details();
   test_every_example();
   test_writer();
   if (failures != 0) {
