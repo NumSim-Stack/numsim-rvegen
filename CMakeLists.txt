@@ -516,6 +516,17 @@ add_test(NAME generation_report_test COMMAND rvegen_generation_report_test)
 set_tests_properties(generation_report_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+# Achieved against requested (#128): sizes placed and proposed per input,
+# orientation tensors, surface gaps, phases and grains, against independent
+# calculations; valid JSON for 0, 1 and many inclusions; every example.
+add_executable(rvegen_geometry_summary_test tests/geometry_summary_test.cpp)
+target_link_libraries(rvegen_geometry_summary_test PRIVATE rvegen_lib)
+target_compile_definitions(rvegen_geometry_summary_test PRIVATE
+    RVEGEN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
+add_test(NAME geometry_summary_test COMMAND rvegen_geometry_summary_test)
+set_tests_properties(geometry_summary_test PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
 # The domain type (#122): dimension and extent validation in one place,
 # and the load-time check that a config's shapes have the box's dimension.
 add_executable(rvegen_domain_test tests/domain_test.cpp)

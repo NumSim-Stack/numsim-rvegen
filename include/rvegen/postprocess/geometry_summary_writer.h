@@ -64,6 +64,7 @@ public:
         .template add<numsim_core::range<std::size_t{1}, std::size_t{10000}>>()
         .template add<numsim_core::description_label<"bins of the size and gap histograms">>();
     p.template optional<std::size_t>("max_gap_shapes", std::size_t{20000})
+        .template add<numsim_core::unit_label<"inclusions">>()
         .template add<numsim_core::description_label<"surface gaps are left out for more inclusions than this (0: never computed)">>();
     return p;
   }
