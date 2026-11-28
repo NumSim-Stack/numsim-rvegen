@@ -37,6 +37,7 @@
 #include "grain_size_control.h"
 #include "voronoi_generator_2d.h"
 #include "voronoi_generator_3d.h"
+#include "../statistics/crystal_orientation.h"
 
 namespace rvegen {
 
@@ -59,6 +60,101 @@ inline void add_voronoi_fields(parameter_controller_t& s) {
   s.template insert<bool>("periodic")
       .template add<numsim_core::set_default>(false)
       .template add<numsim_core::description_label<"periodic tessellation: cells crossing a face are emitted with their wrapped copies (default false)">>();
+  // Crystal orientations (#114), one per grain.
+  s.template optional<std::string>("orientations", std::string{"none"})
+      .template add<numsim_core::description_label<"crystal orientation per grain: 'none', 'random' (no texture), 'fibre' (a crystal axis along a sample axis) or 'file' (a list)">>();
+  s.template insert<std::uint64_t>("orientation_seed")
+      .template add<min_only<std::uint64_t{0}>>()
+      .template add<numsim_core::description_label<"optional RNG seed of the orientations (default: derived from the generator's seed)">>();
+  s.template insert<std::vector<double>>("fibre_crystal_axis")
+      .template add<numsim_core::description_label<"orientations 'fibre': the lattice direction [h, k, l] that lies along fibre_sample_axis">>();
+  s.template insert<std::vector<double>>("fibre_sample_axis")
+      .template add<numsim_core::description_label<"orientations 'fibre': the direction [x, y, z] of the box the crystal axis lies along">>();
+  s.template optional<double>("fibre_scatter_degrees", 0.0)
+      .template add<min_only<0.0>>()
+      .template add<numsim_core::unit_label<"degrees">>()
+      .template add<numsim_core::description_label<"orientations 'fibre': spread of the angle between the two axes (half-normal)">>();
+  s.template insert<std::string>("orientation_path")
+      .template add<numsim_core::description_label<"orientations 'file': text file with one orientation per line, in grain order">>();
+  s.template optional<std::string>("orientation_format", std::string{"bunge_degrees"})
+      .template add<numsim_core::description_label<"orientations 'file': 'bunge_degrees' (phi1 Phi phi2), 'bunge_radians' or 'quaternion' (w x y z)">>();
+}
+
+// Stamps every grain with a crystal orientation: info "orientation" =
+// [w, x, y, z] on each of its pieces (see crystal_orientation.h for the
+// convention). Grains are counted by their "grain_id".
+template <typename Vec>
+void assign_orientations(Vec& shapes, parameter_handler_t const& h,
+                         std::uint64_t pipeline_seed, char const* who) {
+  const auto kind = h.template get<std::string>("orientations");
+  auto const given = [&](char const* key) { return h.contains(key); };
+  if (kind == "none") {
+    for (char const* key : {"orientation_seed", "fibre_crystal_axis",
+                            "fibre_sample_axis", "orientation_path"})
+      if (given(key))
+        throw std::runtime_error{std::string{who} + ": '" + key +
+                                 "' needs \"orientations\" to be set"};
+    return;
+  }
+  std::size_t grains = 0;
+  for (auto const& s : shapes)
+    if (s->info().contains("grain_id"))
+      grains = std::max(grains,
+                        s->info().template get<std::size_t>("grain_id") + 1);
+  // Not the stream that placed the seed points: the orientations of a
+  // texture must not follow the positions.
+  const std::uint64_t seed =
+      given("orientation_seed")
+          ? h.template get<std::uint64_t>("orientation_seed")
+          : (h.contains("seed") ? h.template get<std::uint64_t>("seed")
+                                : pipeline_seed) ^
+                0x9e3779b97f4a7c15ull;
+  auto axis = [&](char const* key) {
+    if (!given(key))
+      throw std::runtime_error{std::string{who} +
+                               ": orientations 'fibre' needs '" + key + "'"};
+    auto const v = h.template get<std::vector<double>>(key);
+    if (v.size() != 3)
+      throw std::runtime_error{std::string{who} + ": '" + key +
+                               "' needs three numbers"};
+    return std::array<double, 3>{v[0], v[1], v[2]};
+  };
+  std::vector<orientation_quaternion> q;
+  try {
+    if (kind == "random") {
+      q = random_orientations(grains, seed);
+    } else if (kind == "fibre") {
+      q = fibre_orientations(
+          grains, axis("fibre_crystal_axis"), axis("fibre_sample_axis"),
+          h.template get<double>("fibre_scatter_degrees") *
+              std::numbers::pi / 180.0,
+          seed);
+    } else if (kind == "file") {
+      if (!given("orientation_path"))
+        throw std::runtime_error{"orientations 'file' needs 'orientation_path'"};
+      const auto path = h.template get<std::string>("orientation_path");
+      q = read_orientations(path, orientation_file_format_from_name(
+                                      h.template get<std::string>("orientation_format")));
+      if (q.size() < grains)
+        throw std::runtime_error{
+            "'" + path + "' holds " + std::to_string(q.size()) +
+            " orientations for " + std::to_string(grains) + " grains"};
+    } else {
+      throw std::runtime_error{"unknown orientations '" + kind +
+                               "' (expected 'none', 'random', 'fibre' or 'file')"};
+    }
+  } catch (std::invalid_argument const& e) {
+    throw std::runtime_error{std::string{who} + ": " + e.what()};
+  } catch (std::runtime_error const& e) {
+    const std::string what = e.what();
+    if (what.starts_with(who)) throw;
+    throw std::runtime_error{std::string{who} + ": " + what};
+  }
+  for (auto& s : shapes) {
+    if (!s->info().contains("grain_id")) continue;
+    s->info().set("orientation",
+                  q[s->info().template get<std::size_t>("grain_id")]);
+  }
 }
 
 // "auto" picks Voro++ when this build has it, otherwise the in-house
@@ -146,6 +242,7 @@ protected:
                                 _handler.template get<bool>("periodic")},
         this->cancel());
     detail::tag_phase(shapes, _handler.template get<std::string>("phase_name"));
+    detail::assign_orientations(shapes, _handler, _pipeline_seed, "voronoi_2d");
     return shapes;
   }
 
@@ -246,6 +343,7 @@ protected:
                                 allow_slow},
         this->cancel());
     detail::tag_phase(shapes, _handler.template get<std::string>("phase_name"));
+    detail::assign_orientations(shapes, _handler, _pipeline_seed, "voronoi_3d");
     return shapes;
   }
 
