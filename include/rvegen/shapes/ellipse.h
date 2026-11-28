@@ -90,6 +90,13 @@ public:
     return this->extent[0] * this->extent[1] * std::numbers::pi_v<T>;
   }
   [[nodiscard]] int dimension() const noexcept override { return 2; }
+  // The longer of the two semi-axes; none for a circle-like ellipse.
+  [[nodiscard]] std::optional<std::array<T, 3>>
+  orientation_axis() const override {
+    if (this->extent[0] == this->extent[1]) return std::nullopt;
+    auto const& a = this->axis[this->extent[0] > this->extent[1] ? 0 : 1];
+    return std::array<T, 3>{a[0], a[1], T{0}};
+  }
   // Twice the minor semi-axis, whatever the rotation.
   [[nodiscard]] T min_width() const override {
     return T{2} * std::min(this->extent[0], this->extent[1]);

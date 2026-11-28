@@ -76,6 +76,16 @@ public:
   // a few percent for smooth centerlines and good enough for the
   // generator's volume_fraction termination.
   [[nodiscard]] int dimension() const noexcept override { return 3; }
+  // From the first to the last point of the centreline; none for a tube
+  // that closes on itself.
+  [[nodiscard]] std::optional<std::array<T, 3>>
+  orientation_axis() const override {
+    if (_centerline.size() < 2) return std::nullopt;
+    const auto d = _centerline.back() - _centerline.front();
+    const T length = std::sqrt(gte::Dot(d, d));
+    if (!(length > T{0})) return std::nullopt;
+    return std::array<T, 3>{d[0] / length, d[1] / length, d[2] / length};
+  }
   // The tube diameter, whatever the direction of the centreline.
   [[nodiscard]] T min_width() const override { return T{2} * _radius; }
   [[nodiscard]] T volume() const override {

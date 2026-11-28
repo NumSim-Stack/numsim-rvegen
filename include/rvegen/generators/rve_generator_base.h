@@ -89,6 +89,25 @@ protected:
   void clear_report() noexcept {
     _report.reset();
     _gaps = {};
+    _proposals.clear();
+  }
+
+  // For generators that draw from inputs: call for every candidate, right
+  // after new_shape(). Stamps the shape with its input and counts it among
+  // that input's proposals (generation_report::proposals).
+  void note_proposal(std::size_t input_index, shape_base<T>& candidate) {
+    candidate.set_source_input(input_index);
+    if (_proposals.size() <= input_index) _proposals.resize(input_index + 1);
+    std::optional<std::array<double, 3>> axis;
+    if (auto const a = candidate.orientation_axis()) {
+      axis = std::array<double, 3>{static_cast<double>((*a)[0]),
+                                   static_cast<double>((*a)[1]),
+                                   static_cast<double>((*a)[2])};
+    }
+    _proposals[input_index].add(
+        equivalent_size(static_cast<double>(candidate.measure()),
+                        candidate.dimension()),
+        axis);
   }
 
   // For generators with minimum gaps: call after clear_report(); every
@@ -115,6 +134,7 @@ protected:
     r.min_gap = _gaps[0];
     r.min_gap_relative = _gaps[1];
     r.wall_gap = _gaps[2];
+    r.proposals = _proposals;
     _report = std::move(r);
   }
   // A generator that builds its shapes without a termination target.
@@ -127,6 +147,7 @@ protected:
 private:
   std::optional<generation_report> _report;
   std::array<double, 3> _gaps{};
+  std::vector<input_proposals> _proposals;
 };
 
 // The volume / area fraction of the shapes that count as material of the
