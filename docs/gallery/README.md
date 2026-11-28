@@ -116,6 +116,23 @@ versions mesh differently, so the element counts in their titles change.
 <img src="fibres_statistics-three_js.png" alt="fibres_statistics: three.js viewer (screenshot)" width="440">
 <img src="fibres_statistics-statistics.png" alt="fibres_statistics: statistics: S2(r) and g(r)" width="440">
 
+## flat_tow_weave
+
+[`flat_tow_weave.json`](../../examples/flat_tow_weave.json) · 3D 0.5×0.5×0.0868 ·  · generator `tow_weave` · 928 shapes
+
+> Tow-level plain weave with flat yarns: every elliptical yarn is filled with fibres on a hexagonal lattice to 72 % of its section (232 fibres per yarn), 42 % of the box is fibre. The voxel grid is a preview, so its resolution check is switched off.
+
+<img src="flat_tow_weave-voxel.png" alt="flat_tow_weave: voxel grid (.vox)" width="440">
+
+## flat_weave
+
+[`flat_weave.json`](../../examples/flat_weave.json) · 3D 1×1×0.1236 ·  · generator `weave` · 8 shapes
+
+> Plain weave with flat (lenticular) yarns: 0.95 of the spacing wide and a quarter as thick, 62 % of the box is yarn. Round yarns stay below 40 %. The box is exactly as high as the fabric: Lz = 2 (amplitude + thickness / 2).
+
+<img src="flat_weave-voxel.png" alt="flat_weave: voxel grid (.vox)" width="440">
+<img src="flat_weave-three_js.png" alt="flat_weave: three.js viewer (screenshot)" width="440">
+
 ## mesh_inclusions_3d
 
 [`mesh_inclusions_3d.json`](../../examples/mesh_inclusions_3d.json) · 3D 1×1×1 · mesh_inclusion_input · generator `only_inside` · 40 shapes
