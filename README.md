@@ -151,7 +151,7 @@ CTest check fails if this list drifts from the registries):
 - **shapes (`shapes`)**: `box_input`, `circle_input`, `ellipse_input`, `mesh_inclusion_input`, `polyline_tube_directional_input`, `polyline_tube_input`, `polyline_tube_oriented_input`, `rectangle_input`, `sphere_input`
 - **generators (`generator`)**: `only_inside`, `periodic`, `random`, `tow_weave`, `voronoi_2d`, `voronoi_3d`, `weave`
 - **terminations (`termination`)**: `number_of_inclusions`, `until_full`, `volume_fraction`
-- **post-processes (`postprocess`)**: `gmsh_geo`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
+- **post-processes (`postprocess`)**: `gmsh_geo`, `grain_orientations`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
 <!-- END list-types -->
 
 Common parameters (each type's full schema, with ranges and descriptions, is
@@ -184,6 +184,7 @@ declared by its static `parameters()` method):
 |                 | `three_js`                 | `output_path` (HTML viewer; loads three.js from unpkg.com, so the page needs network access) |
 |                 | `statistics`               | `output_path` (CSV), `nx`, `ny`, `nbins`: two-point correlation S2(r) and radial distribution g(r) |
 |                 | `run_summary`              | `output_path` (JSON): rvegen version, seed, the config, the generation report, shape count and volume fraction |
+|                 | `grain_orientations`       | `output_path`, `format` (`table`, `vtk` with `nx`, `ny`, `nz`, or `misorientation` with `bins`): the crystal orientation per grain, see below |
 
 The cross-references in shape inputs (e.g. `"pos_x_dist": "uniform_x"`) refer
 to keys in the `distributions` block. The orchestrator builds distributions
@@ -275,6 +276,42 @@ and `shape_base::min_width()` (`postprocess/voxel_fractions.h`), from Python
 `rvegen.voxel_fractions`, `rvegen.voxel_resolution` and `Shape.min_width()`.
 A post-process of your own reports through `log_info()` / `log_warn()` of
 `post_process_base`.
+
+### Polycrystals: an orientation per grain
+
+`voronoi_2d` and `voronoi_3d` give every grain a crystal orientation with
+`"orientations"`:
+
+| `orientations` | Keys | Result |
+|---|---|---|
+| `"random"` | | no texture: uniformly random rotations |
+| `"fibre"` | `fibre_crystal_axis` `[h, k, l]`, `fibre_sample_axis` `[x, y, z]`, `fibre_scatter_degrees` (default 0) | the lattice direction lies along the direction of the box, the rotation about it is random; the scatter is the spread (half-normal) of an extra rotation about a random axis |
+| `"file"` | `orientation_path`, `orientation_format` (`bunge_degrees`, `bunge_radians`, `quaternion`) | one orientation per line in grain order: `phi1 Phi phi2` or `w x y z`; `#` starts a comment |
+
+`orientation_seed` seeds the draw (default: derived from the generator's
+seed, so a run is reproducible; the quaternions are the same on every
+platform). All pieces of a periodic grain share the grain's orientation,
+which is stored as `info["orientation"] = [w, x, y, z]`.
+
+The `grain_orientations` post-process writes them out:
+
+- `"format": "table"` (default): a CSV with one row per grain:
+  `grain_id, qw, qx, qy, qz, phi1, Phi, phi2`. The id is the value the
+  `voxel` and `vtk_legacy` writers give the grain's voxels when no phases
+  are declared, so the table and the grain-id grid of the same run belong
+  together.
+- `"format": "vtk"` with `nx`, `ny`[, `nz`]: a voxel grid with `grain_id`
+  and, per cell, `orientation` (the quaternion) and `euler_bunge`.
+- `"format": "misorientation"` with `bins`: the distribution of the
+  disorientation angle between all pairs of grains for a cubic lattice,
+  next to the Mackenzie distribution of a random texture.
+
+Conventions: the quaternion is a unit quaternion with w >= 0 that rotates
+crystal coordinates to box coordinates; the Euler angles are Bunge angles
+(z, x', z'') in degrees, which turn the box frame into the crystal frame.
+These are the conventions of DAMASK. rvegen stops at this geometry data:
+material files for a crystal-plasticity code are built downstream from the
+grain-id grid and the table.
 
 ### Worked examples
 

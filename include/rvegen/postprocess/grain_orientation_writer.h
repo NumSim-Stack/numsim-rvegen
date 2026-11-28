@@ -24,7 +24,9 @@
 // to it, is decided downstream. Conventions: statistics/crystal_orientation.h.
 
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <memory>
 #include <fstream>
 #include <locale>
 #include <map>
@@ -55,8 +57,12 @@ grain_orientations(std::vector<std::unique_ptr<shape_base<T>>> const& shapes) {
     auto const& info = shape->info();
     if (!info.contains("grain_id") || !info.contains("orientation")) continue;
     const auto id = info.template get<std::size_t>("grain_id") + 1;
-    const auto q = orientation_detail::normalized(
-        info.template get<orientation_quaternion>("orientation"));
+    // As stored when it is a unit quaternion (what the generators write);
+    // one set by hand is brought to unit length.
+    auto q = info.template get<orientation_quaternion>("orientation");
+    const double norm2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if (!(std::abs(norm2 - 1.0) < 1e-12) || q[0] < 0.0)
+      q = orientation_detail::normalized(q);
     auto const [it, inserted] = out.try_emplace(id, q);
     if (!inserted && it->second != q)
       throw std::runtime_error{"grain_orientations: the pieces of grain " +

@@ -745,7 +745,8 @@ void test_paths_and_verbose_lines() {
     REQUIRE(lines::has(l.debug, "rvegen: seed 42 (default)"));
     REQUIRE(lines::has(l.debug, "rvegen: generator ('voronoi_3d'): default "
                                 "used for 'allow_slow_backend', 'backend', "
-                                "'phase_name'"));
+                                "'fibre_scatter_degrees', 'orientation_format', "
+                                "'orientations', 'phase_name'"));
     REQUIRE(!lines::has(l.debug, "'periodic'"));   // given, not defaulted
     o.seed = 9;
     l.debug.clear();

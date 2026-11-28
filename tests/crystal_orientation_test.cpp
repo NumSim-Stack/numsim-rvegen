@@ -494,9 +494,6 @@ void test_pipeline_sources_and_refusals() {
   REQUIRE(message({{"type", "voronoi_3d"}, {"n_seeds", 5}, {"orientations", "fibre"},
                    {"fibre_crystal_axis", {1, 1}}, {"fibre_sample_axis", {0, 0, 1}}})
               .find("needs three numbers") != std::string::npos);
-  // A key of the orientations without asking for them: said, not ignored.
-  REQUIRE(message({{"type", "voronoi_3d"}, {"n_seeds", 5}, {"orientation_seed", 3}})
-              .find("needs \"orientations\"") != std::string::npos);
   // The writer without orientations says where they come from; no file.
   std::remove(out.c_str());
   REQUIRE(message({{"type", "voronoi_3d"}, {"n_seeds", 5}},

@@ -33,6 +33,9 @@
 #include <numsim-core/input_parameter_controller.h>
 
 #include "../types.h"
+#include <numbers>
+#include <string_view>
+
 #include "deterministic_generator.h"
 #include "grain_size_control.h"
 #include "voronoi_generator_2d.h"
@@ -88,12 +91,8 @@ void assign_orientations(Vec& shapes, parameter_handler_t const& h,
                          std::uint64_t pipeline_seed, char const* who) {
   const auto kind = h.template get<std::string>("orientations");
   auto const given = [&](char const* key) { return h.contains(key); };
+  // Without orientations their other keys have nothing to act on.
   if (kind == "none") {
-    for (char const* key : {"orientation_seed", "fibre_crystal_axis",
-                            "fibre_sample_axis", "orientation_path"})
-      if (given(key))
-        throw std::runtime_error{std::string{who} + ": '" + key +
-                                 "' needs \"orientations\" to be set"};
     return;
   }
   std::size_t grains = 0;
@@ -110,10 +109,11 @@ void assign_orientations(Vec& shapes, parameter_handler_t const& h,
                                 : pipeline_seed) ^
                 0x9e3779b97f4a7c15ull;
   auto axis = [&](char const* key) {
-    if (!given(key))
+    auto const v = given(key) ? h.template get<std::vector<double>>(key)
+                              : std::vector<double>{};
+    if (v.empty())
       throw std::runtime_error{std::string{who} +
                                ": orientations 'fibre' needs '" + key + "'"};
-    auto const v = h.template get<std::vector<double>>(key);
     if (v.size() != 3)
       throw std::runtime_error{std::string{who} + ": '" + key +
                                "' needs three numbers"};
@@ -124,8 +124,10 @@ void assign_orientations(Vec& shapes, parameter_handler_t const& h,
     if (kind == "random") {
       q = random_orientations(grains, seed);
     } else if (kind == "fibre") {
+      const auto crystal = axis("fibre_crystal_axis");
+      const auto sample = axis("fibre_sample_axis");
       q = fibre_orientations(
-          grains, axis("fibre_crystal_axis"), axis("fibre_sample_axis"),
+          grains, crystal, sample,
           h.template get<double>("fibre_scatter_degrees") *
               std::numbers::pi / 180.0,
           seed);
