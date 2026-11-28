@@ -373,6 +373,8 @@ void test_files() {
               .find("not a number") != std::string::npos);
   REQUIRE(message("1 2 1e999\n", orientation_file_format::bunge_degrees)
               .find("out of range") != std::string::npos);
+  REQUIRE(message("1 2 +-3\n", orientation_file_format::bunge_degrees)
+              .find("not a number") != std::string::npos);
   // A byte-order mark, an explicit sign, exponents.
   const auto marked = read("\xEF\xBB\xBF+90 0 0\n1.5e1 -2E0 .5\n",
                            orientation_file_format::bunge_degrees);
@@ -380,9 +382,15 @@ void test_files() {
   REQUIRE(same_rotation(marked[0], rvegen::quaternion_from_bunge(90 * deg, 0, 0)));
   REQUIRE(same_rotation(marked[1],
                         rvegen::quaternion_from_bunge(15 * deg, -2 * deg, 0.5 * deg)));
-  // The decimal point does not follow the program's locale.
-  if (std::setlocale(LC_ALL, "de_DE.UTF-8") != nullptr ||
-      std::setlocale(LC_ALL, "en_DK.utf8") != nullptr) {
+  // The decimal point does not follow the program's locale (where the
+  // standard library parses floating-point numbers without one).
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+  const bool locale_free = true;
+#else
+  const bool locale_free = false;
+#endif
+  if (locale_free && (std::setlocale(LC_ALL, "de_DE.UTF-8") != nullptr ||
+                      std::setlocale(LC_ALL, "en_DK.utf8") != nullptr)) {
     const auto local = read("1.5 2.5 3.5\n", orientation_file_format::bunge_degrees);
     REQUIRE(same_rotation(local[0],
                           rvegen::quaternion_from_bunge(1.5 * deg, 2.5 * deg, 3.5 * deg)));
@@ -636,8 +644,8 @@ void test_pipeline_sources_and_refusals() {
   // The scatter of a fibre texture arrives in degrees.
   {
     const auto grains = rvegen::grain_orientations(
-        rvegen::run_pipeline(json{{"domain_box", {1.0, 1.0, 1.0}}, {"seed", 2},
-                                  {"generator", {{"type", "voronoi_3d"}, {"n_seeds", 400},
+        rvegen::run_pipeline(json{{"domain_box", {1.0, 1.0, 0.0}}, {"seed", 2},
+                                  {"generator", {{"type", "voronoi_2d"}, {"n_seeds", 400},
                                                  {"orientations", "fibre"},
                                                  {"fibre_crystal_axis", {0, 0, 1}},
                                                  {"fibre_sample_axis", {0, 0, 1}},

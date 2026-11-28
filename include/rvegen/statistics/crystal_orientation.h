@@ -26,7 +26,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -42,6 +41,7 @@
 #include <vector>
 
 #include "../distributions/portable_math.h"
+#include "../io/stream_position.h"
 #include "../distributions/portable_random.h"
 #include "../distributions/uniform_rotation.h"
 
@@ -289,7 +289,9 @@ orientation_file_format_from_name(std::string const& name) {
 // One orientation per line: "phi1 Phi phi2" (Bunge) or "w x y z". Numbers
 // are separated by blanks, tabs, commas or semicolons; empty lines and
 // what follows a '#' are skipped. A quaternion is normalised. Numbers are
-// read with a decimal point whatever locale the program has set.
+// read with a decimal point whatever locale the program has set (except
+// with a standard library that lacks a floating-point from_chars, see
+// detail::parse_real).
 [[nodiscard]] inline std::vector<orientation_quaternion>
 read_orientations(std::istream& in, orientation_file_format format,
                   std::string const& name = "orientation file") {
@@ -309,16 +311,13 @@ read_orientations(std::istream& in, orientation_file_format format,
     std::string field;
     while (fields >> field) {
       double value = 0.0;
-      // from_chars: no locale. A leading '+' is allowed in such files.
-      char const* first = field.data() + (field.starts_with('+') ? 1 : 0);
-      char const* const last = field.data() + field.size();
-      auto const [end, error] = std::from_chars(first, last, value);
-      if (error == std::errc::result_out_of_range)
+      // The readers' own parser (io/stream_position.h): the whole field,
+      // no hexadecimal form, and no locale where the standard library has
+      // a floating-point from_chars.
+      if (!detail::parse_real(field, value) || !std::isfinite(value))
         throw std::runtime_error{name + ", line " + std::to_string(number) +
-                                 ": '" + field + "' is out of range"};
-      if (error != std::errc{} || end != last || !std::isfinite(value))
-        throw std::runtime_error{name + ", line " + std::to_string(number) +
-                                 ": '" + field + "' is not a number"};
+                                 ": '" + field +
+                                 "' is not a number (or is out of range)"};
       values.push_back(value);
     }
     if (values.empty()) continue;
