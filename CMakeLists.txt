@@ -555,6 +555,15 @@ add_test(NAME geometry_summary_test COMMAND rvegen_geometry_summary_test)
 set_tests_properties(geometry_summary_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+# Ensemble and RVE-size study (#116): scaling a config with the box, the
+# rows against pipeline runs made in the test, the 1 / V fall of the
+# variance of the fraction, the CSV.
+add_executable(rvegen_ensemble_test tests/ensemble_test.cpp)
+target_link_libraries(rvegen_ensemble_test PRIVATE rvegen_lib)
+target_compile_definitions(rvegen_ensemble_test PRIVATE
+    RVEGEN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
+add_test(NAME ensemble_test COMMAND rvegen_ensemble_test)
+
 # The domain type (#122): dimension and extent validation in one place,
 # and the load-time check that a config's shapes have the box's dimension.
 add_executable(rvegen_domain_test tests/domain_test.cpp)
@@ -1126,6 +1135,16 @@ if(Python3_Interpreter_FOUND)
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/readme_types_check.py
             --rvegen $<TARGET_FILE:rvegen>
             --readme ${CMAKE_CURRENT_SOURCE_DIR}/README.md)
+
+  # `rvegen ensemble` and scripts/plot_ensemble.py (#116): the table the
+  # command writes, its usage errors, and the integral-range fit.
+  add_test(NAME ensemble_cli_check
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/ensemble_cli_check.py
+            --rvegen $<TARGET_FILE:rvegen>
+            --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples
+            --work ${CMAKE_CURRENT_BINARY_DIR}/ensemble_cli_check)
+  set_tests_properties(ensemble_cli_check PROPERTIES TIMEOUT 600 LABELS "cli")
 
   # Gallery smoke: render every example into a scratch directory. Needs
   # numpy + matplotlib; Inkscape / Chrome / gmsh are optional and skipped

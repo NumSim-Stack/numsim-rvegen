@@ -262,6 +262,71 @@ statistics under `proposed` are over every `proposed_stride`-th proposal,
 so their `count` and histogram are those of the kept sample (compare the
 two histograms as shares, not as counts).
 
+### Ensembles and the RVE size
+
+Whether a box is large enough to be representative shows when it is
+generated several times at several sizes: the descriptors scatter less
+as the box grows. `rvegen ensemble` does the runs and writes one table:
+
+```sh
+rvegen ensemble examples/ensemble_discs.json --seeds 40 --sizes 1,2,4,8
+python3 scripts/plot_ensemble.py ensemble.csv --plot ensemble.png
+```
+
+Every size is a factor on the box edges. The material stays the same:
+inclusion sizes, gaps and a target volume fraction are kept, position
+ranges grow with the box, and counts (`number_of_inclusions` target,
+Voronoi `n_seeds`, `max_attempts`) grow with its area or volume. The
+config's post-processes do not run. Seeds are 1 to N (`--first-seed`).
+Positions must come from `uniform_real` distributions of their own; a
+config that cannot be scaled is refused before the first run.
+
+One line per run (`ensemble.csv`, or `--output FILE`, `-` for standard
+output):
+
+| column | |
+|---|---|
+| `seed`, `size`, `lx`, `ly`, `lz` | the run and its box |
+| `n_inclusions`, `volume_fraction` | from the shapes |
+| `voxel_fraction` | on the grid used for S2 (`--grid`: voxels along the longest edge at size 1, default 256 in 2D and 64 in 3D; the voxel is the same at every size) |
+| `reached` | 1 when the generator met its target |
+| `diameter_mean`, `diameter_std` | equivalent diameters |
+| `a_xx`, `a_yy`, `a_zz` | diagonal of the orientation tensor; empty for shapes without a direction |
+| `gap_mean` | mean surface gap to the nearest neighbour (`--no-gaps` leaves it out: it is the slowest column) |
+| `s2_correlation_length` | distance at which the covariance (S2 − f²)/(f − f²) has fallen to 1/e |
+| `s2_integral_range` | that covariance integrated over space up to its first zero: an area in 2D, a volume in 3D |
+
+`scripts/plot_ensemble.py` prints mean and scatter of every column per
+size and fits the variance of the volume fraction with
+D²(V) = f (1 − f) (A / V)^α (Kanit et al. 2003): A is the integral
+range, and V = A f (1 − f) / D² the box needed for a standard deviation
+D of the fraction in one realisation. For the example (25 discs per
+unit area, about 10 %), 40 seeds at four sizes, 12 s:
+
+```
+volume_fraction
+  size 1 (V = 1, 40 runs): 0.100059 +- 0.00849
+  size 2 (V = 4, 40 runs): 0.0992281 +- 0.00374
+  size 4 (V = 16, 40 runs): 0.0996145 +- 0.00223
+  size 8 (V = 64, 40 runs): 0.0994765 +- 0.00105
+integral range of the volume fraction (f = 0.09959):
+  alpha = 1: A = 0.0007755 (area); box area for a standard deviation of 1 % of f in one realisation: 70.11 (edge 8.373)
+  alpha = 0.979 (fitted): A = 0.0006289 (area); box area for a standard deviation of 1 % of f in one realisation: 72.9 (edge 8.538)
+```
+
+The variance falls as 1 / V (α = 0.98), as it must for inclusions placed
+independently; 25 var(disc area) / (f (1 − f)) = 0.0010 is the value for
+independent discs, and rejection of overlapping (preferably large) discs
+brings it somewhat below.
+
+![ensemble of discs](docs/ensemble_discs.png)
+
+Use a fixed number of inclusions for this estimate: with a
+`volume_fraction` termination the generator steers the fraction to its
+target and its scatter says nothing about the material. The other
+columns can be studied with any termination. From C++ the same is
+`rvegen::run_ensemble` (`rvegen/ensemble.h`).
+
 ### Statistics: the two-point probability S2
 
 S2 at a lag is the probability that two points that far apart both lie in
@@ -419,6 +484,7 @@ points:
   orientation tensor.
 - `examples/twill_weave.json`, `examples/satin_weave.json`: weave patterns,
   warp and weft as separate phases.
+- `examples/ensemble_discs.json`: the config of the ensemble study above.
 - `examples/voronoi_2d_gmsh.json`: polycrystal as a conforming gmsh geometry,
   one physical group per grain.
 - `examples/voronoi_3d_periodic_gmsh.json`: periodic polycrystal for gmsh:

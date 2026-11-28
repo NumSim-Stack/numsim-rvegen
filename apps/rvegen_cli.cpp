@@ -38,6 +38,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rvegen/ensemble.h"
 #include "rvegen/pipeline.h"
 
 namespace {
@@ -51,7 +52,15 @@ void print_usage(char const* argv0) {
   std::cerr
       << "usage: " << argv0 << " [options] <config.json>\n"
       << "       " << argv0 << " --check <config.json>\n"
-      << "       " << argv0 << " --list-types\n\n"
+      << "       " << argv0 << " --list-types\n"
+      << "       " << argv0 << " ensemble <config.json> --seeds N --sizes A,B,...\n"
+      << "                [--first-seed K] [--grid G] [--no-gaps] [--output FILE]\n\n"
+      << "  ensemble      Generate the config N times at every box size (the box\n"
+      << "                edges times A, B, ...; sizes and volume fraction as in\n"
+      << "                the config, counts scaled with the box) and write one\n"
+      << "                CSV line of geometric descriptors per run (default\n"
+      << "                ensemble.csv; \"-\" for standard output). Read it with\n"
+      << "                scripts/plot_ensemble.py.\n\n"
       << "  config.json   JSON file describing the RVE generation pipeline.\n"
       << "                Each entry under \"postprocess\" carries its own\n"
       << "                output_path. Relative input paths in it (mesh_path)\n"
@@ -121,7 +130,133 @@ int list_types() {
   return EXIT_SUCCESS;
 }
 
+// "rvegen ensemble <config> --seeds N --sizes a,b,c ...".
+int run_ensemble_command(int argc, char** argv) {
+  std::string config_path, output = "ensemble.csv";
+  rvegen::ensemble_options options;
+  std::uint64_t n_seeds = 0, first_seed = 1;
+  bool quiet = false, have_sizes = false;
+  auto usage = [&](std::string const& why) {
+    std::cerr << "rvegen: " << why << '\n';
+    print_usage(argv[0]);
+    return exit_usage;
+  };
+  auto whole = [](std::string const& text, std::uint64_t& out) {
+    if (text.empty() || text.size() > 18) return false;
+    for (char c : text)
+      if (c < '0' || c > '9') return false;
+    out = std::stoull(text);
+    return true;
+  };
+  for (int i = 2; i < argc; ++i) {
+    const std::string arg{argv[i]};
+    auto value = [&](std::string& into) {
+      if (i + 1 >= argc) return false;
+      into = argv[++i];
+      return true;
+    };
+    std::string v;
+    if (arg == "--seeds") {
+      if (!value(v) || !whole(v, n_seeds) || n_seeds == 0 || n_seeds > 1'000'000)
+        return usage("--seeds needs a number of runs per size, 1 or more");
+    } else if (arg == "--first-seed") {
+      if (!value(v) || !whole(v, first_seed))
+        return usage("--first-seed needs a whole number");
+    } else if (arg == "--grid") {
+      std::uint64_t g = 0;
+      if (!value(v) || !whole(v, g) || g < 8 || g > 4096)
+        return usage("--grid needs the voxels along the longest edge at size 1, 8 to 4096");
+      options.grid = static_cast<std::size_t>(g);
+    } else if (arg == "--sizes") {
+      if (!value(v)) return usage("--sizes needs a list such as 1,2,4");
+      options.sizes.clear();
+      std::size_t at = 0;
+      while (at <= v.size()) {
+        const auto comma = std::min(v.find(',', at), v.size());
+        const std::string item = v.substr(at, comma - at);
+        double size = 0.0;
+        if (!rvegen::detail::parse_real(item, size) || !(size > 0.0) ||
+            !std::isfinite(size))
+          return usage("--sizes: '" + item + "' is not a positive number");
+        options.sizes.push_back(size);
+        at = comma + 1;
+      }
+      have_sizes = true;
+    } else if (arg == "--output") {
+      if (!value(output) || output.empty()) return usage("--output needs a file name");
+    } else if (arg == "--no-gaps") {
+      options.gaps = false;
+    } else if (arg == "--quiet") {
+      quiet = true;
+    } else if (arg.starts_with("--")) {
+      return usage("unknown option for ensemble: " + arg);
+    } else if (config_path.empty()) {
+      config_path = arg;
+    } else {
+      return usage("ensemble takes one config file");
+    }
+  }
+  if (config_path.empty()) return usage("ensemble needs a config file");
+  if (n_seeds == 0) return usage("ensemble needs --seeds");
+  if (!have_sizes) return usage("ensemble needs --sizes");
+  options.seeds.clear();
+  for (std::uint64_t k = 0; k < n_seeds; ++k) options.seeds.push_back(first_seed + k);
+
+  std::ifstream config_file{config_path};
+  if (!config_file) {
+    std::cerr << "rvegen: cannot open config file: " << config_path << '\n';
+    return exit_input;
+  }
+  nlohmann::json config;
+  try {
+    config_file >> config;
+  } catch (std::exception const& e) {
+    std::cerr << "rvegen: parse error in " << config_path << ": " << e.what() << '\n';
+    return exit_config;
+  }
+  options.pipeline.warn = [](std::string const& line) { std::cerr << line << '\n'; };
+  options.pipeline.input_dir = std::filesystem::path{config_path}.parent_path();
+  if (options.pipeline.input_dir.empty()) options.pipeline.input_dir = ".";
+  options.pipeline.input_cwd_fallback = true;
+
+  std::ofstream file;
+  const bool to_stdout = output == "-";
+  if (!to_stdout) {
+    file.open(output);
+    if (!file) {
+      std::cerr << "rvegen: cannot write " << output << '\n';
+      return exit_input;
+    }
+  }
+  std::ostream& out = to_stdout ? std::cout : file;
+  rvegen::write_ensemble_header(out);
+  const std::size_t total = options.sizes.size() * options.seeds.size();
+  std::size_t done = 0, missed = 0;
+  options.on_row = [&](rvegen::ensemble_row const& row) {
+    rvegen::write_ensemble_row(out, row);
+    out.flush();
+    ++done;
+    if (!row.reached) ++missed;
+    if (!quiet && !to_stdout)
+      std::cout << "rvegen: ensemble " << done << " / " << total << ": size "
+                << row.size << ", seed " << row.seed << ", " << row.n_inclusions
+                << " inclusions, volume fraction " << row.volume_fraction << '\n';
+  };
+  (void)rvegen::run_ensemble(config, options);
+  if (!out) {
+    std::cerr << "rvegen: writing " << output << " failed\n";
+    return exit_input;
+  }
+  if (missed > 0)
+    std::cerr << "rvegen: warning - " << missed << " of " << total
+              << " runs did not reach their target (column \"reached\")\n";
+  if (!quiet && !to_stdout) std::cout << "rvegen: wrote " << output << '\n';
+  return EXIT_SUCCESS;
+}
+
 int run(int argc, char** argv) {
+  if (argc >= 2 && std::string_view{argv[1]} == "ensemble")
+    return run_ensemble_command(argc, argv);
   // Options may come before or after the config file.
   bool show_progress = false;
   bool check_only = false;
