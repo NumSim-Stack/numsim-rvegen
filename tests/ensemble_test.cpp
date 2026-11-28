@@ -2,6 +2,8 @@
 // table. The numbers are checked against runs of the pipeline made here
 // and against what the statistics of independent draws require.
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -71,8 +73,55 @@ void test_scale_config() {
   check(s["seed"] == base["seed"] && s["shapes"] == base["shapes"], "the rest is kept");
   check(rvegen::scale_config(base, 0.5)["termination"]["target"] == 6,
         "counts are rounded (25 / 4)");
-  check(rvegen::scale_config(base, 0.01)["termination"]["target"] == 1,
-        "a count never falls below one");
+  check(throws_with([&] { (void)rvegen::scale_config(base, 0.01); },
+                    "falls below one"),
+        "a box too small for one inclusion is refused");
+  check(rvegen::scale_config(base, 0.2)["termination"]["target"] == 1, "25 / 25");
+
+  // Position ranges follow the faces: each end keeps its distance to the
+  // nearer one.
+  auto margin = base;
+  margin["distributions"]["any"] = {{"type", "uniform_real"}, {"a", 0.05}, {"b", 0.95}};
+  const auto m3 = rvegen::scale_config(margin, 3.0);
+  check(near(m3["distributions"]["any"]["a"].get<double>(), 0.05, 1e-15) &&
+            near(m3["distributions"]["any"]["b"].get<double>(), 2.95, 1e-12),
+        "a wall margin stays a wall margin");
+  const auto mh = rvegen::scale_config(margin, 0.5);
+  check(near(mh["distributions"]["any"]["b"].get<double>(), 0.45, 1e-12),
+        "also in a smaller box");
+  // Tubes: start and end points are positions too.
+  json tubes = {
+      {"domain_box", {1.0, 1.0, 2.0}},
+      {"distributions",
+       {{"lateral", {{"type", "uniform_real"}, {"a", 0.12}, {"b", 0.88}}},
+        {"bottom", {{"type", "uniform_real"}, {"a", 0.04}, {"b", 0.08}}},
+        {"top", {{"type", "uniform_real"}, {"a", 1.92}, {"b", 1.96}}},
+        {"r", {{"type", "constant"}, {"value", 0.02}}}}},
+      {"shapes",
+       {{{"type", "polyline_tube_input"}, {"phase_name", "top"},
+         {"start_x_dist", "lateral"}, {"start_y_dist", "lateral"},
+         {"start_z_dist", "bottom"}, {"end_x_dist", "lateral"},
+         {"end_y_dist", "lateral"}, {"end_z_dist", "top"}, {"radius_dist", "r"}}}},
+      {"generator", {{"type", "random"}, {"max_attempts", 100}}},
+      {"termination", {{"type", "number_of_inclusions"}, {"target", 3}}}};
+  const auto t2 = rvegen::scale_config(tubes, 2.0);
+  auto range = [&](char const* name) {
+    return std::array<double, 2>{t2["distributions"][name]["a"].get<double>(),
+                                 t2["distributions"][name]["b"].get<double>()};
+  };
+  check(near(range("lateral")[0], 0.12, 1e-12) && near(range("lateral")[1], 1.88, 1e-12),
+        "tube end points across the box");
+  check(near(range("bottom")[0], 0.04, 1e-12) && near(range("bottom")[1], 0.08, 1e-12),
+        "the range at the bottom face stays there");
+  check(near(range("top")[0], 3.92, 1e-12) && near(range("top")[1], 3.96, 1e-12),
+        "the range at the top face moves with it");
+  check(t2["termination"]["target"] == 24, "tube count times 8");
+  // (phase_name "top" is a string value that is no distribution: no clash.)
+  auto uneven = tubes;
+  uneven["shapes"][0]["start_z_dist"] = "lateral";
+  check(throws_with([&] { (void)rvegen::scale_config(uneven, 2.0); },
+                    "edges of different length"),
+        "one range for edges of different length is refused");
 
   // 3D: counts with the cube; a volume fraction target is left alone.
   json c3 = {
@@ -97,6 +146,24 @@ void test_scale_config() {
                   {"generator", {{"type", "voronoi_2d"}, {"n_seeds", 30}}}};
   check(rvegen::scale_config(voronoi, 2.0)["generator"]["n_seeds"] == 120,
         "Voronoi n_seeds scale with the box");
+  // A Voronoi generator's own seed would make every run the same.
+  auto seeded = voronoi;
+  seeded["generator"]["seed"] = 11;
+  seeded["generator"]["orientation_seed"] = 12;
+  const auto unseeded = rvegen::scale_config(seeded, 1.0)["generator"];
+  check(!unseeded.contains("seed") && !unseeded.contains("orientation_seed"),
+        "the generator's own seeds are dropped");
+  {
+    rvegen::ensemble_options o;
+    o.seeds = {1, 2, 3};
+    o.grid = 32;
+    o.gaps = false;
+    const auto rows = rvegen::run_ensemble(seeded, o);
+    check(rows.size() == 3 && rows[0].n_inclusions == 30 &&
+              rows[0].diameter_std != rows[1].diameter_std &&
+              rows[1].diameter_std != rows[2].diameter_std,
+          "Voronoi runs differ from seed to seed");
+  }
 
   // What cannot be scaled says why.
   auto shared = base;
@@ -217,6 +284,139 @@ void test_rows() {
   check(cancelled, "a cancelled ensemble throws pipeline_cancelled");
 }
 
+// One disc in a periodic unit box: S2 is the overlap of the disc with
+// itself moved by r, over the box. Correlation length and integral range
+// follow from it by quadrature.
+void test_covariance_of_one_disc() {
+  const double R = 0.1, pi = 3.14159265358979323846, f = pi * R * R;
+  auto rho = [&](double r) {
+    const double lens = r < 2.0 * R
+        ? 2.0 * R * R * std::acos(r / (2.0 * R)) - 0.5 * r * std::sqrt(4.0 * R * R - r * r)
+        : 0.0;
+    return (lens - f * f) / (f - f * f);
+  };
+  double length = 0.0, integral = 0.0;
+  const double h = 1e-6;
+  for (double r = 0.0; rho(r + h) > 0.0; r += h) {
+    if (length == 0.0 && rho(r + h) <= std::exp(-1.0)) length = r + 0.5 * h;
+    integral += 2.0 * pi * (r + 0.5 * h) * rho(r + 0.5 * h) * h;
+  }
+  json one = {
+      {"domain_box", {1.0, 1.0}},
+      {"distributions",
+       {{"any", {{"type", "uniform_real"}, {"a", 0.0}, {"b", 1.0}}},
+        {"r", {{"type", "constant"}, {"value", R}}}}},
+      {"shapes",
+       {{{"type", "circle_input"}, {"pos_x_dist", "any"}, {"pos_y_dist", "any"},
+         {"radius_dist", "r"}}}},
+      {"generator", {{"type", "periodic"}, {"max_attempts", 1000}}},
+      {"termination", {{"type", "number_of_inclusions"}, {"target", 1}}}};
+  rvegen::ensemble_options o;
+  o.seeds = {3};
+  o.grid = 512;
+  const auto rows = rvegen::run_ensemble(one, o);
+  check(rows.size() == 1 && rows[0].correlation_length && rows[0].integral_range,
+        "one disc has both numbers");
+  if (rows.size() != 1 || !rows[0].correlation_length || !rows[0].integral_range) return;
+  std::cout << "  one disc: correlation length " << *rows[0].correlation_length
+            << " (" << length << "), integral range " << *rows[0].integral_range
+            << " (" << integral << ")\n";
+  check(near(*rows[0].correlation_length, length, 0.015 * length),
+        "correlation length of one disc");
+  check(near(*rows[0].integral_range, integral, 0.015 * integral),
+        "integral range of one disc");
+  check(!rows[0].gap_mean, "one inclusion has no neighbour");
+  // The same disc placed without periodicity, in a window: the lags are
+  // taken inside the box only. Still of that size, and never garbage.
+  one["generator"]["type"] = "only_inside";
+  one["distributions"]["any"] = {{"type", "uniform_real"}, {"a", 0.3}, {"b", 0.7}};
+  const auto bounded = rvegen::run_ensemble(one, o);
+  check(bounded[0].correlation_length &&
+            near(*bounded[0].correlation_length, length, 0.25 * length),
+        "bounded window: correlation length within a quarter");
+  check(!bounded[0].integral_range ||
+            near(*bounded[0].integral_range, integral, 0.4 * integral),
+        "bounded window: integral range of the right size, or none");
+}
+
+// The gap of a periodic packing against a direct search over all pairs
+// and all images; a missed target; directions; the spread of diameters.
+void test_columns_against_direct_measurement() {
+  const auto base = discs();
+  rvegen::ensemble_options o;
+  o.seeds = {21, 22};
+  o.sizes = {1.0, 2.0};
+  o.grid = 64;
+  const auto rows = rvegen::run_ensemble(base, o);
+  for (auto const& r : rows) {
+    rvegen::pipeline_options p;
+    p.seed = r.seed;
+    const auto result = rvegen::generate(rvegen::scale_config(base, r.size), p);
+    std::vector<std::array<double, 3>> discs_;   // x, y, radius
+    for (auto const& s : result.shapes)
+      if (s->is_primary())
+        discs_.push_back({s->get_middle_point()[0], s->get_middle_point()[1],
+                          std::sqrt(s->measure() / 3.14159265358979323846)});
+    double sum = 0.0, d1 = 0.0, d2 = 0.0;
+    for (std::size_t i = 0; i < discs_.size(); ++i) {
+      double best = 1e300;
+      for (std::size_t j = 0; j < discs_.size(); ++j) {
+        if (i == j) continue;
+        double dx = std::abs(discs_[i][0] - discs_[j][0]);
+        double dy = std::abs(discs_[i][1] - discs_[j][1]);
+        dx = std::min(dx, r.size - dx);
+        dy = std::min(dy, r.size - dy);
+        best = std::min(best, std::hypot(dx, dy) - discs_[i][2] - discs_[j][2]);
+      }
+      sum += best;
+      d1 += 2.0 * discs_[i][2];
+      d2 += 4.0 * discs_[i][2] * discs_[i][2];
+    }
+    const double n = static_cast<double>(discs_.size());
+    check(r.gap_mean && near(*r.gap_mean, sum / n, 1e-7),
+          "mean gap on the torus: " + std::to_string(r.gap_mean.value_or(-1.0)) +
+              " against " + std::to_string(sum / n));
+    check(near(r.diameter_std, std::sqrt(d2 / n - (d1 / n) * (d1 / n)), 1e-9),
+          "spread of the diameters");
+  }
+  // A target that cannot be met.
+  auto crowded = base;
+  crowded["distributions"]["radius"] = {{"type", "constant"}, {"value", 0.12}};
+  crowded["generator"]["max_attempts"] = 300;
+  rvegen::ensemble_options one;
+  one.grid = 32;
+  one.gaps = false;
+  const auto missed = rvegen::run_ensemble(crowded, one);
+  check(missed.size() == 1 && !missed[0].reached && missed[0].n_inclusions < 25,
+        "a missed target is marked");
+  // Ellipses along x: the orientation tensor is (1, 0, 0), normalised.
+  json ellipses = {
+      {"domain_box", {1.0, 1.0}},
+      {"distributions",
+       {{"any", {{"type", "uniform_real"}, {"a", 0.0}, {"b", 1.0}}},
+        {"long", {{"type", "constant"}, {"value", 0.06}}},
+        {"short", {{"type", "constant"}, {"value", 0.02}}},
+        {"angle", {{"type", "uniform_real"}, {"a", 0.0}, {"b", 3.14159265358979323846}}}}},
+      {"shapes",
+       {{{"type", "ellipse_input"}, {"pos_x_dist", "any"}, {"pos_y_dist", "any"},
+         {"radius_a_dist", "long"}, {"radius_b_dist", "short"},
+         {"rotation_dist", "angle"}}}},
+      {"generator", {{"type", "periodic"}, {"max_attempts", 100000}}},
+      {"termination", {{"type", "number_of_inclusions"}, {"target", 40}}}};
+  const auto turned = rvegen::run_ensemble(ellipses, one);
+  check(turned.size() == 1 && turned[0].orientation, "ellipses have a direction");
+  if (turned.size() == 1 && turned[0].orientation) {
+    auto const& a = *turned[0].orientation;
+    check(near(a[0] + a[1] + a[2], 1.0, 1e-12) && a[2] == 0.0 && a[0] > 0.2 && a[1] > 0.2,
+          "random directions in the plane: trace one, both in-plane parts there");
+  }
+  ellipses["distributions"]["angle"] = {{"type", "uniform_real"}, {"a", 0.0}, {"b", 0.2}};
+  const auto aligned = rvegen::run_ensemble(ellipses, one);
+  check(aligned[0].orientation && (*aligned[0].orientation)[0] > 0.97 &&
+            near((*aligned[0].orientation)[0] + (*aligned[0].orientation)[1], 1.0, 1e-12),
+        "nearly aligned ellipses: a_xx close to 1");
+}
+
 // A dilute pack with a fixed number of inclusions per area: the fraction
 // is a sum of nearly independent areas, so its variance falls as 1 / V
 // and is close to N var(pi r^2) / V^2 with N = 25 V (somewhat below: an
@@ -298,6 +498,20 @@ void test_csv() {
   r.reached = false;
   r.diameter_mean = 0.5;
   r.gap_mean = 0.0625;
+  rvegen::ensemble_row full = r;
+  full.reached = true;
+  full.orientation = std::array<double, 3>{0.5, 0.25, 0.125};
+  full.correlation_length = 0.75;
+  full.integral_range = 0.375;
+  {
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text.precision(3);
+    rvegen::write_ensemble_row(text, full);
+    check(text.str() == "5,2,2,2,0,12,0.125,0.25,1,0.5,0,0.5,0.25,0.125,0.0625,0.75,0.375\n",
+          "every column in its place: " + text.str());
+    check(text.precision() == 3, "the stream keeps its format");
+  }
   std::ostringstream out;
   out.imbue(std::locale::classic());
   rvegen::write_ensemble_csv(out, {r});
@@ -322,6 +536,8 @@ int main() {
   rvegen::register_all_types();
   test_scale_config();
   test_rows();
+  test_covariance_of_one_disc();
+  test_columns_against_direct_measurement();
   test_variance();
   test_3d_and_directions();
   test_csv();

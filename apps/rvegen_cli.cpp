@@ -199,6 +199,8 @@ int run_ensemble_command(int argc, char** argv) {
   if (config_path.empty()) return usage("ensemble needs a config file");
   if (n_seeds == 0) return usage("ensemble needs --seeds");
   if (!have_sizes) return usage("ensemble needs --sizes");
+  if (first_seed > 4294967295ull || n_seeds - 1 > 4294967295ull - first_seed)
+    return usage("ensemble seeds must stay <= 4294967295");
   options.seeds.clear();
   for (std::uint64_t k = 0; k < n_seeds; ++k) options.seeds.push_back(first_seed + k);
 
@@ -214,7 +216,17 @@ int run_ensemble_command(int argc, char** argv) {
     std::cerr << "rvegen: parse error in " << config_path << ": " << e.what() << '\n';
     return exit_config;
   }
-  options.pipeline.warn = [](std::string const& line) { std::cerr << line << '\n'; };
+  // Nothing is written, and no file touched, for a study that cannot run.
+  for (double size : options.sizes) (void)rvegen::scale_config(config, size);
+  double running_size = 0.0;
+  std::uint64_t running_seed = 0;
+  options.on_run = [&](double size, std::uint64_t seed) {
+    running_size = size;
+    running_seed = seed;
+  };
+  options.pipeline.warn = [&](std::string const& line) {
+    std::cerr << line << " (size " << running_size << ", seed " << running_seed << ")\n";
+  };
   options.pipeline.input_dir = std::filesystem::path{config_path}.parent_path();
   if (options.pipeline.input_dir.empty()) options.pipeline.input_dir = ".";
   options.pipeline.input_cwd_fallback = true;
@@ -242,7 +254,14 @@ int run_ensemble_command(int argc, char** argv) {
                 << row.size << ", seed " << row.seed << ", " << row.n_inclusions
                 << " inclusions, volume fraction " << row.volume_fraction << '\n';
   };
-  (void)rvegen::run_ensemble(config, options);
+  try {
+    (void)rvegen::run_ensemble(config, options);
+  } catch (...) {
+    std::cerr << "rvegen: ensemble stopped at size " << running_size << ", seed "
+              << running_seed << "; " << done << " of " << total
+              << " rows are in the table\n";
+    throw;
+  }
   if (!out) {
     std::cerr << "rvegen: writing " << output << " failed\n";
     return exit_input;

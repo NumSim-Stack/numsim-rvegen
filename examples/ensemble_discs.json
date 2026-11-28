@@ -1,5 +1,5 @@
 {
-  "_comment": "For `rvegen ensemble` (README, 'Ensembles and the RVE size'): discs with a spread of sizes, 25 per unit square, about 10 % area. A fixed number of inclusions, so the area fraction varies from run to run as it does in a window cut from the material.",
+  "_comment": "For `rvegen ensemble` (README, 'Ensembles and the RVE size'): discs with a spread of sizes, 25 per unit square, about 10 % area. A fixed number of inclusions, so the area fraction varies from run to run through the disc sizes (less than in a window cut from a larger piece, where the count varies too: see the README).",
   "domain_box": [1.0, 1.0],
   "seed": 1,
   "distributions": {

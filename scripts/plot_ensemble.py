@@ -24,10 +24,20 @@ line through log D^2 against log V: it shows whether 1 / V holds, but A
 is an extrapolation and needs many seeds (the variance from n runs is
 itself uncertain by a factor of about 1 +- sqrt(2 / (n - 1))).
 
-The fit needs at least two sizes and a few seeds each. With a
-`volume_fraction` termination the generator steers the fraction to its
-target, so its scatter says nothing about the material: use a fixed
-number of inclusions (`number_of_inclusions`) for this estimate.
+The fit needs at least two sizes and a few seeds each, and it describes
+the protocol that was run, not more:
+
+- with a `volume_fraction` termination the generator steers the fraction
+  to its target, so its scatter says nothing;
+- with a fixed number of inclusions (`number_of_inclusions`) the scatter
+  is that of the inclusion sizes alone. It is what a study with that
+  protocol will see, but smaller than in a window cut from a larger piece
+  of the material, where the number of inclusions varies too (none at all
+  for inclusions of one size).
+
+For the window, the table has `s2_integral_range`: the integral of the
+covariance, which is A in the formula above with alpha = 1. The box size
+from it is printed as well (median over all runs).
 
 Only the standard library is needed; `--plot` needs matplotlib.
 """
@@ -76,7 +86,7 @@ def integral_range(sizes, column="volume_fraction"):
             continue
         m, s = mean_std(values)
         fractions.append(m)
-        if s > 0 and 0 < m < 1:
+        if s > 1e-12 * abs(m) and 0 < m < 1:
             xs.append(math.log(entry["volume"]))
             ys.append(math.log(s * s))
             scaled.append(s * s * entry["volume"])
@@ -97,6 +107,23 @@ def integral_range(sizes, column="volume_fraction"):
     intercept = my - slope * mx          # log(f(1-f)) + alpha log A
     log_a = (intercept - math.log(f * (1 - f))) / alpha
     return {"alpha": alpha, "fraction": f, "A": math.exp(log_a), "A1": a1}
+
+
+def covariance_range(sizes):
+    """(mean fraction, median s2_integral_range) over all runs, or None."""
+    values, fractions = [], []
+    for entry in sizes.values():
+        values += entry.get("s2_integral_range", [])
+        fractions += entry.get("voxel_fraction", [])
+    if not values or not fractions:
+        return None
+    values.sort()
+    n = len(values)
+    median = values[n // 2] if n % 2 else 0.5 * (values[n // 2 - 1] + values[n // 2])
+    f = sum(fractions) / len(fractions)
+    if not (0 < f < 1 and median > 0):
+        return None
+    return f, median
 
 
 def needed_volume(fit, relative_precision, fitted=False):
@@ -122,17 +149,28 @@ def report(sizes, precision, out=sys.stdout):
     if missed:
         out.write(f"{missed} run(s) did not reach their target\n")
     fit = integral_range(sizes)
+    dimension = next(iter(sizes.values()))["dimension"]
+    unit = "area" if dimension == 2 else "volume"
+    window = covariance_range(sizes)
+    if window is not None:
+        f, a = window
+        d = precision * f
+        v = a * f * (1 - f) / (d * d)
+        out.write(f"window cut from the material (from s2_integral_range, median "
+                  f"{a:.4g}, f = {f:.4g}): box {unit} for a standard deviation of "
+                  f"{100 * precision:g} % of f: {v:.4g} (edge {v ** (1.0 / dimension):.4g})\n")
     if fit is None:
-        out.write("integral range: needs two or more sizes with two or more "
-                  "runs each and a fraction that varies\n")
+        out.write("scatter of the volume fraction: nothing to fit (needs two or "
+                  "more sizes with two or more runs each, and a fraction that "
+                  "varies from run to run: it does not for a volume_fraction "
+                  "target or a fixed number of equal inclusions)\n")
         return None
     if not fit["alpha"] > 0:
         out.write(f"integral range: the scatter of the volume fraction does "
                   f"not fall with the box size (alpha = {fit['alpha']:.3g})\n")
         return fit
-    dimension = next(iter(sizes.values()))["dimension"]
-    unit = "area" if dimension == 2 else "volume"
-    out.write(f"integral range of the volume fraction (f = {fit['fraction']:.4g}):\n")
+    out.write(f"scatter of the volume fraction under this protocol "
+              f"(f = {fit['fraction']:.4g}):\n")
     for label, a, fitted in ((f"alpha = 1", fit["A1"], False),
                              (f"alpha = {fit['alpha']:.3g} (fitted)", fit["A"], True)):
         v = needed_volume(fit, precision, fitted)

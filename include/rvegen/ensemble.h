@@ -11,11 +11,15 @@
 //     generate, and measure one row of descriptors.
 //
 // What "the same material in a larger box" means (scale_config): the box
-// edges and the position ranges are multiplied by s; inclusion sizes,
-// gaps and the target volume fraction stay as they are; counts
-// (number_of_inclusions target, Voronoi n_seeds, max_attempts) are
-// multiplied by s^d, so the density stays the same. Post-processes are
-// left out: an ensemble writes one table, not one set of files per run.
+// edges are multiplied by s; the position ranges (centres, and the start
+// and end points of tubes) follow the faces, each end keeping its
+// distance to the face it is nearer to, so [0.05, 0.95] in a unit box
+// becomes [0.05, 1.95] at s = 2; inclusion sizes, gaps and the target
+// volume fraction stay as they are; counts (number_of_inclusions target,
+// Voronoi n_seeds, max_attempts) are multiplied by s^d, so the density
+// stays the same. A Voronoi generator's own "seed" and "orientation_seed"
+// are dropped: the seed of the run decides. Post-processes are left out:
+// an ensemble writes one table, not one set of files per run.
 //
 // A row holds, for one realisation: the volume fraction from the shape
 // sizes and on a voxel grid, the number of inclusions, mean and standard
@@ -26,14 +30,26 @@
 //   rho(r) = (S2(r) - f^2) / (f - f^2)
 // has fallen to 1/e (a correlation length), and its integral over space up
 // to its first zero (an area in 2D, a volume in 3D: the size of the region
-// over which the material is correlated with itself). The voxel size is
-// the same at every box size, so these are comparable across sizes.
+// over which the material is correlated with itself); it is left empty
+// when the covariance has not reached zero within the lags looked at.
+// The voxel size and the largest lag (half the shortest edge of the
+// smallest box of the study) are the same at every box size, so these are
+// comparable across the sizes of one study. They are exact to about 1 %
+// for periodic generators; for the others S2 is taken over a bounded
+// window, which is biased by 10 to 20 % in small boxes.
+//
+// The gap of a periodic packing is measured on the torus: neighbours
+// through a face count whether or not they reach across it.
 //
 // The table is what scripts/plot_ensemble.py reads: it plots the scatter
 // of every descriptor against the box size and fits the variance of the
 // volume fraction, D^2(V) = f (1 - f) (A / V)^alpha (Kanit et al. 2003),
-// which gives the integral range A and the box size needed for a wanted
-// precision.
+// which gives A and the box size needed for a wanted precision under the
+// protocol that was run. With a fixed number of inclusions the scatter of
+// the fraction is that of the inclusion sizes alone (none for equal
+// sizes), not that of a window cut from a larger material, where the
+// number of inclusions varies as well: the helper prints the box size
+// from s2_integral_range next to it for that case.
 
 #include <algorithm>
 #include <array>
@@ -43,6 +59,8 @@
 #include <functional>
 #include <limits>
 #include <locale>
+#include <map>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -53,6 +71,7 @@
 #include <nlohmann/json.hpp>
 
 #include "pipeline.h"
+#include "shapes/periodic_wraps.h"
 #include "statistics/geometry_summary.h"
 #include "statistics/microstructure_stats.h"
 
@@ -81,6 +100,8 @@ struct ensemble_options {
   std::size_t grid{0};
   // Mean nearest-neighbour gap: an all-pairs search, the slowest column.
   bool gaps{true};
+  // Called before every realisation with its size and seed.
+  std::function<void(double, std::uint64_t)> on_run = [](double, std::uint64_t) {};
   // Called after every realisation (progress, incremental output).
   std::function<void(ensemble_row const&)> on_row = [](ensemble_row const&) {};
   pipeline_options pipeline{};
@@ -88,11 +109,19 @@ struct ensemble_options {
 
 namespace ensemble_detail {
 
+// 0, 1, 2 for a key that holds a coordinate along x, y, z; -1 otherwise.
+inline int position_axis(std::string const& key) {
+  for (char const* stem : {"pos_", "position_", "start_", "end_"}) {
+    const std::string s{stem};
+    for (int axis = 0; axis < 3; ++axis) {
+      if (key == s + "xyz"[axis] + "_dist") return axis;
+    }
+  }
+  return -1;
+}
+
 inline bool is_position_key(std::string const& key) {
-  for (char const* k : {"pos_x_dist", "pos_y_dist", "pos_z_dist", "position_x_dist",
-                        "position_y_dist", "position_z_dist"})
-    if (key == k) return true;
-  return false;
+  return position_axis(key) >= 0;
 }
 
 inline std::size_t scaled_count(nlohmann::json const& value, double factor,
@@ -101,7 +130,10 @@ inline std::size_t scaled_count(nlohmann::json const& value, double factor,
     throw std::runtime_error{std::string{"ensemble: "} + what +
                              " must be a whole number to be scaled"};
   const double scaled = std::round(value.template get<double>() * factor);
-  if (!(scaled >= 1.0)) return 1;
+  if (!(scaled >= 1.0))
+    throw std::runtime_error{std::string{"ensemble: "} + what +
+                             " falls below one at this size; the box is too "
+                             "small to hold the material"};
   if (!(scaled < 9.0e15))
     throw std::runtime_error{std::string{"ensemble: "} + what +
                              " becomes too large at this size"};
@@ -125,23 +157,39 @@ inline std::size_t scaled_count(nlohmann::json const& value, double factor,
   config.erase("postprocess");
 
   std::size_t dimension = 0;
-  for (auto& edge : config["domain_box"]) {
-    if (!edge.is_number())
-      throw std::runtime_error{"ensemble: domain_box must hold numbers"};
-    if (edge.template get<double>() > 0.0) ++dimension;
-    edge = edge.template get<double>() * factor;
+  std::array<double, 3> edges{0.0, 0.0, 0.0};   // before scaling
+  {
+    std::size_t k = 0;
+    for (auto& edge : config["domain_box"]) {
+      if (!edge.is_number())
+        throw std::runtime_error{"ensemble: domain_box must hold numbers"};
+      if (edge.template get<double>() > 0.0) ++dimension;
+      if (k < 3) edges[k] = edge.template get<double>();
+      ++k;
+      edge = edge.template get<double>() * factor;
+    }
   }
   const double count_factor = std::pow(factor, static_cast<double>(dimension));
 
   // Positions: the distributions the shapes take their centres from.
+  // Only keys that name a distribution ("…_dist") count.
   std::set<std::string> positions, others;
+  std::map<std::string, std::set<int>> axes_of;
   if (config.contains("shapes") && config["shapes"].is_array()) {
     for (auto const& shape : config["shapes"]) {
       if (!shape.is_object()) continue;
       for (auto const& [key, value] : shape.items()) {
-        if (!value.is_string() || key == "type") continue;
-        (ensemble_detail::is_position_key(key) ? positions : others)
-            .insert(value.template get<std::string>());
+        if (!value.is_string() || key.size() < 5 ||
+            key.compare(key.size() - 5, 5, "_dist") != 0)
+          continue;
+        const auto name = value.template get<std::string>();
+        const int axis = ensemble_detail::position_axis(key);
+        if (axis < 0) {
+          others.insert(name);
+        } else {
+          positions.insert(name);
+          axes_of[name].insert(axis);
+        }
       }
     }
   }
@@ -161,8 +209,24 @@ inline std::size_t scaled_count(nlohmann::json const& value, double factor,
       throw std::runtime_error{
           "ensemble: position distribution '" + name + "' is of type '" + type +
           "'; only uniform_real positions can be scaled with the box"};
-    d["a"] = d["a"].template get<double>() * factor;
-    d["b"] = d["b"].template get<double>() * factor;
+    // Each end keeps its distance to the face it is nearer to.
+    double edge = -1.0;
+    for (int axis : axes_of[name]) {
+      const double e = edges[static_cast<std::size_t>(axis)];
+      if (edge >= 0.0 && e != edge)
+        throw std::runtime_error{
+            "ensemble: position distribution '" + name + "' is used along "
+            "box edges of different length; give each its own distribution"};
+      edge = e;
+    }
+    if (!(edge > 0.0))
+      throw std::runtime_error{
+          "ensemble: position distribution '" + name + "' is used along an "
+          "axis the box does not have"};
+    for (char const* end : {"a", "b"}) {
+      const double v = d[end].template get<double>();
+      if (v > 0.5 * edge) d[end] = v + (factor - 1.0) * edge;
+    }
   }
 
   if (config.contains("termination") && config["termination"].is_object()) {
@@ -182,6 +246,11 @@ inline std::size_t scaled_count(nlohmann::json const& value, double factor,
       throw std::runtime_error{
           "ensemble: an explicit list of Voronoi seeds cannot be scaled; use "
           "n_seeds"};
+    // A seed of its own would make every run the same grains.
+    if (type.rfind("voronoi", 0) == 0) {
+      g.erase("seed");
+      g.erase("orientation_seed");
+    }
     for (char const* key : {"n_seeds", "max_attempts", "max_inclusions"}) {
       if (g.contains(key) && g[key].is_number() && g[key].template get<double>() > 0.0)
         g[key] = ensemble_detail::scaled_count(g[key], count_factor, key);
@@ -211,7 +280,7 @@ inline void covariance_summary(two_point_statistics const& s2, int dimension,
   const double dr = s2.max_r / static_cast<double>(s2.nbins);
   double integral = 0.0;
   double before_r = 0.0, before_rho = 1.0;
-  bool have_length = false;
+  bool have_length = false, reached_zero = false;
   for (std::size_t b = 0; b < s2.nbins; ++b) {
     const double value = s2.inclusion.radial[b];
     if (std::isnan(value)) continue;
@@ -223,7 +292,10 @@ inline void covariance_summary(two_point_statistics const& s2, int dimension,
       row.correlation_length = before_r + t * (r - before_r);
       have_length = true;
     }
-    if (rho <= 0.0) break;
+    if (rho <= 0.0) {
+      reached_zero = true;
+      break;
+    }
     const double r0 = dr * static_cast<double>(b), r1 = r0 + dr;
     const double shell = dimension == 3
                              ? 4.0 / 3.0 * pi * (r1 * r1 * r1 - r0 * r0 * r0)
@@ -232,7 +304,44 @@ inline void covariance_summary(two_point_statistics const& s2, int dimension,
     before_r = r;
     before_rho = rho;
   }
-  row.integral_range = integral;
+  // A covariance still positive at the largest lag has no first zero:
+  // the sum would grow with the lag, not with the material.
+  if (reached_zero) row.integral_range = integral;
+}
+
+// Mean surface gap to the nearest neighbour on the torus. The shapes of a
+// periodic run carry copies only of inclusions that cross a face; here
+// every inclusion that comes within the largest gap of a face gets its
+// images, so a neighbour just inside the opposite face is seen too.
+template <typename T>
+[[nodiscard]] std::optional<double>
+periodic_gap_mean(std::vector<std::unique_ptr<shape_base<T>>> const& shapes,
+                  domain<T> const& box, cancel_fn const* cancel) {
+  bool exact = true;
+  const auto first = nearest_surface_gaps(shapes, box, exact, cancel);
+  if (first.empty()) return std::nullopt;
+  // Without the missing neighbours a gap can only be too large.
+  const double reach = *std::max_element(first.begin(), first.end());
+  std::vector<std::unique_ptr<shape_base<T>>> torus;
+  std::size_t id = 0;
+  for (auto const& s : shapes) {
+    if (!s || !s->is_primary()) continue;
+    auto primary = s->clone();
+    primary->set_inclusion_id(id);
+    auto images = periodic_images_within(*primary, box, static_cast<T>(reach));
+    torus.push_back(std::move(primary));
+    for (auto& image : images) {
+      image->set_inclusion_id(id);
+      image->set_image_shift({1, 0, 0});   // any copy: not counted itself
+      torus.push_back(std::move(image));
+    }
+    ++id;
+  }
+  const auto gaps = nearest_surface_gaps(torus, box, exact, cancel);
+  if (gaps.empty()) return std::nullopt;
+  double sum = 0.0;
+  for (double g : gaps) sum += g;
+  return sum / static_cast<double>(gaps.size());
 }
 
 } // namespace ensemble_detail
@@ -304,7 +413,9 @@ measure_realisation(nlohmann::json const& config, std::uint64_t seed, double siz
   row.voxel_fraction = s2.inclusion.zero;
   ensemble_detail::covariance_summary(s2, dimension, row);
 
-  if (gaps && row.n_inclusions > 1) {
+  if (gaps && row.n_inclusions > 1 && ensemble_detail::wraps(config)) {
+    row.gap_mean = ensemble_detail::periodic_gap_mean(result.shapes, box, &cancel);
+  } else if (gaps && row.n_inclusions > 1) {
     geometry_summary_options g;
     g.nx = g.ny = g.nz = 0;
     g.cancel = &cancel;
@@ -352,6 +463,7 @@ run_ensemble(nlohmann::json const& config, ensemble_options const& options) {
   for (std::size_t i = 0; i < options.sizes.size(); ++i) {
     for (auto seed : options.seeds) {
       if (options.pipeline.progress.cancel()) throw pipeline_cancelled{};
+      options.on_run(options.sizes[i], seed);
       rows.push_back(measure_realisation(scaled[i], seed, options.sizes[i], grid, max_r,
                                          options.gaps, options.pipeline));
       options.on_row(rows.back());
@@ -368,9 +480,18 @@ inline void write_ensemble_header(std::ostream& out) {
 
 // One line; a value that does not exist for this run is an empty field.
 inline void write_ensemble_row(std::ostream& out, ensemble_row const& r) {
-  const auto flags = out.flags();
-  const auto precision = out.precision();
-  const auto loc = out.imbue(std::locale::classic());
+  // Format of the stream as it was, also when a write throws.
+  struct restore {
+    std::ostream& out;
+    std::ios_base::fmtflags flags{out.flags()};
+    std::streamsize precision{out.precision()};
+    std::locale loc{out.imbue(std::locale::classic())};
+    ~restore() {
+      out.imbue(loc);
+      out.precision(precision);
+      out.flags(flags);
+    }
+  } const keep{out};
   out.precision(12);
   auto opt = [&](std::optional<double> const& v) {
     out << ',';
@@ -386,9 +507,6 @@ inline void write_ensemble_row(std::ostream& out, ensemble_row const& r) {
   opt(r.correlation_length);
   opt(r.integral_range);
   out << '\n';
-  out.imbue(loc);
-  out.precision(precision);
-  out.flags(flags);
 }
 
 inline void write_ensemble_csv(std::ostream& out, std::vector<ensemble_row> const& rows) {

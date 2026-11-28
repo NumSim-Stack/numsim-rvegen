@@ -72,9 +72,20 @@ def main():
     # Three variances from 10 runs each: their mean is within a factor 2.
     check(fit is not None and expected / 2 < fit["A1"] < expected * 2,
           f"integral range {fit and fit['A1']} against {expected}")
-    check("integral range of the volume fraction" in text and
-          text.count("edge") == 2 and "alpha = 1:" in text,
-          "the report names the integral range and the box needed")
+    check("scatter of the volume fraction under this protocol" in text and
+          text.count("edge") == 3 and "alpha = 1:" in text,
+          "the report names the scatter fit and the box needed")
+    # The window estimate comes from the covariance: of the order of a
+    # disc's area, and larger than what a fixed count gives.
+    window = plot_ensemble.covariance_range(sizes)
+    check("window cut from the material" in text and window is not None and
+          0.002 < window[1] < 0.008 and fit is not None and window[1] > fit["A1"],
+          f"window estimate from s2_integral_range: {window}")
+    # Equal inclusions, fixed count: no scatter to fit, and said so.
+    flat = {s: dict(e, volume_fraction=[0.1] * 10) for s, e in sizes.items()}
+    out = io.StringIO()
+    check(plot_ensemble.report(flat, 0.01, out) is None and
+          "nothing to fit" in out.getvalue(), "no scatter is reported as such")
     one = plot_ensemble.integral_range({1.0: sizes[1.0]})
     check(one is None, "one size gives no fit")
     try:
@@ -116,6 +127,41 @@ def main():
     r = run(os.path.join(a.examples, "plain_weave.json"), "--seeds", "1", "--sizes", "1")
     check(r.returncode == 78 and "nothing to study" in r.stderr,
           f"a weave is refused with a reason: {r.returncode} {r.stderr[:80]!r}")
+
+    # Nothing is written for a study that cannot run: an existing table stays.
+    keep = os.path.join(a.work, "keep.csv")
+    with open(keep, "w") as f:
+        f.write("earlier\n")
+    r = run(os.path.join(a.examples, "plain_weave.json"), "--seeds", "1",
+            "--sizes", "1", "--output", keep)
+    check(r.returncode == 78 and open(keep).read() == "earlier\n",
+          "a refused study leaves the output file alone")
+    r = run(config, "--seeds", "2", "--sizes", "1,0.01", "--output", keep)
+    check(r.returncode == 78 and "falls below one" in r.stderr and
+          open(keep).read() == "earlier\n",
+          f"a size too small for one inclusion: {r.returncode} {r.stderr[:80]!r}")
+    r = run(config, "--seeds", "2", "--first-seed", "4294967295", "--sizes", "1")
+    check(r.returncode == 64 and "4294967295" in r.stderr, "seeds beyond the range")
+
+    # A Voronoi example with a seed of its own still differs from run to run.
+    r = run(os.path.join(a.examples, "voronoi_2d.json"), "--seeds", "3", "--sizes",
+            "1,2", "--grid", "32", "--no-gaps", "--output", "-", "--quiet")
+    rows = list(csv.DictReader(io.StringIO(r.stdout)))
+    check(r.returncode == 0 and len(rows) == 6 and
+          len({r_["diameter_std"] for r_ in rows}) == 6,
+          f"Voronoi runs differ: {r.stderr[:80]!r}")
+    check(len(rows) == 6 and int(rows[3]["n_inclusions"]) == 4 * int(rows[0]["n_inclusions"]),
+          "four times the grains in twice the box")
+    # Tubes: start and end ranges follow the faces, the target is met.
+    r = run(os.path.join(a.examples, "fibres_3d.json"), "--seeds", "1", "--sizes",
+            "1,2", "--grid", "16", "--no-gaps", "--output", "-", "--quiet")
+    rows = list(csv.DictReader(io.StringIO(r.stdout)))
+    check(r.returncode == 0 and len(rows) == 2 and all(r_["reached"] == "1" for r_ in rows),
+          f"fibres in a larger box reach their count: {r.stdout!r} {r.stderr[:200]!r}")
+    if len(rows) == 2:
+        check(int(rows[1]["n_inclusions"]) == 8 * int(rows[0]["n_inclusions"]),
+              "eight times the fibres in twice the box")
+        check(float(rows[1]["a_zz"]) > 0.8, "fibres still run from bottom to top")
 
     if failures:
         print(f"{failures} failure(s)", file=sys.stderr)
