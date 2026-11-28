@@ -90,6 +90,10 @@ make_weave(parameter_handler_t const& h, rvegen::domain<T> const& domain) {
     throw std::runtime_error{
         "weave: give yarn_radius (round yarns) or yarn_width and "
         "yarn_thickness (flat yarns), not both"};
+  if (!flat && section_name != "ellipse")
+    throw std::runtime_error{
+        "weave: yarn_section is for flat yarns (yarn_width and "
+        "yarn_thickness); round yarns (yarn_radius) have none"};
   if (flat && !(width > T{0} && thickness > T{0}))
     throw std::runtime_error{
         "weave: flat yarns need both yarn_width and yarn_thickness"};
@@ -174,6 +178,10 @@ protected:
         throw std::runtime_error{
             "tow_weave: n_fibres_per_tow is for round yarns; flat yarns take "
             "fibre_radius and fibre_fraction"};
+      if (_handler.template get<T>("fibre_radius_factor") != T{0.2})
+        throw std::runtime_error{
+            "tow_weave: fibre_radius_factor is for round yarns; flat yarns "
+            "take fibre_radius and fibre_fraction"};
       if (!(fibre_radius > T{0}))
         throw std::runtime_error{
             "tow_weave: flat yarns (yarn_width, yarn_thickness) need "
@@ -187,6 +195,10 @@ protected:
     if (fibre_radius > T{0})
       throw std::runtime_error{
           "tow_weave: fibre_radius is for flat yarns; round yarns take "
+          "n_fibres_per_tow and fibre_radius_factor"};
+    if (_handler.template get<T>("fibre_fraction") != T{0.6})
+      throw std::runtime_error{
+          "tow_weave: fibre_fraction is for flat yarns; round yarns take "
           "n_fibres_per_tow and fibre_radius_factor"};
     if (n_fibres == 0)
       throw std::runtime_error{

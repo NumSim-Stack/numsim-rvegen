@@ -178,6 +178,13 @@ void adjust(json& cfg, std::string const& type) {
     for (char const* key : {"grain_diameter_mean", "grain_diameter_sigma",
                             "grain_size_tolerance", "grain_size_max_iterations"})
       cfg.erase(key);
+    // Orientation keys belong to one kind each; a fibre texture reads the
+    // most of them, the list from a file is covered by its own test.
+    cfg["orientations"] = "fibre";
+    cfg["fibre_crystal_axis"] = {1.0, 1.0, 1.0};
+    cfg["fibre_sample_axis"] = {0.0, 0.0, 1.0};
+    cfg.erase("orientation_path");
+    cfg["orientation_format"] = "bunge_degrees";
   }
 }
 

@@ -83,6 +83,28 @@ void test_section_area_and_outline() {
   const yarn_section<double> b{yarn_section_kind::ellipse, 0.5, 0.1};
   REQUIRE(a.half_height(0.3) < b.half_height(0.3));
   REQUIRE(a.area() < b.area());
+  // Very flat lenses: the area tends to that of two parabolic caps,
+  // 8/3·a·b, with a relative correction of the order (b/a)^2.
+  for (double ratio : {1e-2, 1e-4, 1e-6, 1e-8}) {
+    const yarn_section<double> thin{yarn_section_kind::lenticular, 0.7, 0.7 * ratio};
+    const double caps = 8.0 / 3.0 * 0.7 * 0.7 * ratio;
+    REQUIRE(std::abs(thin.area() - caps) < (ratio * ratio + 1e-13) * caps);
+  }
+  // The series and the closed form agree where they meet.
+  for (double ratio : {0.0124, 0.0125, 0.0126}) {
+    const yarn_section<double> s{yarn_section_kind::lenticular, 1.0, ratio};
+    const double R = (1.0 + ratio * ratio) / (2.0 * ratio);
+    const long double x = 4.0L * std::atan(static_cast<long double>(ratio));
+    const double exact = static_cast<double>(
+        static_cast<long double>(R) * R * (x - std::sin(x)));
+    REQUIRE(std::abs(s.area() - exact) < 1e-12 * exact);
+  }
+  // Two arcs do not close into a lens thicker than wide.
+  using section_t = yarn_section<double>;
+  REQUIRE((section_t{yarn_section_kind::lenticular, 0.3, 0.3}.valid()));
+  REQUIRE((!section_t{yarn_section_kind::lenticular, 0.3, 0.31}.valid()));
+  REQUIRE((section_t{yarn_section_kind::ellipse, 0.3, 0.9}.valid()));
+  REQUIRE((!section_t{yarn_section_kind::ellipse, 0.3, 0.0}.valid()));
 }
 
 // ---- the shape ------------------------------------------------------------
@@ -181,6 +203,9 @@ void test_swept_yarn_shape() {
   REQUIRE(!message_of([&] {
     yarn_t{0, 0.0, yarn_section<double>{yarn_section_kind::ellipse, 0.0, 0.1}, {0, 1}, {0, 0}};
   }).empty());
+  REQUIRE(message_of([&] {
+    yarn_t{0, 0.0, yarn_section<double>{yarn_section_kind::lenticular, 0.1, 0.2}, {0, 1}, {0, 0}};
+  }).find("thicker than wide") != std::string::npos);
 }
 
 // ---- weaves ---------------------------------------------------------------
@@ -297,6 +322,75 @@ void test_flat_weaves_are_dense_and_do_not_overlap() {
   }
 }
 
+// Boxes that are not square, with different numbers of warp and weft
+// yarns: the two families have different spacings and segment counts, and
+// each has to be checked against its own. The gap is searched directly,
+// with nothing taken from the generator but the yarns.
+void test_unequal_spacings_do_not_overlap() {
+  struct layout {
+    double lx, ly;
+    std::size_t n_warp, n_weft;
+    yarn_section_kind kind;
+    double width_share;   // of the smaller spacing
+    std::size_t segments;
+  };
+  using K = yarn_section_kind;
+  const layout layouts[] = {
+      {1.0, 2.4, 4, 6, K::ellipse, 0.85, 8},      // sx = 1/6, sy = 0.6
+      {2.4, 1.0, 6, 4, K::ellipse, 0.85, 8},      // sx = 0.6, sy = 1/6
+      {1.0, 2.4, 4, 6, K::lenticular, 0.95, 48},
+      {2.4, 1.0, 6, 4, K::lenticular, 0.95, 48},
+      {1.0, 1.0, 2, 8, K::ellipse, 0.8, 16},      // sx = 1/8, sy = 1/2
+      {3.0, 1.0, 8, 2, K::lenticular, 0.9, 16},   // sx = 3/2, sy = 1/8
+  };
+  for (auto const& c : layouts) {
+    const double sx = c.lx / static_cast<double>(c.n_weft);
+    const double sy = c.ly / static_cast<double>(c.n_warp);
+    const double a = c.width_share * std::min(sx, sy) / 2.0;
+    const yarn_section<double> sec{c.kind, a, 0.02};
+    const double least = weave_t::min_amplitude(sec, sx, sy);
+    for (double over : {1.003, 1.03}) {
+      const double A = least * over;
+      const double lz = 2.0 * (A + sec.half_thickness);
+      const weave_t gen{rvegen::domain<double>{c.lx, c.ly, lz}, c.n_warp, c.n_weft,
+                        sec, A, c.segments};
+      const auto yarns = gen.build();
+      REQUIRE(yarns.size() == c.n_warp + c.n_weft);
+      double smallest = 1e300;
+      for (std::size_t i = 0; i < c.n_warp; ++i) {
+        auto const& warp = dynamic_cast<yarn_t const&>(*yarns[i]);
+        REQUIRE(warp.axis() == 0);
+        REQUIRE(std::abs(warp.positions().back() - c.lx) < 1e-12);
+        for (std::size_t j = 0; j < c.n_weft; ++j) {
+          auto const& weft = dynamic_cast<yarn_t const&>(*yarns[c.n_warp + j]);
+          REQUIRE(weft.axis() == 1);
+          REQUIRE(std::abs(weft.positions().back() - c.ly) < 1e-12);
+          const int side = gen.interlacing(i, j);
+          const int m = 80;
+          for (int p = -m; p <= m; ++p) {
+            for (int q = -m; q <= m; ++q) {
+              const double dx = a * p / m, dy = a * q / m;
+              double x = weft.transverse() + dx, y = warp.transverse() + dy;
+              x -= c.lx * std::floor(x / c.lx);
+              y -= c.ly * std::floor(y / c.ly);
+              smallest = std::min(
+                  smallest, side * (warp.height(x) - weft.height(y)) -
+                                sec.half_height(dy) - sec.half_height(dx));
+            }
+          }
+        }
+      }
+      std::cout << "unequal weave " << c.lx << " x " << c.ly << ", " << c.n_warp
+                << " warp, " << c.n_weft << " weft, over " << over
+                << ": smallest gap " << smallest << ", segments "
+                << gen.n_segments_warp() << " / " << gen.n_segments_weft() << "\n";
+      REQUIRE(smallest >= -1e-12);
+      // Nearly touching: neither family got more room than it needs.
+      REQUIRE(smallest < 2.0 * (over - 1.0) * least + 1e-9);
+    }
+  }
+}
+
 // An overlap is found by the direct search when the amplitude is too small
 // (the generator is bypassed by building the yarns by hand).
 void test_gap_search_sees_overlap() {
@@ -328,8 +422,58 @@ void test_flat_weave_refusals() {
   // message names the amplitude that works.
   REQUIRE(message_of([&] { weave_t{box, 4, 4, sec, least * 1.002, 32}; }).empty());
   const auto low = message_of([&] { weave_t{box, 4, 4, sec, least * 0.99, 32}; });
-  REQUIRE(low.find("amplitude must be at least " + std::to_string(least)) !=
-          std::string::npos);
+  REQUIRE(low.find("amplitude must be more than ") != std::string::npos);
+  // The amplitude a refusal recommends is accepted as printed, and is not
+  // far above the smallest possible one: over sections, spacings, counts
+  // and requested segments, for amplitudes below and barely above it.
+  auto advised = [](std::string const& m) {
+    const auto end = m.find(" is enough");
+    if (end == std::string::npos) return 0.0;
+    const auto begin = m.find_last_of(' ', end - 1);
+    return std::stod(m.substr(begin + 1, end - begin - 1));
+  };
+  int refusals = 0;
+  for (auto kind : {yarn_section_kind::ellipse, yarn_section_kind::lenticular}) {
+    for (std::size_t n : {2u, 4u, 28u, 64u}) {
+      for (double share : {0.3, 0.6, 0.85, 0.95}) {
+        for (double thickness : {0.002, 0.02, 0.06}) {
+          for (double factor : {0.5, 0.99, 1.0, 1.0 + 1e-9}) {
+            for (std::size_t segments : {std::size_t{2}, std::size_t{32}}) {
+              const double s = 1.0 / static_cast<double>(n);
+              const yarn_section<double> sc{kind, share * s / 2.0, thickness / 2.0};
+              if (!sc.valid()) continue;
+              const double smooth = weave_t::min_amplitude(sc, s, s);
+              if (!(smooth < 100.0 * thickness)) continue;
+              const rvegen::domain<double> tall{1.0, 1.0, 4.0 * (smooth + thickness)};
+              const auto m = message_of(
+                  [&] { weave_t{tall, n, n, sc, smooth * factor, segments}; });
+              if (m.empty()) continue;
+              ++refusals;
+              const double A = advised(m);
+              if (!(A > smooth && A < 1.02 * smooth + 1e-6)) {
+                std::cerr << "advised amplitude " << A << " against the smallest "
+                          << smooth << ": " << m << "\n";
+                ++failures;
+                continue;
+              }
+              const auto again =
+                  message_of([&] { weave_t{tall, n, n, sc, A, segments}; });
+              if (!again.empty()) {
+                std::cerr << "advised amplitude " << A << " refused: " << again << "\n";
+                ++failures;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  REQUIRE(refusals > 100);
+  // A lens thicker than wide.
+  REQUIRE(message_of([&] {
+    weave_t{rvegen::domain<double>{1.0, 1.0, 2.0}, 4, 4,
+            yarn_section<double>{yarn_section_kind::lenticular, 0.05, 0.08}, 0.5, 32};
+  }).find("thicker than") != std::string::npos);
   // Wider than the spacing.
   REQUIRE(message_of([&] {
     weave_t{box, 4, 4, yarn_section<double>{yarn_section_kind::ellipse, 0.13, 0.03}, 0.05, 32};
@@ -486,6 +630,12 @@ void test_flat_tow_refusals() {
   REQUIRE(!message_of([&] { tow_t{weave, tow_t::flat_tow{0.05, 0.3}}; }).empty());
   REQUIRE(!message_of([&] { tow_t{weave, tow_t::flat_tow{0.0, 0.5}}; }).empty());
   REQUIRE(!message_of([&] { tow_t{weave, tow_t::flat_tow{0.002, 1.0}}; }).empty());
+  // Fibres so thin that a yarn would take millions of them: refused at
+  // once, whatever the radius.
+  for (double r : {1e-5, 1e-9, 1e-200}) {
+    const auto many = message_of([&] { tow_t{weave, tow_t::flat_tow{r, 0.5}}; });
+    REQUIRE(many.find("fibres per yarn; at most") != std::string::npos);
+  }
   // The flat tow needs flat yarns.
   weave_t round{rvegen::domain<double>{1.0, 1.0, 0.25}, 4, 4, 0.05, 0.06, 32};
   REQUIRE(message_of([&] { tow_t{round, tow_t::flat_tow{0.002, 0.5}}; })
@@ -535,6 +685,13 @@ void test_pipeline_keys() {
   auto odd = flat;
   odd["yarn_section"] = "square";
   expect(odd, "unknown yarn_section");
+  auto tall = lens;
+  tall["yarn_width"] = 0.05;
+  expect(tall, "thicker than");
+  json tube{{"type", "weave"}, {"n_warp_yarns", 4}, {"n_weft_yarns", 4},
+            {"yarn_radius", 0.05}, {"amplitude", 0.06},
+            {"yarn_section", "lenticular"}};
+  expect(tube, "yarn_section is for flat yarns", {1.0, 1.0, 0.25});
 
   json tow = flat;
   tow["type"] = "tow_weave";
@@ -550,6 +707,9 @@ void test_pipeline_keys() {
   auto mixed = tow;
   mixed["n_fibres_per_tow"] = 7;
   expect(mixed, "n_fibres_per_tow is for round yarns");
+  auto factor = tow;
+  factor["fibre_radius_factor"] = 0.1;
+  expect(factor, "fibre_radius_factor is for round yarns");
   json round{{"type", "tow_weave"}, {"n_warp_yarns", 4}, {"n_weft_yarns", 4},
              {"yarn_radius", 0.05}, {"amplitude", 0.06}};
   expect(round, "n_fibres_per_tow (>= 1) is required", {1.0, 1.0, 0.25});
@@ -557,6 +717,9 @@ void test_pipeline_keys() {
   round["fibre_radius"] = 0.01;
   expect(round, "fibre_radius is for flat yarns", {1.0, 1.0, 0.25});
   round.erase("fibre_radius");
+  round["fibre_fraction"] = 0.7;
+  expect(round, "fibre_fraction is for flat yarns", {1.0, 1.0, 0.25});
+  round.erase("fibre_fraction");
   REQUIRE(run(round, {1.0, 1.0, 0.25}).shapes.size() == 56);
 }
 
@@ -567,6 +730,7 @@ int main() {
   test_section_area_and_outline();
   test_swept_yarn_shape();
   test_flat_weaves_are_dense_and_do_not_overlap();
+  test_unequal_spacings_do_not_overlap();
   test_gap_search_sees_overlap();
   test_flat_weave_refusals();
   test_round_yarns_unchanged();

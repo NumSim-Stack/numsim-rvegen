@@ -110,7 +110,7 @@ versions mesh differently, so the element counts in their titles change.
 
 [`flat_weave.json`](../../examples/flat_weave.json) · 3D 1×1×0.1236 ·  · generator `weave` · 8 shapes
 
-> Plain weave with flat (lenticular) yarns: 0.95 of the spacing wide and a quarter as thick, 62 % of the box is yarn. Round yarns cannot pass 35 %. The box is exactly as high as the fabric: Lz = 2 (amplitude + thickness / 2).
+> Plain weave with flat (lenticular) yarns: 0.95 of the spacing wide and a quarter as thick, 62 % of the box is yarn. Round yarns stay below 40 %. The box is exactly as high as the fabric: Lz = 2 (amplitude + thickness / 2).
 
 <img src="flat_weave-voxel.png" alt="flat_weave: voxel grid (.vox)" width="440">
 <img src="flat_weave-three_js.png" alt="flat_weave: three.js viewer (screenshot)" width="440">

@@ -46,7 +46,10 @@ namespace rvegen {
 
 enum class yarn_section_kind { ellipse, lenticular };
 
-// The cross-section of a flat yarn: its kind and the two half axes.
+// The cross-section of a flat yarn: its kind and the two half axes. A
+// lenticular section is two circular arcs meeting at the edges, which
+// needs half_thickness <= half_width (at equality it is a circle); use
+// valid() before relying on half_height() or area().
 template <typename T = double>
 struct yarn_section {
   yarn_section_kind kind{yarn_section_kind::ellipse};
@@ -68,11 +71,28 @@ struct yarn_section {
   [[nodiscard]] T area() const noexcept {
     const T a = half_width, b = half_thickness;
     if (kind == yarn_section_kind::lenticular) {
-      // Two circular segments of radius R and half chord a.
+      // Two circular segments of radius R and half chord a, each
+      // R²·(x − sin x)/2 with the opening angle x = 4·atan(b/a). For flat
+      // sections x is small and x − sin x cancels: use its series there.
       const T R = (a * a + b * b) / (T{2} * b);
-      return T{2} * (R * R * std::asin(std::min(a / R, T{1})) - a * (R - b));
+      const T x = T{4} * std::atan(b / a);
+      const T x2 = x * x;
+      const T diff = x < T{0.05}
+          ? x * x2 / T{6} * (T{1} - x2 / T{20} * (T{1} - x2 / T{42}))
+          : x - std::sin(x);
+      return R * R * diff;
     }
     return std::numbers::pi_v<T> * a * b;
+  }
+
+  // Positive finite half axes, and a lenticular section not thicker than
+  // wide.
+  [[nodiscard]] bool valid() const noexcept {
+    if (!(half_width > T{0}) || !(half_thickness > T{0}) ||
+        !std::isfinite(half_width) || !std::isfinite(half_thickness))
+      return false;
+    return kind != yarn_section_kind::lenticular ||
+           half_thickness <= half_width;
   }
 };
 
@@ -98,6 +118,9 @@ public:
         !std::isfinite(section.half_thickness))
       throw std::invalid_argument{
           "swept_yarn: half width and half thickness must be positive and finite"};
+    if (!section.valid())
+      throw std::invalid_argument{
+          "swept_yarn: a lenticular section cannot be thicker than wide"};
     if (_t.size() < 2 || _t.size() != _z.size())
       throw std::invalid_argument{
           "swept_yarn: the centreline needs at least two points, with one z "

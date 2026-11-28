@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -147,7 +148,14 @@ public:
                                  tow.fibre_fraction);
   }
 
-  // Flat yarns: the fibres per yarn, and their share of the section area.
+  // Flat yarns: at most this many fibres per yarn.
+  static constexpr std::size_t max_fibres_per_yarn = 20000;
+
+  // Flat yarns: the fibres per yarn, and their share of the section area
+  // (fibre discs over the yarn section, both in the plane across the
+  // yarn where it runs level). The volume ratio in a crimped yarn is a
+  // little higher, since round fibres keep their radius along the slope
+  // while the yarn's section is fixed in the vertical plane.
   [[nodiscard]] std::size_t fibres_per_yarn() const noexcept {
     return _base.section() ? _flat_offsets.size() : _n_fibres;
   }
@@ -330,8 +338,19 @@ private:
   pack_section(yarn_section<T> const& section, T r, T squeeze, T fraction) {
     using std::numbers::pi_v;
     const T area = section.area();
-    const auto needed = static_cast<std::size_t>(
-        std::ceil(fraction * area / (pi_v<T> * r * r) - T{1e-9}));
+    const T count = std::ceil(fraction * area / (pi_v<T> * r * r) - T{1e-9});
+    // Every fibre is a curved tube of its own; far beyond this the
+    // packing below and everything after it stop being practical.
+    if (!(count <= static_cast<T>(max_fibres_per_yarn))) {
+      char buffer[64];
+      std::snprintf(buffer, sizeof buffer, "%.6g", static_cast<double>(count));
+      throw std::runtime_error{
+          "tow_weave_generator: fibre_radius " + std::to_string(r) +
+          " asks for " + buffer + " fibres per yarn; at most " +
+          std::to_string(max_fibres_per_yarn) + " are generated — use "
+          "thicker fibres or a lower fibre_fraction"};
+    }
+    const auto needed = static_cast<std::size_t>(count);
     // Four placements of the lattice against the centre of the section.
     auto best_at = [&](T p) {
       std::vector<std::array<T, 2>> best;
