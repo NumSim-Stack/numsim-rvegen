@@ -169,6 +169,9 @@ void adjust(json& cfg, std::string const& type) {
     cfg["n_warp_yarns"] = 2; cfg["n_weft_yarns"] = 2;
     cfg["yarn_radius"] = 0.04; cfg["amplitude"] = 0.06;
     if (type == "tow_weave") cfg["n_fibres_per_tow"] = 3;
+    // Flat yarns replace the radius; tests/flat_yarn_test.cpp runs them.
+    for (char const* key : {"yarn_width", "yarn_thickness", "fibre_radius"})
+      cfg.erase(key);
   } else if (type == "voronoi_2d" || type == "voronoi_3d") {
     cfg["n_seeds"] = 6;   // defaults to 0 = "use the explicit seeds list"
     // Grain-size control replaces n_seeds; it gets its own run below.

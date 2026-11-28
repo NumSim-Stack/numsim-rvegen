@@ -24,7 +24,8 @@
 //     both get the same phase. Ranges must not overlap (the JSON object
 //     key order is not file order, so overlaps would be ambiguous).
 //   * Shape-type names: circle, ellipse, rectangle, sphere, box,
-//     polyline_tube, convex_polygon, voronoi_cell, mesh_inclusion.
+//     polyline_tube, swept_yarn, convex_polygon, voronoi_cell,
+//     mesh_inclusion.
 //   * "matrix" names the declared phase that is the matrix. It assigns
 //     nothing to shapes; the pipeline records it on the phase_collection
 //     (`phase_collection::set_matrix`) and the voxel / VTK writers give

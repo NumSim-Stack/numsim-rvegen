@@ -556,10 +556,17 @@ private:
     const std::size_t step = 2 * std::max(_n_warp, _n_weft);
     const std::size_t q_max = std::max<std::size_t>(1, max_segments_per_yarn / step);
     if (side_margin(sec, A, sx, 512) + side_margin(sec, A, sy, 512) < slack) {
+      const value_type needed = min_amplitude(sec, sx, sy);
+      if (!(needed < value_type{1000} * b)) {
+        throw std::runtime_error{
+            "weave_generator: warp and weft overlap next to the crossings "
+            "whatever the amplitude — yarns as wide as their spacing leave "
+            "no room to pass each other; reduce yarn_width"};
+      }
       throw std::runtime_error{
           "weave_generator: warp and weft overlap next to the crossings — "
           "with this yarn_width and yarn_thickness the amplitude must be at "
-          "least " + std::to_string(min_amplitude(sec, sx, sy)) +
+          "least " + std::to_string(needed) +
           " (it is " + std::to_string(A) + "), or the yarns narrower"};
     }
     for (std::size_t q = 1; q <= q_max; ++q) {

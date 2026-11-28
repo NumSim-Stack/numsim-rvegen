@@ -534,6 +534,15 @@ add_test(NAME generation_report_test COMMAND rvegen_generation_report_test)
 set_tests_properties(generation_report_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+# Flat yarns (#113): the swept_yarn shape, weaves with elliptical and
+# lenticular yarns (dense, no overlap found by a direct search around every
+# crossing and across the seam, voxel fraction), tows packed into them.
+add_executable(rvegen_flat_yarn_test tests/flat_yarn_test.cpp)
+target_link_libraries(rvegen_flat_yarn_test PRIVATE rvegen_lib)
+add_test(NAME flat_yarn_test COMMAND rvegen_flat_yarn_test)
+set_tests_properties(flat_yarn_test PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
 # Achieved against requested (#128): sizes placed and proposed per input,
 # orientation tensors, surface gaps, phases and grains, against independent
 # calculations; valid JSON for 0, 1 and many inclusions; every example.

@@ -1,0 +1,19 @@
+{
+  "_comment": "Plain weave with flat (lenticular) yarns: 0.95 of the spacing wide and a quarter as thick, 62 % of the box is yarn. Round yarns cannot pass 35 %. The box is exactly as high as the fabric: Lz = 2 (amplitude + thickness / 2).",
+  "domain_box": [1.0, 1.0, 0.1236],
+  "phases": [{"name": "matrix"}, {"name": "warp"}, {"name": "weft"}],
+  "phase_assignment": {"matrix": "matrix"},
+  "generator": {
+    "type": "weave",
+    "n_warp_yarns": 4, "n_weft_yarns": 4,
+    "yarn_section": "lenticular",
+    "yarn_width": 0.2375, "yarn_thickness": 0.06,
+    "amplitude": 0.0318,
+    "n_segments_per_yarn": 64,
+    "warp_phase_name": "warp", "weft_phase_name": "weft"
+  },
+  "postprocess": [
+    {"type": "voxel", "nx": 200, "ny": 200, "nz": 48, "output_path": "flat_weave.vox"},
+    {"type": "three_js", "output_path": "flat_weave.html"}
+  ]
+}

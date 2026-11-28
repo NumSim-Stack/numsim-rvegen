@@ -151,7 +151,8 @@ public:
     auto s = detail::weave_required<T>();
     detail::add_weave_optionals(s);
     s.template optional<std::size_t>("n_fibres_per_tow", std::size_t{0})
-        .template add<numsim_core::description_label<"round yarns: fibres hex-packed into each yarn cross-section (>= 1)">>();
+        .template add<min_only<std::size_t{0}>>()
+        .template add<numsim_core::description_label<"round yarns: fibres hex-packed into each yarn cross-section (count, >= 1; required for round yarns)">>();
     s.template optional<T>("fibre_radius_factor", T{0.2})
         .template add<numsim_core::description_label<"round yarns: fibre radius as a fraction of the yarn radius, in (0, 1) (default 0.2)">>();
     s.template optional<T>("fibre_radius", T{0})
