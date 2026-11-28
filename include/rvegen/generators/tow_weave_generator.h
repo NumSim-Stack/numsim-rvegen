@@ -189,6 +189,7 @@ public:
             centerline[k][2] = z[k] + off[1];
           }
           auto fibre = std::make_unique<polyline_tube<T>>(centerline, _fibre_radius);
+          fibre->set_count_end_caps(false);   // ends in the walls, like the yarn
           fibre->make_bounding_box();
           if (!phase.empty()) fibre->set_phase_name(phase);
           out.push_back(std::move(fibre));

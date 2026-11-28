@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -168,6 +169,13 @@ public:
 
   [[nodiscard]] numsim_core::type_id shape_id() const noexcept override {
     return swept_yarn::m_id;
+  }
+
+  // The direction the yarn runs in, for the orientation statistics.
+  [[nodiscard]] std::optional<std::array<T, 3>> orientation_axis() const override {
+    std::array<T, 3> axis{};
+    axis[static_cast<std::size_t>(_axis)] = T{1};
+    return axis;
   }
 
   // ---- accessors --------------------------------------------------------
