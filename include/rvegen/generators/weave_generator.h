@@ -301,6 +301,7 @@ public:
       }
       auto tube = std::make_unique<polyline_tube<value_type>>(
           centerline, _yarn_radius);
+      tube->set_count_end_caps(false);   // wall to wall: caps outside the box
       tube->make_bounding_box();
       if (!_warp_phase.empty()) tube->set_phase_name(_warp_phase);
       out.push_back(std::move(tube));
@@ -322,6 +323,7 @@ public:
       }
       auto tube = std::make_unique<polyline_tube<value_type>>(
           centerline, _yarn_radius);
+      tube->set_count_end_caps(false);
       tube->make_bounding_box();
       if (!_weft_phase.empty()) tube->set_phase_name(_weft_phase);
       out.push_back(std::move(tube));

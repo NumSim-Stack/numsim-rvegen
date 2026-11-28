@@ -64,8 +64,8 @@ def test_polyline_tube_basics():
     assert len(t.centerline) == 2
     assert t.is_inside(0.5, 0.0, 0.0)
     assert not t.is_inside(0.5, 0.5, 0.0)
-    # π · r² · L = π · 0.01 · 1.0
-    assert t.volume() == pytest.approx(math.pi * 0.01)
+    # A capsule: π · r² · L + 4/3 · π · r³
+    assert t.volume() == pytest.approx(math.pi * 0.01 + 4.0 / 3.0 * math.pi * 0.001)
 
 
 def test_voronoi_cell_unit_cube():

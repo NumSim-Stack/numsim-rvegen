@@ -600,19 +600,24 @@ void check_weave_voxel_fraction(rvegen::weave_pattern pattern, std::size_t n,
   using G = rvegen::weave_generator<double>;
   // Yarn lengths don't depend on Lz, so size the cell from a trial
   // build: Lz = V_yarns / (target · Lx · Ly). A yarn runs from wall to
-  // wall, so the half sphere at each of its ends (part of volume() since
-  // #163) lies outside the box and is left out here.
-  const double caps = 4.0 / 3.0 * std::numbers::pi * r * r * r;
+  // wall; the generator leaves the half spheres at its ends, which lie
+  // outside the box, out of volume() (#163).
   double V = 0.0;
   for (auto const& s : G{{1, 1, 1}, n, n, r, A, 32, pattern}.build()) {
-    V += s->volume() - caps;
+    V += s->volume();
   }
   const double Lz = V / target;
   const std::array<double, 3> box{1.0, 1.0, Lz};
   G gen{box, n, n, r, A, 32, pattern};
   auto yarns = gen.build();
   double V_check = 0.0;
-  for (auto const& s : yarns) V_check += s->volume() - caps;
+  for (auto const& s : yarns) {
+    V_check += s->volume();
+    auto const& tube = dynamic_cast<rvegen::polyline_tube<double> const&>(*s);
+    REQUIRE(!tube.count_end_caps());
+    // A copy keeps the setting.
+    REQUIRE(std::abs(s->clone()->volume() - s->volume()) == 0.0);
+  }
   const double vf_analytic = V_check / Lz;
   REQUIRE(std::abs(vf_analytic - target) < 1e-12);
 

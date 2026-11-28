@@ -410,6 +410,53 @@ void test_polyline_tube_volume_and_bbox() {
     arc.push_back({std::cos(a), std::sin(a), 0.0});
   }
   check(arc, 0.2);
+  // Two corners close together that turn opposite ways (a Z): the two
+  // overlaps lie on opposite sides and the formula stays exact.
+  check({{0, 0, 0}, {1, 0, 0}, {1, 0.1, 0}, {2, 0.1, 0}}, 0.1);
+  // All points in one place: a ball, as is_inside() has it. Without the
+  // end caps: the cylinders and corners only.
+  {
+    rvegen::polyline_tube<double> dot{
+        std::vector<std::array<double, 3>>{{1, 2, 3}, {1, 2, 3}}, 0.5};
+    REQUIRE(dot.is_inside({1.2, 2.0, 3.0}));
+    REQUIRE(std::abs(dot.volume() - 4.0 / 3.0 * pi * 0.125) < 1e-12);
+    rvegen::polyline_tube<double> open{
+        std::vector<std::array<double, 3>>{{0, 0, 0}, {2, 0, 0}}, 0.1};
+    open.set_count_end_caps(false);
+    REQUIRE(std::abs(open.volume() - pi * 0.01 * 2.0) < 1e-12);
+  }
+  // Any polyline: at least its largest piece, at most all pieces taken
+  // separately (this pins which segment limits the overlap at a corner).
+  {
+    std::mt19937_64 eng{11};
+    std::uniform_real_distribution<double> u{-1.0, 1.0};
+    for (int trial = 0; trial < 20000; ++trial) {
+      const std::size_t n = 2 + static_cast<std::size_t>(trial % 7);
+      const double r = std::exp(3.0 * u(eng)) * 0.1;
+      std::vector<std::array<double, 3>> pts(n);
+      for (auto& p : pts) p = {u(eng), u(eng), u(eng)};
+      if (trial % 5 == 0) pts[1] = pts[0];                       // repeated point
+      if (trial % 11 == 0 && n > 2)                              // folded back
+        pts[2] = {pts[0][0] + 1e-3 * u(eng), pts[0][1], pts[0][2]};
+      rvegen::polyline_tube<double> t{pts, r};
+      double largest = 0.0, sum = 0.0;
+      for (std::size_t i = 1; i < n; ++i) {
+        double l2 = 0.0;
+        for (std::size_t k = 0; k < 3; ++k)
+          l2 += (pts[i][k] - pts[i - 1][k]) * (pts[i][k] - pts[i - 1][k]);
+        const double capsule = pi * r * r * std::sqrt(l2) + 4.0 / 3.0 * pi * r * r * r;
+        largest = std::max(largest, capsule);
+        sum += capsule;
+      }
+      const double v = t.volume();
+      if (!(v >= largest * (1.0 - 1e-12) && v <= sum * (1.0 + 1e-12))) {
+        std::cerr << "tube volume " << v << " outside [" << largest << ", " << sum
+                  << "] in trial " << trial << "\n";
+        ++failures;
+        break;
+      }
+    }
+  }
   // Folded back on itself: an estimate, but positive and no more than
   // the pieces taken separately.
   rvegen::polyline_tube<double> folded{
