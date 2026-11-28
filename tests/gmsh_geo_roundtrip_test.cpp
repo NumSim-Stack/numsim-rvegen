@@ -192,22 +192,43 @@ void check_periodic_nodes(mesh const& m, box_t const& box) {
   const int dim = box[2] > 0.0 ? 3 : 2;
   const double eps = 1e-7 * std::max({box[0], box[1], box[2]});
   for (int a = 0; a < dim; ++a) {
-    std::multiset<std::vector<long long>> lo, hi;
+    // The other coordinates of the nodes on either face, sorted; each low
+    // node needs a high node of its own within eps (compared as numbers:
+    // rounding to a grid would split equal values that sit on a boundary).
+    std::vector<std::array<double, 2>> lo, hi;
     for (std::size_t i = 1; i < m.nodes.size(); ++i) {
       auto const& p = m.nodes[i];
-      std::vector<long long> key;
+      std::array<double, 2> key{0.0, 0.0};
+      std::size_t c = 0;
       for (int k = 0; k < dim; ++k) {
-        if (k != a) key.push_back(std::llround(p[k] / eps));
+        if (k != a) key[c++] = p[k];
       }
-      if (std::abs(p[a]) < eps) lo.insert(key);
-      else if (std::abs(p[a] - box[a]) < eps) hi.insert(key);
+      if (std::abs(p[a]) < eps) lo.push_back(key);
+      else if (std::abs(p[a] - box[a]) < eps) hi.push_back(key);
     }
-    if (lo != hi || lo.empty()) {
+    std::sort(hi.begin(), hi.end());
+    std::vector<char> used(hi.size(), 0);
+    bool match = lo.size() == hi.size();
+    for (auto const& p : lo) {
+      // Candidates: the high nodes whose first coordinate is within eps.
+      auto it = std::lower_bound(hi.begin(), hi.end(),
+                                 std::array<double, 2>{p[0] - eps, -1e300});
+      bool found = false;
+      for (; it != hi.end() && (*it)[0] <= p[0] + eps; ++it) {
+        const auto index = static_cast<std::size_t>(it - hi.begin());
+        if (used[index] || std::abs((*it)[1] - p[1]) > eps) continue;
+        used[index] = 1;
+        found = true;
+        break;
+      }
+      match = match && found;
+    }
+    if (!match || lo.empty()) {
       std::cerr << "axis " << a << ": " << lo.size() << " low-face nodes vs "
                 << hi.size() << " high-face nodes do not match\n";
     }
     REQUIRE(!lo.empty());
-    REQUIRE(lo == hi);
+    REQUIRE(match);
   }
 }
 
@@ -955,6 +976,319 @@ void test_tessellation_2d() {
   check_tessellation(shapes, box, "gmsh_rt_tess_2d", 0.05, 1e-9);
 }
 
+// ---- periodic tessellations (#124) ----------------------------------------
+
+std::string geo_of(rvegen::gmsh_geo_writer<double> const& writer,
+                   shape_vector const& shapes, box_t const& box) {
+  std::ostringstream buf;
+  writer.write(buf, shapes, box);
+  return buf.str();
+}
+
+// Entities in the physical group `name` of a script.
+std::size_t group_size(std::string const& geo, std::string const& name) {
+  const auto at = geo.find("(\"" + name + "\", ");
+  if (at == std::string::npos) return 0;
+  const auto open = geo.find('{', at), close = geo.find('}', at);
+  return static_cast<std::size_t>(
+             std::count(geo.begin() + static_cast<std::ptrdiff_t>(open),
+                        geo.begin() + static_cast<std::ptrdiff_t>(close), ',')) + 1;
+}
+
+// Meshes a periodic tessellation and checks it: every grain has the
+// measure of its cell, the grains fill the box, the mesh is conforming,
+// and the nodes on opposite walls are translates of each other.
+mesh check_periodic_tessellation(shape_vector const& shapes, box_t const& box,
+                                 std::size_t grains, std::string const& stem,
+                                 double h, double tol) {
+  const cleanup_on_success cleanup{stem};
+  rvegen::gmsh_geo_writer<double> writer{};
+  writer.set_tessellation(true);
+  writer.set_periodic(true);
+  writer.set_characteristic_length_max(h);
+  const auto m = write_and_mesh(writer, shapes, box, stem);
+  if (!m.ok) return m;
+  const double L = std::max({box[0], box[1], box[2]});
+  check_inside_domain(m, box);
+  check_no_duplicate_nodes(m, L);
+  check_periodic_nodes(m, box);
+  const bool is_3d = box[2] > 0.0;
+  const double domain = is_3d ? box[0] * box[1] * box[2] : box[0] * box[1];
+  double sum = 0.0;
+  for (std::size_t g = 0; g < grains; ++g) {
+    // The first `grains` shapes are the whole cells, in grain order.
+    const double expect = is_3d ? shapes[g]->volume() : shapes[g]->area();
+    const double got = measure_of(m, "grain_" + std::to_string(g));
+    if (!(std::abs(got - expect) <= tol * domain)) {
+      std::cerr << stem << ": grain " << g << " measure " << got
+                << " expected " << expect << "\n";
+      ++failures;
+    }
+    sum += got;
+  }
+  REQUIRE(std::abs(sum - domain) < 1e-9 * domain);
+  const double surface =
+      is_3d ? 2.0 * (box[0] * box[1] + box[1] * box[2] + box[0] * box[2]) : 0.0;
+  if (is_3d) REQUIRE(std::abs(measure_of(m, "boundary") - surface) < 1e-9 * surface);
+  std::cout << stem << ": " << grains << " grains in " << shapes.size()
+            << " cells and copies, nodes " << m.nodes.size() - 1 << "\n";
+  return m;
+}
+
+template <std::size_t D>
+std::vector<std::array<double, D>> uniform_seeds(std::size_t n, box_t const& box,
+                                                 unsigned rng) {
+  std::mt19937 eng{rng};
+  std::vector<std::array<double, D>> out(n);
+  for (auto& p : out)
+    for (std::size_t k = 0; k < D; ++k)
+      p[k] = std::uniform_real_distribution<double>{0.0, box[k]}(eng);
+  return out;
+}
+
+void test_periodic_tessellation_2d() {
+  for (unsigned rng : {1u, 2u, 3u}) {
+    const box_t box{1.0, 0.8, 0.0};
+    const std::size_t n = 25 + 10 * rng;
+    rvegen::voronoi_generator_2d<double> gen{box[0], box[1],
+                                             uniform_seeds<2>(n, box, rng), true};
+    const auto shapes = rvegen::voronoi_to_shapes(gen);
+    REQUIRE(shapes.size() > n);
+    check_periodic_tessellation(shapes, box, n,
+                                "gmsh_rt_ptess_2d_" + std::to_string(rng), 0.05, 1e-9);
+  }
+}
+
+void test_periodic_tessellation_3d() {
+  for (unsigned rng : {1u, 2u}) {
+    const box_t box{1.0, 1.2, 0.9};
+    const std::size_t n = 20 + 15 * rng;
+    rvegen::voronoi_generator_3d<double> gen{
+        box[0], box[1], box[2], uniform_seeds<3>(n, box, rng),
+        rvegen::voronoi_backend::in_house, true};
+    const auto shapes = rvegen::voronoi_to_shapes(gen);
+    REQUIRE(shapes.size() > n);
+    check_periodic_tessellation(shapes, box, n,
+                                "gmsh_rt_ptess_3d_" + std::to_string(rng), 0.2, 1e-9);
+  }
+}
+
+// A cell around a corner of the box: pieces in all four quadrants (2D) or
+// all eight octants (3D), one physical group.
+void test_periodic_tessellation_corner_cell() {
+  {
+    const box_t box{1.0, 1.0, 0.0};
+    auto seeds = separated_seeds<2>(14, box, 0.15, 6);
+    seeds.insert(seeds.begin(), {0.02, 0.03});
+    rvegen::voronoi_generator_2d<double> gen{box[0], box[1], seeds, true};
+    const auto shapes = rvegen::voronoi_to_shapes(gen);
+    rvegen::gmsh_geo_writer<double> writer{};
+    writer.set_tessellation(true);
+    writer.set_periodic(true);
+    REQUIRE(group_size(geo_of(writer, shapes, box), "grain_0") == 4);
+    check_periodic_tessellation(shapes, box, seeds.size(), "gmsh_rt_ptess_corner_2d",
+                                0.05, 1e-9);
+  }
+  {
+    const box_t box{1.0, 1.0, 1.0};
+    auto seeds = separated_seeds<3>(12, box, 0.3, 6);
+    seeds.insert(seeds.begin(), {0.02, 0.03, 0.01});
+    rvegen::voronoi_generator_3d<double> gen{box[0], box[1], box[2], seeds,
+                                             rvegen::voronoi_backend::in_house, true};
+    const auto shapes = rvegen::voronoi_to_shapes(gen);
+    rvegen::gmsh_geo_writer<double> writer{};
+    writer.set_periodic(true);
+    REQUIRE(group_size(geo_of(writer, shapes, box), "grain_0") == 8);
+    check_periodic_tessellation(shapes, box, seeds.size(), "gmsh_rt_ptess_corner_3d",
+                                0.2, 1e-9);
+  }
+}
+
+// The same tessellation in a tiny and in a huge box.
+void test_periodic_tessellation_scale() {
+  for (double L : {1e-3, 1e3}) {
+    const box_t box{L, 0.8 * L, 0.0};
+    auto seeds = uniform_seeds<2>(30, {1.0, 0.8, 0.0}, 9);
+    for (auto& p : seeds)
+      for (auto& c : p) c *= L;
+    rvegen::voronoi_generator_2d<double> gen{box[0], box[1], seeds, true};
+    check_periodic_tessellation(rvegen::voronoi_to_shapes(gen), box, 30,
+                                L < 1.0 ? "gmsh_rt_ptess_small" : "gmsh_rt_ptess_large",
+                                0.05 * L, 1e-9);
+  }
+}
+
+// Cells that leave the box by less than the merge tolerance: a brick
+// pattern shifted by 3e-6, whose even rows end 3e-6 beyond the wall.
+// They are not cut and no sliver appears on the far side.
+void test_periodic_tessellation_cells_barely_outside() {
+  const box_t box{1.0, 1.0, 0.0};
+  std::vector<std::array<double, 2>> seeds;
+  for (int j = 0; j < 4; ++j)
+    for (int i = 0; i < 4; ++i)
+      seeds.push_back({std::fmod((i + 0.5) / 4.0 + 0.125 * (j % 2) + 3e-6, 1.0),
+                       (j + 0.5) / 4.0});
+  rvegen::voronoi_generator_2d<double> gen{box[0], box[1], seeds, true};
+  const auto shapes = rvegen::voronoi_to_shapes(gen);
+  rvegen::gmsh_geo_writer<double> writer{};
+  writer.set_tessellation(true);
+  writer.set_periodic(true);
+  const auto geo = geo_of(writer, shapes, box);
+  // The last cell of an even row ends 3e-6 beyond x = 1: it is not cut
+  // there. In the middle of the box it stays whole; in the bottom row the
+  // zigzag between the rows takes it across y, in two pieces, not four.
+  REQUIRE(group_size(geo, "grain_11") == 1);
+  REQUIRE(group_size(geo, "grain_3") == 2);
+  // An odd row's cell sits on the wall and is really cut: with the top
+  // row's crossing of y that makes four pieces.
+  REQUIRE(group_size(geo, "grain_7") == 2);
+  REQUIRE(group_size(geo, "grain_15") == 4);
+  check_periodic_tessellation(shapes, box, seeds.size(), "gmsh_rt_ptess_barely",
+                              0.05, 1e-5);
+}
+
+// Many random tessellations through the writer alone: the two walls of
+// every axis always carry the same partition.
+void test_periodic_tessellation_always_matches() {
+  rvegen::gmsh_geo_writer<double> writer{};
+  writer.set_tessellation(true);
+  writer.set_periodic(true);
+  std::size_t written = 0;
+  for (unsigned rng = 0; rng < 150; ++rng) {
+    const box_t box{1.0, 0.7, 0.0};
+    rvegen::voronoi_generator_2d<double> gen{
+        box[0], box[1], uniform_seeds<2>(5 + rng % 60, box, 100 + rng), true};
+    try {
+      const auto geo = geo_of(writer, rvegen::voronoi_to_shapes(gen), box);
+      if (geo.find("Periodic Curve") != std::string::npos) ++written;
+    } catch (std::exception const& e) {
+      std::cerr << "periodic 2D tessellation " << rng << ": " << e.what() << "\n";
+      ++failures;
+    }
+  }
+  for (unsigned rng = 0; rng < 25; ++rng) {
+    const box_t box{1.0, 0.7, 1.3};
+    rvegen::voronoi_generator_3d<double> gen{
+        box[0], box[1], box[2], uniform_seeds<3>(4 + rng * 3, box, 300 + rng),
+        rvegen::voronoi_backend::in_house, true};
+    try {
+      const auto geo = geo_of(writer, rvegen::voronoi_to_shapes(gen), box);
+      if (geo.find("Periodic Surface") != std::string::npos) ++written;
+    } catch (std::exception const& e) {
+      std::cerr << "periodic 3D tessellation " << rng << ": " << e.what() << "\n";
+      ++failures;
+    }
+  }
+  REQUIRE(written == 175);
+}
+
+// One to four seeds (a cell meets its own copies), weighted cells, and
+// cells without a grain_id (grouped by inclusion then).
+void test_periodic_tessellation_few_seeds_and_weights() {
+  for (std::size_t n : {1u, 2u, 3u, 4u}) {
+    const box_t box{1.0, 0.9, 0.0};
+    rvegen::voronoi_generator_2d<double> gen{box[0], box[1],
+                                             uniform_seeds<2>(n, box, 40 + n), true};
+    check_periodic_tessellation(rvegen::voronoi_to_shapes(gen), box, n,
+                                "gmsh_rt_ptess_few_2d_" + std::to_string(n), 0.08, 1e-9);
+  }
+  for (std::size_t n : {1u, 2u, 3u}) {
+    const box_t box{1.0, 0.9, 1.1};
+    rvegen::voronoi_generator_3d<double> gen{
+        box[0], box[1], box[2], uniform_seeds<3>(n, box, 50 + n),
+        rvegen::voronoi_backend::in_house, true};
+    check_periodic_tessellation(rvegen::voronoi_to_shapes(gen), box, n,
+                                "gmsh_rt_ptess_few_3d_" + std::to_string(n), 0.25, 1e-9);
+  }
+  {
+    const box_t box{1.0, 1.0, 0.0};
+    const auto seeds = uniform_seeds<2>(30, box, 61);
+    std::vector<double> weights(seeds.size());
+    std::mt19937 eng{3};
+    for (auto& w : weights) w = std::uniform_real_distribution<double>{0.0, 0.002}(eng);
+    rvegen::voronoi_generator_2d<double> gen{box[0], box[1], seeds, true, weights};
+    auto shapes = rvegen::voronoi_to_shapes(gen);
+    check_periodic_tessellation(shapes, box, seeds.size(), "gmsh_rt_ptess_weighted_2d",
+                                0.05, 1e-9);
+    // The same without grain ids.
+    for (auto& s : shapes) s->info() = rvegen::info{};
+    rvegen::gmsh_geo_writer<double> writer{};
+    writer.set_tessellation(true);
+    writer.set_periodic(true);
+    const auto geo = geo_of(writer, shapes, box);
+    REQUIRE(group_size(geo, "grain_29") >= 1);
+    REQUIRE(group_size(geo, "grain_30") == 0);
+  }
+  {
+    const box_t box{1.0, 1.0, 1.0};
+    const auto seeds = uniform_seeds<3>(20, box, 62);
+    std::vector<double> weights(seeds.size());
+    std::mt19937 eng{4};
+    for (auto& w : weights) w = std::uniform_real_distribution<double>{0.0, 0.01}(eng);
+    rvegen::voronoi_generator_3d<double> gen{box[0], box[1], box[2], seeds,
+                                             rvegen::voronoi_backend::in_house, true,
+                                             weights};
+    check_periodic_tessellation(rvegen::voronoi_to_shapes(gen), box, seeds.size(),
+                                "gmsh_rt_ptess_weighted_3d", 0.2, 1e-9);
+  }
+  // A seed swallowed by its neighbour leaves a cell without vertices: an
+  // error, not a crash.
+  {
+    const box_t box{1.0, 1.0, 0.0};
+    rvegen::voronoi_generator_2d<double> gen{
+        box[0], box[1],
+        {{0.3, 0.3}, {0.32, 0.31}, {0.7, 0.6}, {0.2, 0.8}, {0.8, 0.2}}, true,
+        {0.0, -0.5, 0.0, 0.0, 0.0}};
+    rvegen::gmsh_geo_writer<double> writer{};
+    writer.set_tessellation(true);
+    writer.set_periodic(true);
+    std::string message;
+    try {
+      (void)geo_of(writer, rvegen::voronoi_to_shapes(gen), box);
+    } catch (std::exception const& e) {
+      message = e.what();
+    }
+    REQUIRE(message.find("degenerate cell") != std::string::npos);
+  }
+}
+
+void test_periodic_tessellation_refusals() {
+  const box_t box{1.0, 1.0, 0.0};
+  auto message = [&](shape_vector const& shapes, bool periodic) {
+    rvegen::gmsh_geo_writer<double> writer{};
+    writer.set_tessellation(true);
+    writer.set_periodic(periodic);
+    try {
+      (void)geo_of(writer, shapes, box);
+    } catch (std::exception const& e) {
+      return std::string{e.what()};
+    }
+    return std::string{};
+  };
+  const auto seeds = uniform_seeds<2>(20, box, 4);
+  // A tessellation that is not periodic, written as one.
+  rvegen::voronoi_generator_2d<double> bounded{box[0], box[1], seeds, false};
+  REQUIRE(message(rvegen::voronoi_to_shapes(bounded), true)
+              .find("do not match") != std::string::npos);
+  // A periodic one written without the flag: said how to fix it.
+  rvegen::voronoi_generator_2d<double> wrapped{box[0], box[1], seeds, true};
+  std::cout << "periodic cells without the flag: "
+            << message(rvegen::voronoi_to_shapes(wrapped), false) << "\n";
+  REQUIRE(message(rvegen::voronoi_to_shapes(wrapped), false)
+              .find("need \"periodic\": true") != std::string::npos);
+  // The copies left out: the box is not filled.
+  auto shapes = rvegen::voronoi_to_shapes(wrapped);
+  shapes.resize(seeds.size());
+  REQUIRE(!message(shapes, true).empty());
+  // The flag does not change a tessellation that is not periodic... it is
+  // refused above; without it the output is what it always was.
+  rvegen::gmsh_geo_writer<double> plain{};
+  plain.set_tessellation(true);
+  const auto geo = geo_of(plain, rvegen::voronoi_to_shapes(bounded), box);
+  REQUIRE(geo.find("Periodic") == std::string::npos);
+  REQUIRE(geo.find("Physical Surface(\"grain_0\", 1) = {1};") != std::string::npos);
+}
+
 void test_tessellation_rejects_mixing() {
   const box_t box{1.0, 1.0, 1.0};
   rvegen::voronoi_generator_3d<double> gen{
@@ -1214,6 +1548,14 @@ int main() {
   test_writer_rejects_bad_input();
   test_tessellation_3d();
   test_tessellation_2d();
+  test_periodic_tessellation_2d();
+  test_periodic_tessellation_3d();
+  test_periodic_tessellation_corner_cell();
+  test_periodic_tessellation_scale();
+  test_periodic_tessellation_cells_barely_outside();
+  test_periodic_tessellation_always_matches();
+  test_periodic_tessellation_few_seeds_and_weights();
+  test_periodic_tessellation_refusals();
   test_tessellation_rejects_mixing();
   test_tessellation_jittered_lattice();
   test_tessellation_scale_independence();

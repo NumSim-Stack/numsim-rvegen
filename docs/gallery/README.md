@@ -307,3 +307,11 @@ versions mesh differently, so the element counts in their titles change.
 > Periodic 3D polycrystal with a prescribed grain-size distribution: the equivalent grain diameters follow a lognormal distribution with the given mean and spread (a weighted tessellation fitted to the drawn sizes), instead of whatever a plain Voronoi tessellation of random seeds happens to give.
 
 <img src="voronoi_3d_grain_sizes-voxel.png" alt="voronoi_3d_grain_sizes: voxel grid (.vox)" width="440">
+
+## voronoi_3d_periodic_gmsh
+
+[`voronoi_3d_periodic_gmsh.json`](../../examples/voronoi_3d_periodic_gmsh.json) · 3D 1×1×1 ·  · generator `voronoi_3d` · 82 shapes
+
+> Periodic 3D Voronoi polycrystal as a conforming gmsh geometry: every cell and its periodic copies are cut to the box, so a grain is one physical group of up to eight pieces, the grains share their faces, and the faces on opposite walls are tied together with Periodic Surface constraints (matching nodes for periodic boundary conditions).
+
+<img src="voronoi_3d_periodic_gmsh-gmsh_geo.png" alt="voronoi_3d_periodic_gmsh: gmsh mesh of the .geo" width="440">

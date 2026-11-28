@@ -390,11 +390,11 @@ void test_check_config() {
   REQUIRE(late(json{{"type", "statistics"}, {"nx", 16}, {"ny", 16}, {"nbins", 8},
                     {"output_path", (dir / "s.csv").string()}},
                {1.0, 1.0, 1.0}, "3D domain needs \"nz\""));
-  // Forced tessellation output cannot be periodic.
+  // Forced tessellation output has grains, not phases (periodic or not).
   REQUIRE(late(json{{"type", "gmsh_geo"}, {"tessellation", true},
                     {"periodic", true},
                     {"output_path", (dir / "t.geo").string()}},
-               {1.0, 1.0, 0.0}, "periodic output is not supported"));
+               {1.0, 1.0, 0.0}, "phases are not supported in tessellation mode"));
   // An output path that is missing or empty.
   REQUIRE(late(json{{"type", "svg"}, {"canvas_width", 100}}, {1.0, 1.0, 0.0},
                "output_path"));
