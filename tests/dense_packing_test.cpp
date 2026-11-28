@@ -326,6 +326,122 @@ void test_too_dense_is_reported() {
   REQUIRE(capped.report.reason == rvegen::stop_reason::max_attempts);
 }
 
+// Inputs that draw centres outside the box are wrapped before they are
+// counted: the target is met, not overfilled.
+void test_inputs_outside_the_box() {
+  auto cfg = config(2, constant(0.0144), 0.1, 5);
+  cfg["distributions"]["any"] = {{"type", "uniform_real"}, {"a", -0.5}, {"b", 1.5}};
+  const auto result = rvegen::run_pipeline(cfg);
+  const auto p = primaries(result, 2);
+  REQUIRE(result.report.reason == rvegen::stop_reason::reached);
+  REQUIRE(std::abs(fraction(p, 2) - 0.1) < 0.002);
+  REQUIRE(smallest_gap(p, 2) > 0.0);
+  check_copies(result, 2);
+  auto far = config(3, constant(0.05), 0.2, 5);
+  far["distributions"]["any"] = {{"type", "uniform_real"}, {"a", -7.0}, {"b", 9.0}};
+  const auto q = primaries(rvegen::run_pipeline(far), 3);
+  REQUIRE(std::abs(fraction(q, 3) - 0.2) < 0.002);
+  REQUIRE(smallest_gap(q, 3) > 0.0);
+}
+
+// The work is bounded by 2·max_iterations sweeps whatever is asked for,
+// and what comes back is apart: targets far beyond reach, gaps larger
+// than the inclusions, in 2D and 3D.
+void test_work_is_bounded() {
+  struct run { int dims; double r; double target; json generator; };
+  const run runs[] = {
+      {2, 0.0144, 0.95, {{"max_iterations", 400}}},
+      {2, 0.01, 0.3, {{"max_iterations", 300}, {"min_gap", 0.05}}},
+      {2, 0.01, 0.2, {{"max_iterations", 300}, {"min_gap_relative", 5.0}}},
+      {3, 0.06, 0.72, {{"max_iterations", 200}}},
+      {2, 0.02, 0.9, {{"max_iterations", 1}}},
+      {3, 0.07, 0.7, {{"max_iterations", 1}}},
+  };
+  for (auto const& c : runs) {
+    const auto result = rvegen::run_pipeline(config(c.dims, constant(c.r), c.target, 6, c.generator));
+    const auto p = primaries(result, c.dims);
+    const auto budget = c.generator["max_iterations"].get<std::size_t>();
+    std::cout << "bounded: asked " << c.target << ", got " << fraction(p, c.dims)
+              << " with " << p.size() << " inclusions after " << result.report.attempts
+              << " sweeps (at most " << 2 * budget << ")\n";
+    REQUIRE(result.report.reason == rvegen::stop_reason::max_attempts);
+    REQUIRE(result.report.attempts <= 2 * budget);
+    REQUIRE(result.report.attempts <= result.report.max_attempts);
+    REQUIRE(!p.empty());
+    double gap = 0.0;
+    if (c.generator.contains("min_gap")) gap = c.generator["min_gap"].get<double>();
+    if (c.generator.contains("min_gap_relative"))
+      gap = c.generator["min_gap_relative"].get<double>() * 2.0 * c.r;
+    REQUIRE(smallest_gap(p, c.dims) >= gap);
+    REQUIRE(fraction(p, c.dims) < c.target);
+  }
+}
+
+// Few inclusions (all pairs compared, no cells), long boxes, wide size
+// spreads, tiny inclusions in a big box (the cells must not outnumber
+// them): all apart, checked pair by pair with every periodic image.
+void test_small_and_odd_cases() {
+  auto apart = [](rvegen::pipeline_result const& result, std::array<double, 3> box,
+                  int dims, double gap) {
+    std::vector<particle> p;
+    for (auto const& s : result.shapes) {
+      if (!s->is_primary()) continue;
+      const double m = s->measure();
+      p.push_back({s->get_middle_point(),
+                   dims == 3 ? std::cbrt(3.0 * m / (4.0 * pi)) : std::sqrt(m / pi)});
+    }
+    double smallest = 1e300;
+    for (std::size_t i = 0; i < p.size(); ++i)
+      for (std::size_t j = i + 1; j < p.size(); ++j) {
+        double d2 = 0.0;
+        for (int k = 0; k < dims; ++k) {
+          const auto a = static_cast<std::size_t>(k);
+          double v = std::abs(p[i].x[a] - p[j].x[a]);
+          v = std::min(v, box[a] - v);
+          d2 += v * v;
+        }
+        smallest = std::min(smallest, std::sqrt(d2) - p[i].r - p[j].r);
+      }
+    REQUIRE(p.size() < 2 || smallest >= gap);
+    return p.size();
+  };
+  // One to five inclusions close to the largest that fit.
+  for (int dims : {2, 3}) {
+    for (int count : {1, 2, 3, 5}) {
+      for (double r : {0.2, 0.24, 0.2499}) {
+        auto cfg = config(dims, constant(r), 0.5, 2, {{"max_iterations", 2000}});
+        cfg["termination"] = {{"type", "number_of_inclusions"}, {"target", count}};
+        const auto n = apart(rvegen::run_pipeline(cfg), {1.0, 1.0, 1.0}, dims, 0.0);
+        REQUIRE(n >= 1 && n <= static_cast<std::size_t>(count));
+      }
+    }
+  }
+  // Long boxes.
+  for (auto box : {std::array<double, 3>{1.0, 0.1, 0.0}, std::array<double, 3>{2.0, 0.5, 1.0}}) {
+    const int dims = box[2] > 0.0 ? 3 : 2;
+    auto cfg = config(dims, constant(dims == 3 ? 0.05 : 0.01), dims == 3 ? 0.45 : 0.6, 8);
+    cfg["domain_box"] = dims == 3 ? json{box[0], box[1], box[2]} : json{box[0], box[1]};
+    cfg["distributions"]["any"] = {{"type", "uniform_real"}, {"a", 0.0}, {"b", 2.0}};
+    const auto result = rvegen::run_pipeline(cfg);
+    REQUIRE(result.report.reason == rvegen::stop_reason::reached);
+    REQUIRE(apart(result, box, dims, 0.0) > 50);
+  }
+  // Sizes over a factor of 20.
+  {
+    const auto result = rvegen::run_pipeline(config(
+        2, {{"type", "uniform_real"}, {"a", 0.004}, {"b", 0.08}}, 0.7, 12));
+    REQUIRE(result.report.reason == rvegen::stop_reason::reached);
+    REQUIRE(apart(result, {1.0, 1.0, 1.0}, 2, 0.0) > 30);
+  }
+  // Ten tiny spheres: quick, whatever the box could hold in cells.
+  {
+    auto cfg = config(3, constant(1e-4), 0.5, 3);
+    cfg["termination"] = {{"type", "number_of_inclusions"}, {"target", 10}};
+    const auto result = rvegen::run_pipeline(cfg);
+    REQUIRE(apart(result, {1.0, 1.0, 1.0}, 3, 0.0) == 10);
+  }
+}
+
 template <typename F>
 std::string message_of(F&& f) {
   try {
@@ -356,6 +472,20 @@ void test_refusals() {
   expect(config(2, constant(0.02), 0.3, 1, {{"wall_gap", 0.01}}), "wall_gap is not supported");
   expect(config(2, constant(0.02), 0.3, 1, {{"separation_margin", 0.0}}), "separation_margin");
   expect(config(2, constant(0.02), 0.3, 1, {{"separation_margin", 0.5}}), "separation_margin");
+  // A margin the coordinates cannot resolve.
+  expect(config(2, constant(0.0144), 0.65, 3, {{"separation_margin", 1e-15}}),
+         "it must be at least");
+  // The smallest margins that are accepted still end.
+  {
+    const auto tight = rvegen::run_pipeline(
+        config(2, constant(0.0144), 0.65, 3, {{"separation_margin", 1e-13}}));
+    REQUIRE(tight.report.reason == rvegen::stop_reason::reached);
+    REQUIRE(smallest_gap(primaries(tight, 2), 2) >= 0.0);
+  }
+  // A termination that never ends by itself.
+  auto full = config(2, constant(0.02), 0.3, 1);
+  full["termination"] = {{"type", "until_full"}};
+  expect(full, "until_full has no end");
   // Cancelled: nothing half relaxed comes back.
   rvegen::pipeline_options opts;
   int polls = 0;
@@ -391,6 +521,9 @@ int main() {
   test_seeded_runs_repeat();
   test_moves_are_small_when_there_is_room();
   test_too_dense_is_reported();
+  test_inputs_outside_the_box();
+  test_work_is_bounded();
+  test_small_and_odd_cases();
   test_refusals();
   test_statistics_wrap();
   if (failures != 0) {

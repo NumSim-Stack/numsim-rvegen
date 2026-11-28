@@ -285,8 +285,11 @@ is, moving through the periodic faces:
   3 s, equal spheres 0.63 in a minute for a thousand inclusions; 0.65 and
   0.55 take 0.05 s and 0.2 s. `max_iterations` (default 200000 sweeps)
   bounds the work: beyond it the inclusions with the most conflicts are
-  taken out until the rest comes apart, and the run reports the fraction
-  it reached as a missed target.
+  taken out, in growing batches, and the rest relaxed for at most as many
+  sweeps again; the run reports the fraction it reached as a missed
+  target. Asked for 0.86, a thousand discs end at 0.857 after 36 s; lower
+  `max_iterations` for a quicker, looser answer. `until_full` is refused:
+  every drawn inclusion is kept, so it has no end here.
 - No artificial order: inclusions start at random positions and move only
   as far as needed. For `examples/dense_discs.json` (998 equal discs at
   0.65) the statistics post-process gives g(r) with a contact peak of 3.9
@@ -296,8 +299,10 @@ is, moving through the periodic faces:
   Equal discs pushed far above 0.7 do form hexagonal patches, as real
   discs do; a spread of sizes prevents it.
 - The report's "attempts" are relaxation sweeps. The relaxed positions
-  are plain arithmetic on the seeded draw: the same on every platform
-  that does not contract `a*b+c` into one instruction.
+  are plain arithmetic on the seeded draw: bit for bit the same on builds
+  that do not fuse `a*b+c` into one instruction; builds that do (GCC on
+  aarch64 or with `-march=x86-64-v3`) give the same inclusions with
+  positions that differ in the last digits (1e-13 of the box).
 
 Timings for 10^3 to 10^5 inclusions are in
 [docs/performance.md](docs/performance.md).

@@ -206,4 +206,11 @@ dynamic types of two shapes; it documents why the dispatcher is a table.
 - Two mesh inclusions that nearly touch: 0.1 to 0.8 ms per test.
 - Dense packings: the attempts grow steeply towards the densest fill a
   random sequential placement reaches; `max_attempts` is the bound.
+- `dense_periodic` asked for more than it can relax (equal discs above
+  0.85, equal spheres above 0.63): it uses all of `max_iterations`, takes
+  inclusions out and uses up to as many sweeps again. A thousand discs
+  asked for 0.95 take a minute at the default 200 000 and end at 0.81;
+  lower `max_iterations` for a quick answer. The sweeps of a packing that
+  can be relaxed grow slowly with the count (280 to 710 from a thousand to
+  100 000 discs), so the time grows a little faster than the count.
 - A voxel grid of 256^3 adds 0.6 s to a run whatever is in it.

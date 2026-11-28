@@ -31,19 +31,25 @@
 // spheres) the result stays disordered; equal discs relaxed to much above
 // 0.7 would start to show hexagonal patches, which is physics, not this
 // algorithm. If `max_iterations` runs out, the inclusions with the most
-// conflicts are taken out, half a percent at a time, and the rest relaxed
-// again until it comes apart; the report then says `max_attempts` and the
-// fraction that was reached.
+// conflicts are taken out, half a percent at first and a quarter more
+// each round, and the rest relaxed again until it comes apart; the report then says `max_attempts` and the
+// fraction that was reached. That second phase gets `max_iterations`
+// sweeps of its own; if they run out too, whatever is still in conflict
+// is taken out without further relaxation. A run is therefore at most
+// 2·max_iterations sweeps, and what comes back never overlaps.
 //
 // Limits: circles in a 2D box, spheres in a 3D box, every separation
 // shorter than half the shortest box edge, wall_gap = 0. Other shapes
 // would need a rotation in the relaxation step and are refused.
 //
 // Reproducibility: the draw is the inputs' (seeded, the same everywhere);
-// the relaxed positions are arithmetic on them (+ - * / sqrt), the same
-// on every platform that does not contract a*b+c into one instruction.
+// the relaxed positions are arithmetic on them (+ - * / sqrt). Builds
+// that do not fuse a*b+c into one instruction give the same bits; builds
+// that do (GCC's default on aarch64 and with -march=x86-64-v3) differ in
+// the last digits (1e-13 of the box measured), with the same inclusions.
 
 #include <algorithm>
+#include <cstdio>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -120,6 +126,12 @@ public:
       return accepted;
     }
     const std::size_t dims = domain_box.is_3d() ? 3 : 2;
+    if (termination.kind() == "until_full") {
+      throw std::runtime_error{
+          "dense_periodic: the termination until_full has no end here — "
+          "every drawn inclusion is kept; give a volume_fraction or a "
+          "number_of_inclusions"};
+    }
 
     // ---- 1. draw -----------------------------------------------------------
     termination_tally<value_type> tally;
@@ -139,6 +151,21 @@ public:
             "] makes something else); use the periodic generator for other "
             "shapes"};
       }
+      // Into the box before it is counted: the fraction counts inclusions
+      // by their centre.
+      {
+        auto c = shape->get_middle_point();
+        bool moved = false;
+        for (std::size_t k = 0; k < dims; ++k) {
+          const value_type w = wrap_to_box(c[k], domain_box[k]);
+          moved = moved || w != c[k];
+          c[k] = w;
+        }
+        if (moved) {
+          shape->set_middle_point(c);
+          shape->make_bounding_box();
+        }
+      }
       accepted.push_back(std::move(shape));
       met = termination.is_met(accepted, false, tally);
     }
@@ -150,12 +177,30 @@ public:
     std::vector<std::array<value_type, 3>> x(n), start(n);
     std::vector<value_type> r(n), size(n);
     value_type reach_max{0};
+    value_type need_min = std::numeric_limits<value_type>::max();
     for (std::size_t i = 0; i < n; ++i) {
       auto c = accepted[i]->get_middle_point();
       for (std::size_t k = 0; k < dims; ++k) c[k] = wrap_to_box(c[k], domain_box[k]);
       x[i] = start[i] = c;
       r[i] = radius_of(*accepted[i], dims);
       size[i] = _gap.size_of(*accepted[i]);
+      need_min = std::min(need_min, value_type{2} * r[i]);
+    }
+    // The margin has to be a distance the coordinates can resolve, or a
+    // pair pushed to its goal still reads as too close.
+    if (n > 1) {
+      value_type longest{0};
+      for (std::size_t k = 0; k < dims; ++k) longest = std::max(longest, domain_box[k]);
+      const value_type least = value_type{8} *
+          std::numeric_limits<value_type>::epsilon() * longest / need_min;
+      if (!(_margin >= least)) {
+        char buffer[64];
+        std::snprintf(buffer, sizeof buffer, "%.3g", static_cast<double>(least));
+        throw std::runtime_error{
+            std::string{"dense_periodic: separation_margin is below what the "
+                        "coordinates resolve for inclusions this small in "
+                        "this box; it must be at least "} + buffer};
+      }
     }
     // Largest centre distance any pair is held at.
     {
@@ -175,7 +220,14 @@ public:
       }
     }
 
-    cell_list cells{domain_box, dims, reach_max};
+    cell_list cells{domain_box, dims, reach_max, n};
+    // A pair counts as too close up to a quarter of the margin beyond the
+    // required distance (pairs are pushed to the full margin). One rule,
+    // for the relaxation and for what is taken out.
+    auto hold = [&](std::size_t i, std::size_t j) {
+      return (r[i] + r[j] + _gap.between(size[i], size[j])) *
+             (value_type{1} + _margin / value_type{4});
+    };
     std::vector<std::array<value_type, 3>> move(n);
     std::vector<char> gone(n, 0);
     std::size_t sweep = 0;
@@ -199,7 +251,8 @@ public:
           const value_type goal = need * (value_type{1} + _margin);
           if (!(dist2 < goal * goal)) return;
           const value_type dist = std::sqrt(dist2);
-          if (!(dist > need * (value_type{1} + _margin / value_type{4}))) clear = false;
+          const value_type h = hold(i, j);
+          if (!(dist2 > h * h)) clear = false;
           std::array<value_type, 3> dir{value_type{1}, value_type{0}, value_type{0}};
           if (dist > value_type{0}) {
             for (std::size_t k = 0; k < dims; ++k) dir[k] = d[k] / dist;
@@ -230,21 +283,30 @@ public:
     // Not separated in time: the packing is too dense for this method.
     // Take out the inclusions with the most conflicts, a few at a time, and
     // relax what is left, until it comes apart.
-    while (!separated) {
-      std::vector<std::size_t> conflicts(n, 0);
+    std::size_t fallback_left = _max_iterations;
+    auto count_conflicts = [&](std::vector<std::size_t>& conflicts) {
+      conflicts.assign(n, 0);
       cells.fill(x, gone);
       cells.for_each_pair(x, [&](std::size_t i, std::size_t j,
                                  std::array<value_type, 3> const&,
                                  value_type dist2) {
-        const value_type need = (r[i] + r[j] + _gap.between(size[i], size[j])) *
-                                (value_type{1} + _margin / value_type{4});
-        if (dist2 < need * need) {
+        const value_type h = hold(i, j);
+        if (!(dist2 > h * h)) {
           ++conflicts[i];
           ++conflicts[j];
         }
       });
+    };
+    std::vector<std::size_t> conflicts;
+    // Half a percent first, a quarter more each round: twenty rounds of a
+    // twentieth of the sweeps each reach any density that can be relaxed.
+    value_type share{0.005};
+    while (!separated && fallback_left > 0) {
+      count_conflicts(conflicts);
       const std::size_t left = n - _info.removed;
-      const std::size_t batch = std::max<std::size_t>(1, left / 200);
+      const std::size_t batch = std::max<std::size_t>(
+          1, static_cast<std::size_t>(share * static_cast<value_type>(left)));
+      share = std::min(share * value_type{1.25}, value_type{0.5});
       for (std::size_t b = 0; b < batch; ++b) {
         const auto worst = std::max_element(conflicts.begin(), conflicts.end());
         if (*worst == 0) break;
@@ -253,9 +315,56 @@ public:
         conflicts[w] = 0;
         ++_info.removed;
       }
-      separated = relax(std::max<std::size_t>(1, _max_iterations / 20));
+      const std::size_t budget = std::min(
+          fallback_left, std::max<std::size_t>(1, _max_iterations / 20));
+      const std::size_t before = sweep;
+      separated = relax(budget);
       if (was_cancelled) return cancelled(termination);
-      if (_info.removed + 1 >= n) break;
+      fallback_left -= std::min(fallback_left, std::max<std::size_t>(1, sweep - before));
+    }
+    // Out of sweeps: take out what is still in conflict without moving
+    // anything, those with the most conflicts first, each only while it
+    // still has one. What is left is apart.
+    if (!separated) {
+      if (opts.cancel()) return cancelled(termination);
+      std::vector<std::array<std::size_t, 2>> pairs;
+      conflicts.assign(n, 0);
+      cells.fill(x, gone);
+      cells.for_each_pair(x, [&](std::size_t i, std::size_t j,
+                                 std::array<value_type, 3> const&,
+                                 value_type dist2) {
+        const value_type h = hold(i, j);
+        if (!(dist2 > h * h)) {
+          pairs.push_back({i, j});
+          ++conflicts[i];
+          ++conflicts[j];
+        }
+      });
+      // Neighbours of each inclusion, back to back.
+      std::vector<std::size_t> first(n + 1, 0), other(2 * pairs.size());
+      for (std::size_t i = 0; i < n; ++i) first[i + 1] = first[i] + conflicts[i];
+      {
+        std::vector<std::size_t> at(first.begin(), first.end() - 1);
+        for (auto const& pr : pairs) {
+          other[at[pr[0]]++] = pr[1];
+          other[at[pr[1]]++] = pr[0];
+        }
+      }
+      std::vector<std::size_t> order;
+      for (std::size_t i = 0; i < n; ++i)
+        if (conflicts[i] > 0) order.push_back(i);
+      std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        return conflicts[a] != conflicts[b] ? conflicts[a] > conflicts[b] : a < b;
+      });
+      for (std::size_t i : order) {
+        if (conflicts[i] == 0) continue;
+        gone[i] = 1;
+        ++_info.removed;
+        conflicts[i] = 0;
+        for (std::size_t k = first[i]; k < first[i + 1]; ++k) {
+          if (conflicts[other[k]] > 0) --conflicts[other[k]];
+        }
+      }
     }
     _info.iterations = sweep;
 
@@ -302,7 +411,8 @@ public:
       }
     }
     opts.on_progress({out.size(), termination.target_count(), value_type{0}});
-    this->record_report(termination, out, false, _info.iterations, _max_iterations,
+    this->record_report(termination, out, false, _info.iterations,
+                        relaxed_in_time ? _max_iterations : 2 * _max_iterations,
                         all_drawn && relaxed_in_time ? stop_reason::reached
                                                      : stop_reason::max_attempts);
     return out;
@@ -355,15 +465,22 @@ private:
   // once, with the shortest periodic separation.
   class cell_list {
   public:
-    cell_list(domain<value_type> const& box, std::size_t dims, value_type reach)
+    cell_list(domain<value_type> const& box, std::size_t dims, value_type reach,
+              std::size_t count)
         : _dims{dims} {
+      // No more cells than about two per inclusion: finer ones are only
+      // memory to clear every sweep.
+      const auto per_axis = static_cast<std::size_t>(std::ceil(std::pow(
+          value_type{2} * static_cast<value_type>(std::max<std::size_t>(count, 1)),
+          value_type{1} / static_cast<value_type>(dims))));
+      const std::size_t most = std::clamp<std::size_t>(per_axis, 3, max_cells_per_axis);
       for (std::size_t k = 0; k < 3; ++k) {
         _length[k] = k < dims ? box[k] : value_type{1};
         std::size_t cells = 1;
         if (k < dims && reach > value_type{0}) {
           const value_type fit = std::floor(box[k] / reach);
-          cells = fit >= value_type{max_cells_per_axis}
-                      ? max_cells_per_axis
+          cells = fit >= static_cast<value_type>(most)
+                      ? most
                       : std::max<std::size_t>(1, static_cast<std::size_t>(fit));
         }
         _n[k] = cells;
@@ -435,7 +552,7 @@ private:
 
   private:
     static constexpr std::size_t npos = std::numeric_limits<std::size_t>::max();
-    static constexpr std::size_t max_cells_per_axis = 512;
+    static constexpr std::size_t max_cells_per_axis = 4096;
 
     [[nodiscard]] static std::size_t wrap(long c, std::size_t n) noexcept {
       const long m = static_cast<long>(n);
