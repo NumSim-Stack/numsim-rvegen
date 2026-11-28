@@ -420,11 +420,6 @@ private:
   }
 
   void reject_tessellation_options() const {
-    if (_periodic) {
-      throw std::runtime_error{
-          "gmsh_geo_writer: periodic output is not supported for "
-          "tessellations (cells are not wrapped)"};
-    }
     if (_phases) {
       throw std::runtime_error{
           "gmsh_geo_writer: phases are not supported in tessellation mode "
@@ -500,8 +495,53 @@ private:
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> line_id;
     std::map<std::pair<std::size_t, std::size_t>, int> line_uses;
     value_type tol{0};
+    // Periodic tessellation: a point on a high wall is the translate of a
+    // point on the low wall, so both walls carry the same set of points
+    // and the same merge decisions. `canonical` / `shifted` per point: the
+    // low-wall point it derives from and the axes it is shifted along.
+    bool periodic{false};
+    std::array<value_type, 3> extent{};
+    std::vector<std::size_t> canonical;
+    std::vector<unsigned> shifted;
+    std::map<std::pair<std::size_t, unsigned>, std::size_t> image;
 
     std::size_t point(std::array<value_type, 3> const& p) {
+      if (!periodic) return merged(p);
+      unsigned mask = 0;
+      auto q = p;
+      for (int a = 0; a < 3; ++a) {
+        if (extent[a] > value_type{0} && p[a] == extent[a]) {
+          mask |= 1u << a;
+          q[a] = value_type{0};
+        }
+      }
+      const std::size_t before = points.size();
+      const std::size_t base = merged(q);
+      if (points.size() != before) {
+        canonical.push_back(base);
+        shifted.push_back(0u);
+      }
+      if (mask == 0) return base;
+      auto const [it, inserted] = image.try_emplace({base, mask}, 0);
+      if (inserted) {
+        auto r = points[base - 1];
+        for (int a = 0; a < 3; ++a)
+          if (mask & (1u << a)) r[a] = extent[a];
+        points.push_back(r);   // not in `grid`: found through its base only
+        canonical.push_back(base);
+        shifted.push_back(mask);
+        it->second = points.size();
+      }
+      return it->second;
+    }
+    // The point `v` moved by the box extent along `axis`; 0 if there is none.
+    [[nodiscard]] std::size_t partner(std::size_t v, int axis) const {
+      auto const it =
+          image.find({canonical[v - 1], shifted[v - 1] | (1u << axis)});
+      return it == image.end() ? 0 : it->second;
+    }
+
+    std::size_t merged(std::array<value_type, 3> const& p) {
       std::array<long long, 3> k{};
       for (int a = 0; a < 3; ++a) k[a] = std::llround(p[a] / tol);
       for (long long dx = -1; dx <= 1; ++dx)
@@ -561,6 +601,116 @@ private:
         "(missing or mismatching neighbour cell)"};
   }
 
+  using ring3 = std::vector<std::array<value_type, 3>>;
+
+  // A coordinate within tol of a wall of the box lies on it.
+  static void snap_to_walls(std::array<value_type, 3>& p,
+                            std::array<value_type, 3> const& extent,
+                            value_type tol, int dims) {
+    for (int a = 0; a < dims; ++a) {
+      const auto k = static_cast<std::size_t>(a);
+      if (std::abs(p[k]) <= tol) p[k] = value_type{0};
+      else if (std::abs(p[k] - extent[k]) <= tol) p[k] = extent[k];
+    }
+  }
+
+  // The part of a convex cell (faces wound outwards; 2D: one ring) inside
+  // the box. Vertices within tol of a wall are put on it first, so a cell
+  // that leaves the box by less than tol is not cut at all and its copy on
+  // the other side is left out. Empty when nothing with a volume (area)
+  // is left.
+  static std::vector<ring3>
+  clip_to_box(std::vector<ring3> faces, std::array<value_type, 3> const& extent,
+              value_type tol, bool is_3d) {
+    const int dims = is_3d ? 3 : 2;
+    for (auto& ring : faces)
+      for (auto& p : ring) snap_to_walls(p, extent, tol, dims);
+    for (int a = 0; a < dims && !faces.empty(); ++a) {
+      const auto k = static_cast<std::size_t>(a);
+      for (bool below : {false, true}) {
+        const value_type wall = below ? extent[k] : value_type{0};
+        // Signed: > 0 outside.
+        auto outside = [&](std::array<value_type, 3> const& p) {
+          return below ? p[k] > wall : p[k] < wall;
+        };
+        auto inside = [&](std::array<value_type, 3> const& p) {
+          return below ? p[k] < wall : p[k] > wall;
+        };
+        bool any_out = false, any_in = false;
+        for (auto const& ring : faces)
+          for (auto const& p : ring) {
+            any_out = any_out || outside(p);
+            any_in = any_in || inside(p);
+          }
+        if (!any_out) continue;
+        if (!any_in) return {};
+        // Where the edge p-q meets the wall; the same bits whichever way
+        // the edge is walked.
+        auto cut = [&](std::array<value_type, 3> p, std::array<value_type, 3> q) {
+          if (q < p) std::swap(p, q);
+          const value_type s = (wall - p[k]) / (q[k] - p[k]);
+          std::array<value_type, 3> r{};
+          for (std::size_t c = 0; c < 3; ++c) r[c] = p[c] + s * (q[c] - p[c]);
+          r[k] = wall;
+          snap_to_walls(r, extent, tol, dims);
+          return r;
+        };
+        std::vector<ring3> kept;
+        ring3 cap;
+        for (auto const& ring : faces) {
+          ring3 clipped;
+          for (std::size_t i = 0; i < ring.size(); ++i) {
+            auto const& p = ring[i];
+            auto const& q = ring[(i + 1) % ring.size()];
+            if (!outside(p)) clipped.push_back(p);
+            if ((outside(p) && inside(q)) || (inside(p) && outside(q)))
+              clipped.push_back(cut(p, q));
+          }
+          clipped.erase(std::unique(clipped.begin(), clipped.end()), clipped.end());
+          while (clipped.size() > 1 && clipped.front() == clipped.back())
+            clipped.pop_back();
+          for (auto const& p : clipped)
+            if (p[k] == wall && std::find(cap.begin(), cap.end(), p) == cap.end())
+              cap.push_back(p);
+          if (clipped.size() >= 3) kept.push_back(std::move(clipped));
+        }
+        if (is_3d && cap.size() >= 3) {
+          // The cut is a convex polygon: its corners in the order of their
+          // angle about the middle, wound to face out of the box.
+          const std::size_t u = (k + 1) % 3, v = (k + 2) % 3;
+          value_type cu{0}, cv{0};
+          for (auto const& p : cap) {
+            cu += p[u];
+            cv += p[v];
+          }
+          cu /= static_cast<value_type>(cap.size());
+          cv /= static_cast<value_type>(cap.size());
+          std::sort(cap.begin(), cap.end(), [&](auto const& p, auto const& q) {
+            return std::atan2(p[v] - cv, p[u] - cu) < std::atan2(q[v] - cv, q[u] - cu);
+          });
+          if (!below) std::reverse(cap.begin(), cap.end());
+          kept.push_back(std::move(cap));
+        }
+        faces = std::move(kept);
+        if (faces.empty()) return {};
+      }
+    }
+    // Flat leftovers (everything on one wall) have no volume.
+    for (int a = 0; a < dims; ++a) {
+      const auto k = static_cast<std::size_t>(a);
+      value_type lo = faces.front().front()[k], hi = lo;
+      for (auto const& ring : faces)
+        for (auto const& p : ring) {
+          lo = std::min(lo, p[k]);
+          hi = std::max(hi, p[k]);
+        }
+      if (!(hi > lo)) return {};
+    }
+    if (is_3d && faces.size() < 4) return {};
+    if (!is_3d && faces.front().size() < 3) return {};
+    return faces;
+  }
+
   void write_tessellation(std::ostream& out, shape_vector const& shapes,
                           domain<value_type> const& box,
                           bool is_3d) const {
@@ -576,7 +726,10 @@ private:
             " is not (mixing cells with inclusions is not supported)"};
       }
     }
+    const bool periodic = _periodic;
     topology topo;
+    topo.periodic = periodic;
+    topo.extent = {box[0], box[1], is_3d ? box[2] : value_type{0}};
     // Features smaller than this (vertices closer than tol, edges and
     // faces that collapse with them) are merged. gmsh segfaults or fails
     // with PLC errors on slivers around 1e-8..1e-6 of the domain size, so
@@ -585,34 +738,77 @@ private:
     const value_type L = std::max({box[0], box[1], box[2]});
     topo.tol = value_type{1e-5} * L;
 
-    // Per cell: list of faces as vertex-id rings (2D: one ring per cell).
-    std::vector<std::vector<std::vector<std::size_t>>> cells(shapes.size());
-    for (std::size_t i = 0; i < shapes.size(); ++i) {
-      if (is_3d) {
-        auto const& c = static_cast<voronoi_cell<value_type> const&>(*shapes[i]);
-        std::vector<std::size_t> vid(c.vertices().size());
-        for (std::size_t k = 0; k < vid.size(); ++k) {
-          auto const& v = c.vertices()[k];
-          vid[k] = topo.point({v[0], v[1], v[2]});
+    // The pieces to emit, each a list of faces (2D: one ring), and the
+    // grain each belongs to. Without periodicity a piece is a shape and
+    // the grain its index. With it, every cell and every periodic copy is
+    // cut to the box; what is left of them tiles the box, and the pieces
+    // of one grain share its number.
+    std::vector<std::vector<ring3>> pieces;
+    std::vector<std::size_t> grain_of;
+    {
+      std::vector<std::size_t> grain_of_shape(shapes.size());
+      std::map<std::size_t, std::size_t> grain_of_inclusion;
+      std::size_t next_grain = 0;
+      bool all_tagged = periodic;
+      for (auto const& s : shapes)
+        all_tagged = all_tagged && s->info().contains("grain_id");
+      for (std::size_t i = 0; i < shapes.size(); ++i) {
+        if (!periodic) {
+          grain_of_shape[i] = i;
+        } else if (all_tagged) {
+          grain_of_shape[i] = shapes[i]->info().template get<std::size_t>("grain_id");
+        } else if (auto const inc = shapes[i]->inclusion_id()) {
+          auto const [it, inserted] = grain_of_inclusion.try_emplace(*inc, next_grain);
+          if (inserted) ++next_grain;
+          grain_of_shape[i] = it->second;
+        } else {
+          grain_of_shape[i] = next_grain++;
         }
-        for (auto const& f : c.faces()) {
-          std::vector<std::size_t> ring;
-          for (auto idx : f) ring.push_back(vid[idx]);
-          ring = clean_ring(std::move(ring));
-          if (ring.size() >= 3) cells[i].push_back(std::move(ring));
+      }
+      for (std::size_t i = 0; i < shapes.size(); ++i) {
+        std::vector<ring3> faces;
+        if (is_3d) {
+          auto const& c = static_cast<voronoi_cell<value_type> const&>(*shapes[i]);
+          for (auto const& f : c.faces()) {
+            ring3 ring;
+            for (auto idx : f) {
+              auto const& v = c.vertices()[idx];
+              ring.push_back({v[0], v[1], v[2]});
+            }
+            faces.push_back(std::move(ring));
+          }
+        } else {
+          auto const& p = static_cast<convex_polygon<value_type> const&>(*shapes[i]);
+          ring3 ring;
+          for (auto const& v : p.vertices()) ring.push_back({v[0], v[1], value_type{0}});
+          faces.push_back(std::move(ring));
         }
-      } else {
-        auto const& p = static_cast<convex_polygon<value_type> const&>(*shapes[i]);
+        if (periodic) {
+          faces = clip_to_box(std::move(faces), topo.extent, topo.tol, is_3d);
+          if (faces.empty()) continue;   // a copy that only touches the box
+        }
+        pieces.push_back(std::move(faces));
+        grain_of.push_back(grain_of_shape[i]);
+      }
+      if (periodic && pieces.empty()) {
+        throw std::runtime_error{
+            "gmsh_geo_writer: no cell reaches into the domain box"};
+      }
+    }
+
+    // Per piece: list of faces as vertex-id rings (2D: one ring per cell).
+    std::vector<std::vector<std::vector<std::size_t>>> cells(pieces.size());
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+      for (auto const& face : pieces[i]) {
         std::vector<std::size_t> ring;
-        for (auto const& v : p.vertices()) {
-          ring.push_back(topo.point({v[0], v[1], value_type{0}}));
-        }
+        for (auto const& v : face) ring.push_back(topo.point(v));
         ring = clean_ring(std::move(ring));
-        if (ring.size() < 3) {
+        if (ring.size() >= 3) {
+          cells[i].push_back(std::move(ring));
+        } else if (!is_3d) {
           throw std::runtime_error{"gmsh_geo_writer: degenerate cell #" +
                                    std::to_string(i)};
         }
-        cells[i].push_back(std::move(ring));
       }
     }
 
@@ -620,7 +816,7 @@ private:
     // least 4 faces (3 edges in 2D) and each edge used exactly twice, once
     // per direction. Otherwise gmsh would receive an open or collapsed
     // volume, which it may segfault on; reject with a clear error instead.
-    for (std::size_t i = 0; i < shapes.size(); ++i) {
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
       if (cells[i].empty() || (is_3d && cells[i].size() < 4)) {
         throw std::runtime_error{
             "gmsh_geo_writer: cell #" + std::to_string(i) +
@@ -661,9 +857,9 @@ private:
       int uses{0};
     };
     std::map<std::vector<std::size_t>, face_info> faces;
-    std::vector<std::vector<std::size_t>> cell_faces(shapes.size());
-    std::vector<std::vector<long long>> cell_loops(shapes.size());
-    for (std::size_t i = 0; i < shapes.size(); ++i) {
+    std::vector<std::vector<std::size_t>> cell_faces(pieces.size());
+    std::vector<std::vector<long long>> cell_loops(pieces.size());
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
       for (auto const& ring : cells[i]) {
         if (!is_3d) {
           for (std::size_t k = 0; k < ring.size(); ++k) {
@@ -723,13 +919,13 @@ private:
           boundary.push_back(f->id);
         }
       }
-      for (std::size_t i = 0; i < shapes.size(); ++i) {
+      for (std::size_t i = 0; i < pieces.size(); ++i) {
         out << "Surface Loop(" << i + 1 << ") = {";
         write_ids(cell_faces[i]);
         out << "};\nVolume(" << i + 1 << ") = {" << i + 1 << "};\n";
       }
     } else {
-      for (std::size_t i = 0; i < shapes.size(); ++i) {
+      for (std::size_t i = 0; i < pieces.size(); ++i) {
         out << "Curve Loop(" << i + 1 << ") = {";
         write_ids(cell_loops[i]);
         out << "};\nPlane Surface(" << i + 1 << ") = {" << i + 1 << "};\n";
@@ -749,15 +945,89 @@ private:
       }
     }
     const char* kind = is_3d ? "Volume" : "Surface";
-    out << "\n// One physical group per grain (tag = index + 1) and one for the\n"
-           "// outer boundary.\n";
-    for (std::size_t i = 0; i < shapes.size(); ++i) {
-      out << "Physical " << kind << "(\"grain_" << i << "\", " << i + 1
-          << ") = {" << i + 1 << "};\n";
+    if (periodic) {
+      // Opposite walls carry the same partition (the points of the high
+      // wall are translates of those of the low wall), so every boundary
+      // face / curve on a low wall has its translate on the high wall.
+      out << "\n// Periodic boundary conditions: each boundary "
+          << (is_3d ? "face" : "curve")
+          << " on a high wall is the\n// translate of one on the low wall.\n";
+      const char* ent = is_3d ? "Surface" : "Curve";
+      auto mismatch = [&](int axis) {
+        return std::runtime_error{
+            std::string{"gmsh_geo_writer: periodic tessellation: the pieces "
+                        "on the two walls of axis "} +
+            std::to_string(axis) +
+            " do not match. The cells are not a periodic tessellation of "
+            "the domain box (generate them with \"periodic\": true), or "
+            "features below " + raw_num(topo.tol) + " differ between the walls"};
+      };
+      for (int axis = 0; axis < (is_3d ? 3 : 2); ++axis) {
+        auto on_wall = [&](std::vector<std::size_t> const& verts, value_type wall) {
+          return std::all_of(verts.begin(), verts.end(), [&](std::size_t v) {
+            return topo.points[v - 1][static_cast<std::size_t>(axis)] == wall;
+          });
+        };
+        std::array<value_type, 3> shift{};
+        shift[static_cast<std::size_t>(axis)] = topo.extent[static_cast<std::size_t>(axis)];
+        std::size_t low = 0, high = 0;
+        auto pair = [&](std::size_t hi_id, std::size_t lo_id) {
+          out << "Periodic " << ent << " {" << hi_id << "} = {" << lo_id
+              << "} Translate {" << num(shift[0]) << ", " << num(shift[1])
+              << ", " << num(shift[2]) << "};\n";
+        };
+        if (is_3d) {
+          for (auto const& [key, f] : faces) {
+            if (f.uses != 1) continue;
+            if (on_wall(f.verts, shift[static_cast<std::size_t>(axis)])) ++high;
+            if (!on_wall(f.verts, value_type{0})) continue;
+            ++low;
+            std::vector<std::size_t> other;
+            for (auto v : f.verts) other.push_back(topo.partner(v, axis));
+            std::sort(other.begin(), other.end());
+            auto const it = faces.find(other);
+            if (other.front() == 0 || it == faces.end() || it->second.uses != 1)
+              throw mismatch(axis);
+            pair(it->second.id, f.id);
+          }
+        } else {
+          for (auto const& [key, id] : topo.line_id) {
+            if (topo.line_uses.at(key) != 1) continue;
+            const std::vector<std::size_t> verts{key.first, key.second};
+            if (on_wall(verts, shift[static_cast<std::size_t>(axis)])) ++high;
+            if (!on_wall(verts, value_type{0})) continue;
+            ++low;
+            const auto a = topo.partner(key.first, axis);
+            const auto b = topo.partner(key.second, axis);
+            auto const it = topo.line_id.find(std::minmax(a, b));
+            if (a == 0 || b == 0 || it == topo.line_id.end() ||
+                topo.line_uses.at(it->first) != 1)
+              throw mismatch(axis);
+            pair(it->second, id);
+          }
+        }
+        if (low != high) throw mismatch(axis);
+      }
+    }
+    // Grains in the order of their numbers; without periodicity a grain is
+    // one piece and its number the index of its shape.
+    std::map<std::size_t, std::vector<std::size_t>> pieces_of_grain;
+    for (std::size_t i = 0; i < pieces.size(); ++i)
+      pieces_of_grain[grain_of[i]].push_back(i + 1);
+    const std::size_t boundary_tag =
+        (pieces_of_grain.empty() ? 0 : pieces_of_grain.rbegin()->first + 1) + 1;
+    out << "\n// One physical group per grain (tag = index + 1"
+        << (periodic ? ", holding all its pieces" : "")
+        << ") and one for the\n// outer boundary.\n";
+    for (auto const& [grain, ids] : pieces_of_grain) {
+      out << "Physical " << kind << "(\"grain_" << grain << "\", " << grain + 1
+          << ") = {";
+      write_ids(ids);
+      out << "};\n";
     }
     if (!boundary.empty()) {
       out << "Physical " << (is_3d ? "Surface" : "Curve") << "(\"boundary\", "
-          << shapes.size() + 1 << ") = {";
+          << boundary_tag << ") = {";
       write_ids(boundary);
       out << "};\n";
     }
