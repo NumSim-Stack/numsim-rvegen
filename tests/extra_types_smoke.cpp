@@ -356,9 +356,66 @@ void test_polyline_tube_volume_and_bbox() {
                                                 {2.0, 0.0, 0.0}};
   rvegen::polyline_tube<double> tube{centerline, 0.1};
 
-  // π · r² · L
-  const double expected_v = std::numbers::pi_v<double> * 0.01 * 2.0;
+  // A capsule: π · r² · L + 4/3 · π · r³ (#163).
+  const double pi = std::numbers::pi_v<double>;
+  const double expected_v = pi * 0.01 * 2.0 + 4.0 / 3.0 * pi * 0.001;
   REQUIRE(std::abs(tube.volume() - expected_v) < 1e-12);
+  // Capsules of several aspect ratios, a repeated point, a straight tube
+  // in three pieces: the same formula.
+  for (double r : {0.01, 0.3, 2.0}) {
+    for (double L : {0.5, 1.0, 7.0}) {
+      const double capsule = pi * r * r * L + 4.0 / 3.0 * pi * r * r * r;
+      rvegen::polyline_tube<double> two{
+          std::vector<std::array<double, 3>>{{0, 0, 0}, {0, L, 0}}, r};
+      rvegen::polyline_tube<double> pieces{
+          std::vector<std::array<double, 3>>{
+              {0, 0, 0}, {0, 0.25 * L, 0}, {0, 0.25 * L, 0}, {0, 0.6 * L, 0}, {0, L, 0}},
+          r};
+      REQUIRE(std::abs(two.volume() - capsule) < 1e-12 * capsule);
+      REQUIRE(std::abs(pieces.volume() - capsule) < 1e-9 * capsule);
+    }
+  }
+  // Corners: against the fraction of random points that is_inside()
+  // accepts (4e6 points, sampling error about 0.1 %).
+  auto sampled = [](rvegen::polyline_tube<double> const& t) {
+    auto lo = t.bounding_box()->bottom_point();
+    auto hi = t.bounding_box()->top_point();
+    std::mt19937_64 eng{7};
+    std::uniform_real_distribution<double> u{0.0, 1.0};
+    const int n = 4'000'000;
+    int in = 0;
+    for (int i = 0; i < n; ++i) {
+      std::array<double, 3> p{};
+      for (std::size_t k = 0; k < 3; ++k) p[k] = lo[k] + u(eng) * (hi[k] - lo[k]);
+      in += t.is_inside(p) ? 1 : 0;
+    }
+    return (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) * in / n;
+  };
+  auto check = [&](std::vector<std::array<double, 3>> points, double r) {
+    rvegen::polyline_tube<double> t{points, r};
+    t.make_bounding_box();
+    const double reference = sampled(t);
+    if (!(std::abs(t.volume() - reference) < 0.005 * reference)) {
+      std::cerr << "tube volume " << t.volume() << " sampled " << reference << "\n";
+      ++failures;
+    }
+  };
+  check({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, 0.15);                 // 90 degrees
+  check({{0, 0, 0}, {1, 0, 0}, {1.7, 0.7, 0}}, 0.2);              // 45
+  check({{0, 0, 0}, {1, 0, 0}, {0.5, 0.8, 0}}, 0.15);             // 122
+  check({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {0.3, 1.5, 1.2}}, 0.1);
+  std::vector<std::array<double, 3>> arc;
+  for (int i = 0; i <= 40; ++i) {
+    const double a = i * pi / 40.0;
+    arc.push_back({std::cos(a), std::sin(a), 0.0});
+  }
+  check(arc, 0.2);
+  // Folded back on itself: an estimate, but positive and no more than
+  // the pieces taken separately.
+  rvegen::polyline_tube<double> folded{
+      std::vector<std::array<double, 3>>{{0, 0, 0}, {1, 0, 0}, {0, 0.001, 0}}, 0.2};
+  REQUIRE(folded.volume() > 0.0);
+  REQUIRE(folded.volume() < 2.0 * (pi * 0.04 * 1.0 + 4.0 / 3.0 * pi * 0.008));
 
   tube.make_bounding_box();
   REQUIRE(tube.bounding_box() != nullptr);

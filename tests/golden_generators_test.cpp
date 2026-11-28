@@ -115,7 +115,7 @@ constexpr golden cases[] = {
                  "rotation_dist": "angle"}],
      "generator": {"type": "periodic", "max_attempts": 100000},
      "termination": {"type": "volume_fraction", "target_fraction": 0.2}})"},
-  {"random_tubes_bingham", true, 15, 0x4f180cdbe8e42019ull, R"({
+  {"random_tubes_bingham", true, 15, 0x252abaf72ffd8f98ull, R"({
      "domain_box": [1.0, 1.0, 1.0], "seed": 16,
      "distributions": {
        "pos": {"type": "uniform_real", "a": 0.2, "b": 0.8},

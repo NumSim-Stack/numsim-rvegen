@@ -70,23 +70,54 @@ public:
   // ---- shape_base contract ----------------------------------------------
   [[nodiscard]] T area() const override { return T{0}; }   // 3D shape
 
-  // Tube volume = π · r² · total_centerline_length. Approximation:
-  // ignores the spherical end-caps and the curvature-weighted surplus
-  // at sharp corners (Steiner-tube-like correction), but accurate to
-  // a few percent for smooth centerlines and good enough for the
-  // generator's volume_fraction termination.
   [[nodiscard]] int dimension() const noexcept override { return 3; }
   // The tube diameter, whatever the direction of the centreline.
   [[nodiscard]] T min_width() const override { return T{2} * _radius; }
+  // The volume of what is_inside() describes: everything within r of the
+  // centreline (#163).
+  //
+  //   pi r^2 L                  the cylinders around the segments
+  // + 4/3 pi r^3                the two half spheres at the ends
+  // + sum over the corners of   (2/3 t - 4/3 tan(t/2)) r^3
+  //
+  // with t the turning angle at a corner (0 = straight on). At a corner
+  // the ball around the vertex adds the wedge of angle t that neither
+  // cylinder reaches (2/3 t r^3), and the two cylinders overlap on the
+  // inside of the bend in a region of volume 4/3 tan(t/2) r^3. A straight
+  // tube (two points) is a capsule and its volume exact; so is a tube
+  // with corners as long as the overlap at a corner, which reaches
+  // r tan(t/2) along both segments, stays within them and the tube does
+  // not come back to itself elsewhere. For a sharper or tighter bend the
+  // overlap is limited to what the shorter segment can hold, which keeps
+  // the result positive but makes it an estimate.
   [[nodiscard]] T volume() const override {
     if (_centerline.size() < 2) return T{0};
+    constexpr T pi = T{3.14159265358979323846};
+    const T r = _radius;
     T length = T{0};
+    T corners = T{0};
+    point_type before{};
+    T before_length = T{0};
     for (std::size_t i = 1; i < _centerline.size(); ++i) {
       const auto d = _centerline[i] - _centerline[i - 1];
-      length += std::sqrt(gte::Dot(d, d));
+      const T len = std::sqrt(gte::Dot(d, d));
+      length += len;
+      if (!(len > T{0})) continue;   // a repeated point: no corner
+      if (before_length > T{0}) {
+        const T cosine = std::clamp(gte::Dot(before, d) / (before_length * len),
+                                    T{-1}, T{1});
+        const T turn = std::acos(cosine);
+        // tan(t/2) = sqrt((1 - cos t) / (1 + cos t)), without limit as the
+        // tube folds back: not beyond what the shorter segment holds.
+        T reach = std::sqrt((T{1} - cosine) / std::max(T{1} + cosine, T{1e-30}));
+        if (r > T{0}) reach = std::min(reach, std::min(before_length, len) / r);
+        corners += T{2} / T{3} * turn - T{4} / T{3} * reach;
+      }
+      before = d;
+      before_length = len;
     }
-    constexpr T pi = T{3.14159265358979323846};
-    return pi * _radius * _radius * length;
+    if (!(length > T{0})) return T{0};
+    return pi * r * r * length + (T{4} / T{3} * pi + corners) * r * r * r;
   }
 
   [[nodiscard]] std::array<T, 3> max_expansion() const override {
