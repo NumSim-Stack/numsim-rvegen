@@ -45,6 +45,8 @@ public:
     _options.nz = handler.template get<std::size_t>("nz");
     _options.histogram_bins = handler.template get<std::size_t>("histogram_bins");
     _options.max_gap_shapes = handler.template get<std::size_t>("max_gap_shapes");
+    if (handler.contains("periodic"))
+      _options.periodic = handler.template get<bool>("periodic");
   }
 
   [[nodiscard]] static parameter_controller_t parameters() {
@@ -66,6 +68,8 @@ public:
     p.template optional<std::size_t>("max_gap_shapes", std::size_t{20000})
         .template add<numsim_core::unit_label<"inclusions">>()
         .template add<numsim_core::description_label<"surface gaps are left out for more inclusions than this (0: never computed)">>();
+    p.template insert<bool>("periodic")
+        .template add<numsim_core::description_label<"gaps: true measures them on the torus (neighbours through the faces count), false inside the box; left out, as the generator of the run">>();
     return p;
   }
 

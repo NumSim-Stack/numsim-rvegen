@@ -241,7 +241,10 @@ the run placed next to what was asked for, as one JSON file:
 - `phases`: per phase the count, the volume fraction from the shape sizes,
   the voxel volume fraction (with `nx`, `ny`[, `nz`]) and the sizes.
 - `gap`: the smallest distance between two surfaces and the statistics of
-  the distance to the nearest neighbour, periodic copies included. Left out
+  the distance to the nearest neighbour. In a periodic run (or with
+  `"periodic": true`) the gaps are measured on the torus: a neighbour
+  through a face counts, also one that lies just inside the opposite face
+  and has no copy in the output; `periodic` says which. Left out
   above `max_gap_shapes` inclusions (default 20000). A gap is found to
   1e-9 of the box diagonal, so shapes closer than that read as (almost)
   touching. The cost depends on the shapes: 20000 circles or spheres take
