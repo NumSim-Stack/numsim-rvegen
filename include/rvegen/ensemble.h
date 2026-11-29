@@ -70,6 +70,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "generators/generator_periodicity.h"
 #include "pipeline.h"
 #include "shapes/periodic_wraps.h"
 #include "statistics/geometry_summary.h"
@@ -261,14 +262,7 @@ inline std::size_t scaled_count(nlohmann::json const& value, double factor,
 
 namespace ensemble_detail {
 
-inline bool wraps(nlohmann::json const& config) {
-  if (!config.contains("generator") || !config["generator"].is_object()) return false;
-  auto const& g = config["generator"];
-  const auto type = g.value("type", std::string{});
-  if (type == "periodic" || type == "dense_periodic") return true;
-  return g.contains("periodic") && g["periodic"].is_boolean() &&
-         g["periodic"].template get<bool>();
-}
+inline bool wraps(nlohmann::json const& config) { return generator_is_periodic(config); }
 
 // Correlation length and integral range from the radial S2 (see the header
 // comment). Empty when the grid has no inclusion or nothing but.
@@ -309,35 +303,15 @@ inline void covariance_summary(two_point_statistics const& s2, int dimension,
   if (reached_zero) row.integral_range = integral;
 }
 
-// Mean surface gap to the nearest neighbour on the torus. The shapes of a
-// periodic run carry copies only of inclusions that cross a face; here
-// every inclusion that comes within the largest gap of a face gets its
-// images, so a neighbour just inside the opposite face is seen too.
+// Mean surface gap to the nearest neighbour on the torus
+// (periodic_nearest_surface_gaps): a neighbour just inside the opposite
+// face counts as well.
 template <typename T>
 [[nodiscard]] std::optional<double>
 periodic_gap_mean(std::vector<std::unique_ptr<shape_base<T>>> const& shapes,
                   domain<T> const& box, cancel_fn const* cancel) {
   bool exact = true;
-  const auto first = nearest_surface_gaps(shapes, box, exact, cancel);
-  if (first.empty()) return std::nullopt;
-  // Without the missing neighbours a gap can only be too large.
-  const double reach = *std::max_element(first.begin(), first.end());
-  std::vector<std::unique_ptr<shape_base<T>>> torus;
-  std::size_t id = 0;
-  for (auto const& s : shapes) {
-    if (!s || !s->is_primary()) continue;
-    auto primary = s->clone();
-    primary->set_inclusion_id(id);
-    auto images = periodic_images_within(*primary, box, static_cast<T>(reach));
-    torus.push_back(std::move(primary));
-    for (auto& image : images) {
-      image->set_inclusion_id(id);
-      image->set_image_shift({1, 0, 0});   // any copy: not counted itself
-      torus.push_back(std::move(image));
-    }
-    ++id;
-  }
-  const auto gaps = nearest_surface_gaps(torus, box, exact, cancel);
+  const auto gaps = periodic_nearest_surface_gaps(shapes, box, exact, cancel);
   if (gaps.empty()) return std::nullopt;
   double sum = 0.0;
   for (double g : gaps) sum += g;

@@ -17,7 +17,8 @@
 //                 "orientation": {"placed": A2, "proposed": A2 | null} | null}],
 //     "phases": [{"name", "id", "count", "volume_fraction",
 //                 "voxel_volume_fraction", "size": STATS}],
-//     "gap": {"minimum", "nearest_neighbour": STATS, "exact"} | {"skipped"},
+//     "gap": {"minimum", "nearest_neighbour": STATS, "exact", "periodic"}
+//            | {"skipped"},
 //     "grains": {"count", "size": STATS, "faces": STATS} | null
 //   }
 //
@@ -38,6 +39,11 @@
 // much. They share the edges of their histograms.
 //
 // Shapes are counted once: periodic copies are left out.
+//
+// Gaps of a periodic run are measured on the torus (every neighbour
+// through a face counts, periodic_nearest_surface_gaps); "periodic" says
+// which. Unset in the options, a run is periodic as it was generated
+// (run_is_periodic).
 
 #include <algorithm>
 #include <array>
@@ -56,6 +62,7 @@
 
 #include "../domain.h"
 #include "../generators/generation_report.h"
+#include "../generators/generator_periodicity.h"
 #include "../generators/rve_generator_base.h"
 #include "../intersection/aabb_grid.h"
 #include "../intersection/collision_dispatcher.h"
@@ -77,6 +84,9 @@ struct geometry_summary_options {
   // a pair with an ellipse, more for meshes and long tubes): with more
   // inclusions than this they are left out ("gap": {"skipped"}).
   std::size_t max_gap_shapes{20000};
+  // Gaps on the torus (periodic_nearest_surface_gaps): unset, as the run
+  // was generated (run_is_periodic of the run info).
+  std::optional<bool> periodic{};
   // Asked between inclusions while the gaps are measured; true stops with
   // generation_cancelled.
   cancel_fn const* cancel{nullptr};
@@ -311,6 +321,59 @@ template <typename T>
   return gaps;
 }
 
+// The same on the torus, for a periodic run. Its shapes carry copies only
+// of the inclusions that cross a face, so a neighbour just inside the
+// opposite face would be missed (#173). Here every inclusion that comes
+// within the largest gap plus the largest overhang of a face gets its
+// images. A missing neighbour can only make a gap larger, so the largest
+// gap found without them bounds every gap; the overhang (how far any
+// inclusion reaches out of the box) is there because a neighbour's image
+// may lie that far outside, next to the part of an inclusion that sticks
+// out through the opposite face. Images are shifted by one box length;
+// an inclusion's own images do not count as its neighbours (on a torus
+// one wider than half the box would touch itself).
+template <typename T>
+[[nodiscard]] std::vector<double> periodic_nearest_surface_gaps(
+    std::vector<std::unique_ptr<shape_base<T>>> const& shapes,
+    std::type_identity_t<domain<T>> const& domain_box, bool& exact,
+    cancel_fn const* cancel = nullptr) {
+  const auto first = nearest_surface_gaps(shapes, domain_box, exact, cancel);
+  if (first.empty()) return first;
+  double overhang = 0.0;
+  const int dims = domain_box.is_3d() ? 3 : 2;
+  for (auto const& s : shapes) {
+    if (!s || !s->is_primary() || s->bounding_box() == nullptr) continue;
+    for (int k = 0; k < dims; ++k) {
+      const auto kk = static_cast<std::size_t>(k);
+      overhang = std::max({overhang, -static_cast<double>(s->bounding_box()->bottom_point()[kk]),
+                           static_cast<double>(s->bounding_box()->top_point()[kk] -
+                                               domain_box[k])});
+    }
+  }
+  const double reach = *std::max_element(first.begin(), first.end()) + overhang;
+  std::vector<std::unique_ptr<shape_base<T>>> torus;
+  std::size_t id = 0;
+  for (auto const& s : shapes) {
+    if (!s || !s->is_primary()) continue;
+    // Cloning meshes and tubes takes a while: ask here too.
+    if (cancel != nullptr && *cancel && (*cancel)()) throw generation_cancelled{};
+    auto primary = s->clone();
+    primary->set_inclusion_id(id);
+    auto images = periodic_images_within(*primary, domain_box, static_cast<T>(reach));
+    torus.push_back(std::move(primary));
+    for (auto& image : images) {
+      image->set_inclusion_id(id);
+      image->set_image_shift({1, 0, 0});   // any copy: not counted itself
+      torus.push_back(std::move(image));
+    }
+    ++id;
+  }
+  bool torus_exact = true;
+  auto gaps = nearest_surface_gaps(torus, domain_box, torus_exact, cancel);
+  exact = exact && torus_exact;
+  return gaps;
+}
+
 // The summary; see the top of this file. `phases` and `run_info` may be
 // null (run_info: {"proposals": [...], "config": {...}} as the pipeline
 // hands it to post-processes).
@@ -540,8 +603,11 @@ template <typename T>
                                   std::to_string(options.max_gap_shapes)}};
   } else {
     bool exact = true;
-    auto gaps = nearest_surface_gaps(shapes, domain_box, exact, options.cancel);
+    const bool torus = options.periodic.value_or(run_is_periodic(run_info));
+    auto gaps = torus ? periodic_nearest_surface_gaps(shapes, domain_box, exact, options.cancel)
+                      : nearest_surface_gaps(shapes, domain_box, exact, options.cancel);
     json gap;
+    gap["periodic"] = torus;
     gap["minimum"] = gaps.empty()
                          ? json(nullptr)
                          : json(*std::min_element(gaps.begin(), gaps.end()));

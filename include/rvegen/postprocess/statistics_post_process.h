@@ -64,6 +64,7 @@
 #include <nlohmann/json.hpp>
 #include <numsim-core/input_parameter_controller.h>
 
+#include "../generators/generator_periodicity.h"
 #include "../statistics/microstructure_stats.h"
 #include "../types.h"
 #include "post_process_base.h"
@@ -127,20 +128,7 @@ public:
   // other one (the weaves too) is taken as a bounded box.
   [[nodiscard]] bool periodic() const {
     if (_periodic) return *_periodic;
-    if (_info == nullptr || !_info->is_object()) return false;
-    auto const config = _info->find("config");
-    if (config == _info->end() || !config->is_object()) return false;
-    auto const generator = config->find("generator");
-    if (generator == config->end() || !generator->is_object()) return false;
-    auto const type = generator->find("type");
-    if (type != generator->end() && type->is_string() &&
-        (type->template get<std::string>() == "periodic" ||
-         type->template get<std::string>() == "dense_periodic")) {
-      return true;
-    }
-    auto const flag = generator->find("periodic");
-    return flag != generator->end() && flag->is_boolean() &&
-           flag->template get<bool>();
+    return run_is_periodic(_info);
   }
 
   [[nodiscard]] static parameter_controller_t parameters() {
