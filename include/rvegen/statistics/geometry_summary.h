@@ -329,7 +329,9 @@ template <typename T>
 // gap found without them bounds every gap; the overhang (how far any
 // inclusion reaches out of the box) is there because a neighbour's image
 // may lie that far outside, next to the part of an inclusion that sticks
-// out through the opposite face.
+// out through the opposite face. Images are shifted by one box length;
+// an inclusion's own images do not count as its neighbours (on a torus
+// one wider than half the box would touch itself).
 template <typename T>
 [[nodiscard]] std::vector<double> periodic_nearest_surface_gaps(
     std::vector<std::unique_ptr<shape_base<T>>> const& shapes,
@@ -353,6 +355,8 @@ template <typename T>
   std::size_t id = 0;
   for (auto const& s : shapes) {
     if (!s || !s->is_primary()) continue;
+    // Cloning meshes and tubes takes a while: ask here too.
+    if (cancel != nullptr && *cancel && (*cancel)()) throw generation_cancelled{};
     auto primary = s->clone();
     primary->set_inclusion_id(id);
     auto images = periodic_images_within(*primary, domain_box, static_cast<T>(reach));
