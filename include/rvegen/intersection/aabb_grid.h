@@ -22,7 +22,7 @@
 // against ~7 with levels).
 //
 // Visit order does not change the answer, only how soon it comes: levels
-// are visited coarsest first and the cells of a level from the query's
+// are visited finest first and the cells of a level from the query's
 // centre outwards, so a rejected candidate usually meets a colliding shape
 // among the first it is tested against. Corner first, a large candidate
 // tested its exact predicate against ~40 small shapes whose boxes overlap
@@ -70,7 +70,7 @@ public:
     }
     const double e = max_extent(lo, hi);
     if (!(_base > 0.0) && e > 0.0) _base = e;
-    const double c = cell_size(level_for(e));
+    const double c = cell_for(e);
     cell_range r;
     if (!cell_range_of(lo, hi, c, r)) {
       _unindexed.push_back(idx);   // coordinates beyond the indexable range
@@ -214,6 +214,20 @@ private:
     return L;
   }
 
+  // An existing level whose cell is 1 to 4 times `e` (the finest such),
+  // else the level of level_for. Without the reuse, sizes spread around a
+  // level boundary (radii 0.8 to 1.2 times a mean, the first box at the
+  // mean) went half to each side, and every query paid for two levels:
+  // spheres of such radii took 1.3 times as long as with one cell size.
+  [[nodiscard]] double cell_for(double e) const noexcept {
+    if (_base > 0.0 && e > 0.0) {
+      for (auto const& lev : _levels) {   // finest first
+        if (lev.cell >= e && lev.cell / 4 <= e) return lev.cell;
+      }
+    }
+    return cell_size(level_for(e));
+  }
+
   [[nodiscard]] double cell_size(int L) const noexcept {
     return std::ldexp(_base > 0.0 ? _base : 1.0, L);
   }
@@ -264,15 +278,17 @@ private:
   level_t& level(double c) {
     for (auto& lev : _levels)
       if (lev.cell == c) return lev;
-    // Coarsest first: few boxes, and a large shape near the candidate
-    // settles it at once.
+    // Finest first: the many small shapes are the likeliest to collide and
+    // usually the cheapest to test exactly. Coarsest first, a large mesh
+    // candidate ran the triangle-pair test against the other large meshes
+    // before a small sphere next to it settled it.
     auto at = std::find_if(_levels.begin(), _levels.end(),
-                           [&](level_t const& l) { return l.cell < c; });
+                           [&](level_t const& l) { return l.cell > c; });
     return *_levels.insert(at, level_t{c, {}, {}});
   }
 
   std::vector<box_t> _boxes;
-  std::vector<level_t> _levels;   // a few: one per size class in use
+  std::vector<level_t> _levels;   // one per size class in use, finest first
   std::vector<index_type> _unindexed;
   std::vector<std::uint32_t> _seen;
   std::uint32_t _stamp{0};

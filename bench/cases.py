@@ -239,6 +239,33 @@ def meshes(n, subdivisions, fill=0.10):
     return config, {"sphere.ply": icosphere_ply(subdivisions)}
 
 
+def meshes_and_spheres(n, fill=0.25, ratio=8.0):
+    """Triangulated spheres `ratio` times larger than about n small
+    spheres, proposed in turn: the grid must not make a large candidate run
+    the expensive mesh-mesh test before a cheap test against a small sphere
+    has rejected it."""
+    r = (fill / (4.0 / 3.0 * math.pi * n)) ** (1.0 / 3.0)
+    config = {
+        "domain_box": [1.0, 1.0, 1.0],
+        "seed": 1,
+        "distributions": {"pos": _uniform(0.0, 1.0),
+                          "unit": _uniform(0.0, 1.0),
+                          "small": {"type": "constant", "value": r},
+                          "scale": {"type": "constant", "value": ratio * r}},
+        "shapes": [{"type": "mesh_inclusion_input", "mesh_path": "sphere.ply",
+                    "position_x_dist": "pos", "position_y_dist": "pos",
+                    "position_z_dist": "pos", "orientation": "uniform",
+                    "orientation_dist": "unit", "scale_dist": "scale"},
+                   {"type": "sphere_input", "pos_x_dist": "pos",
+                    "pos_y_dist": "pos", "pos_z_dist": "pos",
+                    "radius_dist": "small"}],
+        "generator": {"type": "only_inside", "max_attempts": ATTEMPTS},
+        "termination": {"type": "volume_fraction", "target_fraction": fill},
+        "postprocess": [],
+    }
+    return config, {"sphere.ply": icosphere_ply(2)}
+
+
 def voronoi(dim, n):
     generator = {"type": f"voronoi_{dim}d", "n_seeds": n, "seed": 1,
                  "periodic": True}
@@ -304,6 +331,10 @@ def cases():
         config, files = meshes(n, 5)
         add(f"mesh_inclusions_{n}", "mesh inclusions, 20 480 triangles each",
             n, "attempts", config, files=files)
+    for n in (10_000, 50_000):
+        config, files = meshes_and_spheres(n)
+        add(f"meshes_spheres_{n}", "meshes 8x the radius of spheres, 25 %", n,
+            "attempts", config, files=files)
 
     # ---- tessellations and weaves -------------------------------------------
     for n in (1_000, 10_000, 100_000):
