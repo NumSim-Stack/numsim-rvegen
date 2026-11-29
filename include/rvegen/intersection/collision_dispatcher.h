@@ -5,9 +5,18 @@
 // numsim_core::static_indexing id that every concrete shape carries — O(1)
 // lookup, no RTTI, no map.
 //
+// Which dispatcher: current() is the one a context_scope (context.h)
+// installed on this thread, otherwise the process-wide instance(). Library
+// code always asks current(), so a run inside a scope sees only its own
+// context's registrations. A dispatcher can also be constructed on its own.
+//
+// Thread safety: register pairs before use; afterwards lookups are
+// read-only and may run concurrently. Registering while another thread
+// looks up in the same dispatcher is a data race.
+//
 // Two-stage usage (the generators' hot loop):
 //
-//   auto bound = collision_dispatcher<T>::instance().bind_lhs(*cand);
+//   auto bound = collision_dispatcher<T>::current().bind_lhs(*cand);
 //   for (auto const& other : accepted) {
 //     if (!aabb_overlap(*cand_bb, *other->bounding_box())) continue;  // stage 1
 //     if (bound(*cand, *other)) { ... }                               // stage 2
@@ -29,6 +38,7 @@
 #include <concepts>
 #include <cstddef>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <numsim-core/static_indexing.h>
@@ -52,12 +62,28 @@ public:
   using gap_row_t   = std::vector<gap_fn_t>;
   using gap_table_t = std::vector<gap_row_t>;
 
+  // An empty dispatcher: every pair falls back to the bounding boxes until
+  // registered. context<T> owns one with the built-ins registered.
+  collision_dispatcher() = default;
   collision_dispatcher(collision_dispatcher const&) = delete;
   collision_dispatcher& operator=(collision_dispatcher const&) = delete;
 
+  // The process-wide default dispatcher.
   static collision_dispatcher& instance() {
     static collision_dispatcher d;
     return d;
+  }
+
+  // The dispatcher in use on this thread: the one installed by
+  // exchange_current (context_scope does that), otherwise instance().
+  [[nodiscard]] static collision_dispatcher& current() noexcept {
+    return _current ? *_current : instance();
+  }
+
+  // Install `d` for this thread (nullptr: back to instance()); returns the
+  // previous one, to be put back. Prefer context_scope.
+  static collision_dispatcher* exchange_current(collision_dispatcher* d) noexcept {
+    return std::exchange(_current, d);
   }
 
   // Register both A→B and B→A so call sites don't need to canonicalise.
@@ -87,9 +113,9 @@ public:
   }
 
   // ---- Bound subobject ---------------------------------------------------
-  // Holds a pointer to one row of the table for a fixed LHS id. Lifetime is
-  // tied to the dispatcher singleton — the row pointer stays valid for the
-  // process lifetime. Safe to keep on the stack across an inner loop.
+  // Holds a pointer to one row of the table for a fixed LHS id. Valid while
+  // the dispatcher lives and no pair is registered in it. Safe to keep on
+  // the stack across an inner loop.
   class bound {
   public:
     constexpr bound() noexcept = default;
@@ -121,6 +147,13 @@ public:
     }
 
     [[nodiscard]] bool has_inner() const noexcept { return _row != nullptr; }
+
+    // true: the pair is tested exactly; false: by the bounding boxes.
+    [[nodiscard]] bool has_test(shape_base<T> const& b) const noexcept {
+      if (!_row) return false;
+      const auto rhs = static_cast<std::size_t>(b.shape_id());
+      return rhs < _row->size() && (*_row)[rhs] != nullptr;
+    }
 
     // true: the gap of this pair is tested exactly; false: by the bounding
     // boxes (a pair without a registered gap test).
@@ -180,7 +213,7 @@ public:
   }
 
 private:
-  collision_dispatcher() = default;
+  static inline thread_local collision_dispatcher* _current = nullptr;
 
   // Grow the table so both axes can hold an entry at index max_id. Called
   // from register_pair before storing the entry.
@@ -269,7 +302,7 @@ collide_two_stage(shape_base<T> const& a, shape_base<T> const& b) noexcept {
   auto const* bbb = b.bounding_box();
   if (!abb || !bbb) return false;
   if (!aabb_overlap(*abb, *bbb)) return false;
-  return collision_dispatcher<T>::instance()(a, b);
+  return collision_dispatcher<T>::current()(a, b);
 }
 
 } // namespace rvegen

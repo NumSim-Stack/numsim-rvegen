@@ -96,6 +96,12 @@ fails on a new `box[2] > 0` test.
    `registry/register_meshes.h` with
    `d.template register_shape<my_shape<T>>()`. Shapes without a registered mesh
    give an empty mesh, which renderers skip.
+
+   Both registrations go to the process-wide dispatchers. A host that
+   needs them for some runs only registers into a context instead:
+   `ctx.collisions().register_pair<A, B>()` and
+   `ctx.meshes().register_shape<my_shape<T>>()`. See
+   [Contexts](architecture.md#contexts).
 6. **Tests.** Add the shape to `tests/extra_types_smoke.cpp` and its id to the
    uniqueness set in `tests/shape_id_unique_test.cpp`. The dispatchers claim
    each `static_indexing` id at registration (`shapes/shape_id_claims.h`) and

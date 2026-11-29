@@ -271,7 +271,7 @@ template <typename T>
     if (!shape.is_primary()) continue;
     if (cancel != nullptr && *cancel && (*cancel)()) throw generation_cancelled{};
     auto const& bb = *shape.bounding_box();
-    const auto bound = collision_dispatcher<T>::instance().bind_lhs(shape);
+    const auto bound = collision_dispatcher<T>::current().bind_lhs(shape);
     double extent = 0.0;
     for (int k = 0; k < dims; ++k)
       extent = std::max(extent, static_cast<double>(bb.top_point()[k] -

@@ -503,10 +503,9 @@ void test_to_mesh_via_dispatcher() {
   }
   REQUIRE(std::abs(sv - shape->volume()) < 1e-12);
 
-  auto& d = rvegen::mesh_dispatcher<double>::instance();
-  d.clear();
+  rvegen::mesh_dispatcher<double> d;   // its own, not the process-wide one
   REQUIRE(d(*shape).empty());
-  rvegen::register_all_meshes<double>();
+  rvegen::register_all_meshes<double>(d);
   const auto via = d(static_cast<rvegen::shape_base<double> const&>(*shape));
   REQUIRE(via.verts == direct.verts && via.tris == direct.tris);
 

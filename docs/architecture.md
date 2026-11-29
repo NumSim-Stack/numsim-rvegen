@@ -54,13 +54,55 @@ and its own pipeline; threads never share these.
 | `std::mt19937` engine   | Per-thread (do not share — `mt19937` is not threadsafe) |
 | Distribution wrappers   | Per-thread (each owns one engine reference)             |
 | Registry singletons     | Read-only after `register_all_*()`; safe to query       |
+| Collision and mesh dispatchers | Per context; register first, then look up from any number of threads |
 | Generator instance      | Per-thread (cheap to construct; no shared state)        |
 | Post-processes          | Per-thread for `run()`; the file stream is the user's   |
+
+### Contexts
+
+The collision dispatcher (the exact shape-pair tests used by the generators
+and the statistics) and the mesh dispatcher (shape to triangle mesh, used by
+the 3D writers) belong to a `rvegen::context` (`include/rvegen/context.h`).
+Without one, a run uses the process-wide defaults, as before.
+
+```cpp
+rvegen::context<double> ctx;                        // built-in pairs and meshes
+ctx.meshes().register_shape<my_shape<double>>();    // only this context
+rvegen::pipeline_options opts;
+opts.context = &ctx;
+auto result = rvegen::run_pipeline(config, opts);
+```
+
+Code that calls generators or writers directly makes a context current on
+its thread with `rvegen::context_scope scope{ctx};`. Rules:
+
+- Register into a context before it is used. After that its lookups are
+  read-only, and any number of threads may use it.
+- Runs on separate contexts share no dispatcher state. They may have
+  different registrations and run at the same time.
+- A scope applies to its own thread only. The library starts no threads
+  of its own, so a run stays on the thread that holds the scope.
+- `rvegen::context<double>{rvegen::context<double>::empty}` has nothing
+  registered. Pairs then fall back to bounding boxes, which
+  `dense_periodic` refuses. The writers install the built-in meshes on
+  first use.
+
+The type registries (generators, distributions, inputs, writers) stay
+process-wide. numsim-core's `object_registry` only has `instance()`. They
+are filled once with the built-ins and are read-only afterwards, so
+concurrent runs are safe, but a type registered there is seen by every
+context.
 
 `tests/concurrency_smoke.cpp` verifies:
 - Same seed across threads → bit-identical shape sequences (determinism).
 - Different seeds → diverging shape sequences (engine isolation).
 - 8-thread heavy load → all pipelines run to completion.
+
+`tests/context_test.cpp` checks three things:
+- Runs on separate contexts with different registrations, four threads at
+  once, give the same shapes as when run one after another.
+- A context's lazy mesh registration leaves the global default untouched.
+- It is clean under ThreadSanitizer.
 
 For ensemble Monte Carlo or parameter sweeps, the simplest pattern is to run
 the CLI in parallel with different seeds — the pipeline is process-level

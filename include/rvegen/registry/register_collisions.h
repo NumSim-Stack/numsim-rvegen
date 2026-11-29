@@ -8,7 +8,8 @@
 //
 // Adding a new shape pair: add one register_pair line here. New pairs
 // instantly become available to every generator that uses
-// collide_two_stage / collision_dispatcher::instance().
+// collide_two_stage / collision_dispatcher::current(). The default target
+// is the process-wide instance(); context<T> registers into its own.
 
 #include "../intersection/collision_details_extra.h"
 #include "../intersection/collision_gap.h"
@@ -24,8 +25,8 @@
 namespace rvegen {
 
 template <typename T = double>
-inline void register_all_collision_pairs() {
-  auto& d = collision_dispatcher<T>::instance();
+inline void register_all_collision_pairs(
+    collision_dispatcher<T>& d = collision_dispatcher<T>::instance()) {
 
   // 2D pairs.
   d.template register_pair<circle<T>,    circle<T>>();

@@ -24,17 +24,17 @@
 
 namespace rvegen {
 
-// Populate the mesh_dispatcher singleton with every built-in shape.
-// Out-of-tree shapes register themselves the same way:
+// Populate a mesh_dispatcher (by default the process-wide instance()) with
+// every built-in shape. Out-of-tree shapes register themselves the same way:
 //   mesh_dispatcher<T>::instance().register_shape<my_shape<T>>();
+// or, for one context, ctx.meshes().register_shape<my_shape<T>>().
 //
 // 2D shapes (circle, rectangle, ellipse, convex_polygon) get flat
 // triangle meshes in the z=0 plane — what a 3D renderer wants when
 // asked to display a 2D RVE. 3D shapes (sphere, box, polyline_tube,
 // voronoi_cell, mesh_inclusion) get full surface meshes.
 template <typename T = double>
-inline void register_all_meshes() {
-  auto& d = mesh_dispatcher<T>::instance();
+inline void register_all_meshes(mesh_dispatcher<T>& d = mesh_dispatcher<T>::instance()) {
   d.template register_shape<sphere<T>>();
   d.template register_shape<box<T>>();
   d.template register_shape<circle<T>>();
@@ -56,10 +56,10 @@ inline void register_all_meshes() {
 // Used by the writers' lazy auto-registration so one custom registration
 // does not suppress the built-ins.
 template <typename T = double>
-inline void register_missing_meshes() {
-  auto& d = mesh_dispatcher<T>::instance();
+inline void register_missing_meshes(
+    mesh_dispatcher<T>& d = mesh_dispatcher<T>::instance()) {
   const auto before = d.snapshot();
-  register_all_meshes<T>();
+  register_all_meshes<T>(d);
   d.restore_present(before);
 }
 

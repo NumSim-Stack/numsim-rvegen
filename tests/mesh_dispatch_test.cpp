@@ -86,21 +86,21 @@ void test_sphere_mesh_direct() {
 
 void test_dispatcher_returns_empty_for_unregistered_shape() {
   // Before any register_all_meshes call, mesh_dispatcher must return empty.
-  // Use a fresh dispatcher state via clear().
-  rvegen::mesh_dispatcher<double>::instance().clear();
+  // A fresh dispatcher of its own.
+  rvegen::mesh_dispatcher<double> disp;   // its own, not the process-wide one
 
   rvegen::sphere<double> s{0.0, 0.0, 0.0, 1.0};
-  auto m = rvegen::mesh_dispatcher<double>::instance()(s);
+  auto m = disp(s);
   REQUIRE(m.empty());
 }
 
 void test_dispatcher_after_registration_matches_direct_call() {
-  rvegen::mesh_dispatcher<double>::instance().clear();
-  rvegen::register_all_meshes<double>();
+  rvegen::mesh_dispatcher<double> disp;   // its own, not the process-wide one
+  rvegen::register_all_meshes<double>(disp);
 
   rvegen::sphere<double> s{1.0, 2.0, 3.0, 0.5};
   auto direct  = rvegen::to_mesh(s);
-  auto via_disp = rvegen::mesh_dispatcher<double>::instance()(s);
+  auto via_disp = disp(s);
 
   REQUIRE(direct.verts.size() == via_disp.verts.size());
   REQUIRE(direct.tris.size() == via_disp.tris.size());
@@ -108,7 +108,7 @@ void test_dispatcher_after_registration_matches_direct_call() {
 
   rvegen::box<double> b{0.0, 0.0, 0.0, 1.0, 1.0, 1.0};
   auto direct_b  = rvegen::to_mesh(b);
-  auto via_disp_b = rvegen::mesh_dispatcher<double>::instance()(b);
+  auto via_disp_b = disp(b);
 
   REQUIRE(direct_b.tris.size() == via_disp_b.tris.size());
   REQUIRE(via_disp_b.tris.size() == 12);
@@ -119,11 +119,11 @@ void test_dispatcher_2d_shape_returns_flat_mesh() {
   // meshes in the z=0 plane so they render as filled polygons in a 3D
   // viewport. The mesh has non-zero verts and tris; every vertex sits
   // at z=0 (within rounding).
-  rvegen::mesh_dispatcher<double>::instance().clear();
-  rvegen::register_all_meshes<double>();
+  rvegen::mesh_dispatcher<double> disp;   // its own, not the process-wide one
+  rvegen::register_all_meshes<double>(disp);
 
   rvegen::circle<double> c{0.5, 0.5, 0.1};
-  auto m = rvegen::mesh_dispatcher<double>::instance()(c);
+  auto m = disp(c);
   REQUIRE(!m.empty());
   REQUIRE(m.verts.size() > 3);
   REQUIRE(m.tris.size() > 1);
@@ -132,12 +132,12 @@ void test_dispatcher_2d_shape_returns_flat_mesh() {
   }
 
   rvegen::rectangle<double> r{0.0, 0.0, 1.0, 0.5};
-  auto rm = rvegen::mesh_dispatcher<double>::instance()(r);
+  auto rm = disp(r);
   REQUIRE(rm.verts.size() == 4);
   REQUIRE(rm.tris.size()  == 2);
 
   rvegen::ellipse<double> e{0.0, 0.0, 0.3, 0.1, 0.5};
-  auto em = rvegen::mesh_dispatcher<double>::instance()(e);
+  auto em = disp(e);
   REQUIRE(!em.empty());
   for (auto const& v : em.verts) {
     REQUIRE(std::abs(v[2]) < 1e-12);
@@ -148,10 +148,10 @@ void test_dispatcher_unregistered_id_returns_empty() {
   // The empty-mesh sentinel for genuinely-unregistered ids still works —
   // critical for forward-compat (a future shape type without a mesh
   // registration should produce no actor, not crash the renderer).
-  rvegen::mesh_dispatcher<double>::instance().clear();
+  rvegen::mesh_dispatcher<double> disp;   // its own, not the process-wide one
   // Don't call register_all_meshes; nothing is registered.
   rvegen::circle<double> c{0.5, 0.5, 0.1};
-  auto m = rvegen::mesh_dispatcher<double>::instance()(c);
+  auto m = disp(c);
   REQUIRE(m.empty());
 }
 
@@ -211,12 +211,12 @@ void test_sphere_mesh_voxelization_agrees_with_is_inside() {
 }
 
 void test_register_shape_is_idempotent() {
-  rvegen::mesh_dispatcher<double>::instance().clear();
-  const auto before = rvegen::mesh_dispatcher<double>::instance().size();
+  rvegen::mesh_dispatcher<double> disp;   // its own, not the process-wide one
+  const auto before = disp.size();
 
-  rvegen::mesh_dispatcher<double>::instance().register_shape<rvegen::sphere<double>>();
-  rvegen::mesh_dispatcher<double>::instance().register_shape<rvegen::sphere<double>>();
-  const auto after = rvegen::mesh_dispatcher<double>::instance().size();
+  disp.register_shape<rvegen::sphere<double>>();
+  disp.register_shape<rvegen::sphere<double>>();
+  const auto after = disp.size();
 
   REQUIRE(after == before + 1);  // second registration replaces, doesn't add
 }
@@ -354,8 +354,8 @@ void test_convex_polygon_mesh_via_dispatcher_after_voronoi() {
   // The 2-seed 2D Voronoi split of a unit square produces two
   // convex_polygon cells; both must round-trip through the dispatcher
   // to a non-empty flat triangle mesh.
-  rvegen::mesh_dispatcher<double>::instance().clear();
-  rvegen::register_all_meshes<double>();
+  rvegen::mesh_dispatcher<double> disp;   // its own, not the process-wide one
+  rvegen::register_all_meshes<double>(disp);
 
   std::vector<std::array<double, 2>> seeds{{0.25, 0.5}, {0.75, 0.5}};
   rvegen::voronoi_generator_2d<double> gen{1.0, 1.0, seeds};
@@ -364,7 +364,7 @@ void test_convex_polygon_mesh_via_dispatcher_after_voronoi() {
 
   double total_area = 0.0;
   for (auto const& shape : shapes) {
-    auto m = rvegen::mesh_dispatcher<double>::instance()(*shape);
+    auto m = disp(*shape);
     REQUIRE(!m.empty());
     REQUIRE(indices_in_range(m));
     for (auto const& v : m.verts) REQUIRE(std::abs(v[2]) < 1e-12);
@@ -430,13 +430,13 @@ void test_voronoi_cell_mesh_direct_unit_cube() {
 }
 
 void test_voronoi_cell_mesh_via_dispatcher() {
-  rvegen::mesh_dispatcher<double>::instance().clear();
-  rvegen::register_all_meshes<double>();
+  rvegen::mesh_dispatcher<double> disp;   // its own, not the process-wide one
+  rvegen::register_all_meshes<double>(disp);
   auto cell = make_unit_cube_cell();
 
   std::unique_ptr<rvegen::shape_base<double>> base =
       std::make_unique<rvegen::voronoi_cell<double>>(std::move(cell));
-  auto m = rvegen::mesh_dispatcher<double>::instance()(*base);
+  auto m = disp(*base);
   REQUIRE(!m.empty());
   REQUIRE(m.tris.size() == 12);
   REQUIRE(indices_in_range(m));
