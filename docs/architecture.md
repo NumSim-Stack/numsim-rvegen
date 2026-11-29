@@ -128,8 +128,11 @@ units). Whatever links it gets `RVEGEN_COMPILED` defined. The headers then
 only declare:
 - the pipeline entry points (`register_all_types`, `build_post_processes`,
   `generate`, `check_config`, `run_post_processes`, `run_pipeline`);
-- the `register_all_*()` aggregators, for their default template
-  arguments (`double`, `std::mt19937`).
+- the `register_all_*()` aggregators of the six type registries
+  (distributions, direction distributions, terminations, generators,
+  inputs, post-processes), for their default template arguments
+  (`double`, `std::mt19937`). `register_all_collision_pairs()` and
+  `register_all_meshes()` stay inline.
 
 The tests, the CLI and the Python module link it. Everything else (shapes,
 generators, statistics used directly) stays in the headers. The

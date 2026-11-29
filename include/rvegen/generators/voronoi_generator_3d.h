@@ -727,7 +727,7 @@ private:
       // is off by more than tol (700 seeds at random angles on a circle:
       // 1.5 tol), while seeds 1e-10 off a sphere put the planes ~1e-10
       // apart, which goes to the full enumeration. The point solves the 3x3
-      // normal equations, refined twice against the planes themselves; a
+      // normal equations, then two refinement steps against the planes; a
       // dynamic-size QR cost every file that builds cells ~0.3 GB more to
       // compile (#188). Where the refinement falls short (normals close to
       // coplanar), the residual test fails and the cell takes the full
@@ -748,9 +748,11 @@ private:
           for (auto k : on) g += residual(k) * Eigen::Vector3<T>{hs[k].A, hs[k].B, hs[k].C};
           y += lu.solve(g);
         }
+        // A singular set (spans_space keeps those out) gives no point.
+        if (!y.allFinite()) return false;
         for (auto k : on) {
           const T allowed = T{2} * tol + (plane_err ? T{8} * (*plane_err)[k] : T{0});
-          if (std::abs(residual(k)) > allowed) return false;
+          if (!(std::abs(residual(k)) <= allowed)) return false;
         }
         return true;
       };

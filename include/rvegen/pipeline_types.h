@@ -4,7 +4,7 @@
 // exceptions, and in compiled mode (#133) the declarations of its entry
 // points. Light: no generator, writer or distribution is included (#188),
 // so a translation unit that only runs pipelines through the compiled
-// library parses ~0.35 GB here instead of ~1.0 GB for all of rvegen.h.
+// library parses ~0.34 GB here instead of ~1.0 GB for all of rvegen.h.
 // Include the headers of the types you use besides.
 
 #include <cstdint>
