@@ -3,7 +3,8 @@
 // A context owns the shape dispatchers a run uses: the collision dispatcher
 // (narrow-phase tests in the generators and the statistics) and the mesh
 // dispatcher (shape -> triangle mesh in the 3D writers), and registries for
-// types of its own (generators, distributions, writers, ...). Without one,
+// types of its own (distributions, direction distributions, inputs,
+// generators, terminations, post-processes). Without one,
 // everything uses the process-wide defaults, collision_dispatcher<T>::
 // instance() and mesh_dispatcher<T>::instance(), as before.
 //

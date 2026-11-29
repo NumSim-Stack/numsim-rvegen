@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -16,8 +18,12 @@
 #include "rvegen/ensemble.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/context.h"
+#include "rvegen/distributions/bingham_distribution.h"
+#include "rvegen/distributions/uniform_real_distribution.h"
 #include "rvegen/generators/only_inside_generator.h"
 #include "rvegen/generators/random_generator.h"
+#include "rvegen/inputs/circle_input.h"
+#include "rvegen/postprocess/svg_writer.h"
 #include "rvegen/termination/number_of_inclusions.h"
 #include "rvegen/intersection/collision_dispatcher.h"
 #include "rvegen/pipeline_types.h"
@@ -230,17 +236,34 @@ void test_types_belong_to_the_context() {
   const auto expected = fingerprint(mixed_2d(), nullptr);
   ctx_t mine;
   ctx_t other;
+  // One type of each kind, under a new name.
+  mine.types().distributions
+      .register_type<rvegen::uniform_real_distribution<double, std::mt19937>>("mine");
+  mine.types().direction_distributions
+      .register_type<rvegen::bingham_distribution<double, std::mt19937>>("mine");
+  mine.types().inputs.register_type<rvegen::circle_input<double>>("mine");
   mine.types().generators.register_type<rvegen::only_inside_generator<double>>("mine");
   mine.types().terminations
       .register_type<rvegen::number_of_inclusions<double>>("mine");
+  mine.types().post_processes.register_type<rvegen::svg_writer<double>>("mine");
   REQUIRE(other.types().generators.size() == 0);
   REQUIRE(!rvegen::generator_registry_t<>::instance().contains("mine"));
 
   // Each kind is looked up in its own registry of the context.
-  for (char const* section : {"generator", "termination"}) {
+  for (char const* block :
+       {"/distributions/x", "/direction_distributions/d", "/shapes/0",
+        "/generator", "/termination", "/postprocess/0"}) {
     json config = mixed_2d();
-    config[section]["type"] = "mine";
-    REQUIRE(error_of(config, &mine).empty());
+    config["direction_distributions"]["d"] = {
+        {"type", "bingham"}, {"mean_axis_x", 1.0}, {"mean_axis_y", 0.0},
+        {"mean_axis_z", 0.0}, {"kappa", 8.0}};
+    config["postprocess"] = {{{"type", "svg"}, {"output_path", "context_test.svg"},
+                              {"canvas_width", 400.0}}};
+    REQUIRE(error_of(config, nullptr).empty());
+    config[json::json_pointer{block}]["type"] = "mine";
+    const auto error = error_of(config, &mine);
+    if (!error.empty()) std::cout << block << ": " << error << "\n";
+    REQUIRE(error.empty());
     REQUIRE(fingerprint(config, &mine) == expected);
     REQUIRE(error_of(config, &other).find("'mine'") != std::string::npos);
     REQUIRE(error_of(config, nullptr).find("'mine'") != std::string::npos);

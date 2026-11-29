@@ -6,6 +6,7 @@
 // register_*.h headers include this one and register the built-ins.
 
 #include <random>
+#include <type_traits>
 
 #include <numsim-core/object_registry.h>
 
@@ -80,6 +81,9 @@ using post_process_registry_t = numsim_core::object_registry<
     post_process_base<T>,
     parameter_controller_t,
     parameter_handler_t const>;
+
+static_assert(std::is_default_constructible_v<termination_registry_t<double>>,
+              "rvegen needs numsim-core 1.4 or newer");
 
 // One registry of each kind (std::mt19937 engines, as the pipeline uses),
 // independent of the process-wide instance()s. A context owns one set

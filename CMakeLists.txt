@@ -136,8 +136,9 @@ target_compile_features(rvegen_lib INTERFACE cxx_std_23)
 # CMAKE_PREFIX_PATH / numsim-core_DIR at the install prefix. Version 1.4 is
 # the minimum: it has the object_registry a context can own (#187), and the
 # lazy static_indexing ids the shape-id guard needs; an older package is
-# treated as not found. If no package is found, fall back to a sibling checkout (../../numsim-core/include) so
-# the historical layout keeps working. When both exist the package wins;
+# treated as not found. If no package is found, fall back to a sibling
+# checkout (../../numsim-core/include) so the historical layout keeps working
+# (registry_types.h refuses an older one). When both exist the package wins;
 # if it is stale (e.g. an old install in /usr/local), configure with
 # -DCMAKE_DISABLE_FIND_PACKAGE_numsim-core=ON to use the sibling instead.
 find_package(numsim-core 1.4 CONFIG QUIET)

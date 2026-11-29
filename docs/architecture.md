@@ -93,8 +93,9 @@ its thread with `rvegen::context_scope scope{ctx};`. Rules:
   `dense_periodic` refuses. The writers install the built-in meshes on
   first use.
 
-A context also has registries for types of its own (generators,
-distributions, inputs, terminations, writers):
+A context also has registries for types of its own (distributions,
+direction distributions, inputs, generators, terminations,
+post-processes):
 
 ```cpp
 ctx.types().generators.register_type<my_generator<double>>("mine");

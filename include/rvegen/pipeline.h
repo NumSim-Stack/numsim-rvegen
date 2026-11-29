@@ -269,7 +269,8 @@ auto build_block(Registry type_registries<double>::* of,
                  nlohmann::json const& spec, std::string const& label,
                  pipeline_options const& opts, Args&... extra_ctor_args) {
   return build_from_json_reported(
-      registry_for(of, spec, opts), spec, [](std::string const&, std::string const&) {},
+      registry_for(of, spec, opts), spec,
+      [](std::string const&, std::string const&) {},
       [&](std::string const&, std::vector<std::string> const& keys) {
         opts.debug(defaults_line(label, keys));
       },
@@ -596,7 +597,8 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   // termination predicate (#73), so the section is optional for them; a
   // placeholder keeps the compute() signature uniform.
   auto generator = build_from_json_reported(
-      registry_for(&type_registries<double>::generators, config.at("generator"), opts),
+      registry_for(&type_registries<double>::generators,
+                   config.at("generator"), opts),
       config.at("generator"),
       [&](std::string const& type, std::string const& key) {
         opts.warn("rvegen: warning - unknown key '" + key +
