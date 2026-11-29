@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compiled_mode.h"
+
 // Registers direction-distribution types (Bingham, future
 // von-Mises-Fisher, generic-3×3 Bingham, ...) into a parallel
 // `numsim_core::object_registry` keyed by `direction_distribution_base<T>`,
@@ -52,9 +54,14 @@ inline void register_bingham_a2_distribution() {
 }
 
 template <typename T = double, typename Engine = std::mt19937>
-inline void register_all_direction_distributions() {
+RVEGEN_REGISTRY_FN void register_all_direction_distributions()
+#if defined(RVEGEN_REGISTRY_DECLARE_ONLY)
+;
+#else
+{
   register_bingham_distribution<T, Engine>();
   register_bingham_a2_distribution<T, Engine>();
 }
+#endif
 
 } // namespace rvegen

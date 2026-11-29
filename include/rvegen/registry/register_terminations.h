@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compiled_mode.h"
+
 #include <array>
 
 #include <numsim-core/object_registry.h>
@@ -42,10 +44,15 @@ inline void register_until_full() {
 }
 
 template <typename T = double>
-inline void register_all_terminations() {
+RVEGEN_REGISTRY_FN void register_all_terminations()
+#if defined(RVEGEN_REGISTRY_DECLARE_ONLY)
+;
+#else
+{
   register_number_of_inclusions<T>();
   register_volume_fraction<T>();
   register_until_full<T>();
 }
+#endif
 
 } // namespace rvegen

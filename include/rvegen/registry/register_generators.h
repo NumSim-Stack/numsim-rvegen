@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compiled_mode.h"
+
 #include <numsim-core/object_registry.h>
 
 #include "../generators/dense_periodic_generator.h"
@@ -58,12 +60,17 @@ inline void register_deterministic_generators() {
 }
 
 template <typename T = double>
-inline void register_all_generators() {
+RVEGEN_REGISTRY_FN void register_all_generators()
+#if defined(RVEGEN_REGISTRY_DECLARE_ONLY)
+;
+#else
+{
   register_only_inside_generator<T>();
   register_dense_periodic_generator<T>();
   register_periodic_generator<T>();
   register_random_generator<T>();
   register_deterministic_generators<T>();
 }
+#endif
 
 } // namespace rvegen

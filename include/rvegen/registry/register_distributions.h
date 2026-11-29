@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compiled_mode.h"
+
 // Registers distribution types into numsim_core::object_registry so they can
 // be selected by string name from a JSON config.
 //
@@ -80,12 +82,17 @@ inline void register_von_mises_a2_distribution() {
 // Convenience aggregator. Add new distribution registrations here as they
 // gain JSON-driven ctor + parameters().
 template <typename T = double, typename Engine = std::mt19937>
-inline void register_all_distributions() {
+RVEGEN_REGISTRY_FN void register_all_distributions()
+#if defined(RVEGEN_REGISTRY_DECLARE_ONLY)
+;
+#else
+{
   register_uniform_real_distribution<T, Engine>();
   register_normal_distribution<T, Engine>();
   register_constant_distribution<T, Engine>();
   register_oriented_uniform_distribution<T, Engine>();
   register_von_mises_a2_distribution<T, Engine>();
 }
+#endif
 
 } // namespace rvegen

@@ -48,10 +48,45 @@
 #include "json/parameter_visitor_nlohmann.h"
 #include "rvegen.h"
 
+// Compiled mode (#133). Registering every built-in type instantiates every
+// generator, writer and distribution, so each translation unit that runs a
+// pipeline used to compile the whole library again. With RVEGEN_COMPILED
+// defined (the rvegen_compiled target sets it), this header only declares
+// the entry points register_all_types, build_post_processes, generate,
+// check_config, run_post_processes and run_pipeline; src/*.cpp compile
+// them once. Without it, they are defined here, inline, as before.
+#if defined(RVEGEN_COMPILED) && !defined(RVEGEN_PIPELINE_IMPLEMENTATION)
+#define RVEGEN_PIPELINE_DECLARATIONS_ONLY 1
+#endif
+#if defined(RVEGEN_PIPELINE_IMPLEMENTATION)
+#define RVEGEN_PIPELINE_INLINE
+#else
+#define RVEGEN_PIPELINE_INLINE inline
+#endif
+
 namespace rvegen {
 
 // Idempotent, thread-safe registration of every built-in type in every
 // registry. Cheap to call repeatedly.
+#if defined(RVEGEN_PIPELINE_DECLARATIONS_ONLY)
+void register_all_types();
+#elif defined(RVEGEN_PIPELINE_IMPLEMENTATION)
+namespace detail {
+// One translation unit each (src/register_*.cpp), so that no single one
+// instantiates the whole library.
+void register_compiled_basic_types();     // distributions, inputs, ...
+void register_compiled_generators();
+void register_compiled_post_processes();
+} // namespace detail
+void register_all_types() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    detail::register_compiled_basic_types();
+    detail::register_compiled_generators();
+    detail::register_compiled_post_processes();
+  });
+}
+#else
 inline void register_all_types() {
   static std::once_flag once;
   std::call_once(once, [] {
@@ -64,6 +99,7 @@ inline void register_all_types() {
     register_all_post_processes<>();
   });
 }
+#endif
 
 // Thrown by generate() when `progress.cancel` reports true after the
 // generator returned: the (partial) result is dropped and no writer runs.
@@ -427,7 +463,21 @@ void with_context(std::string const& where, F&& f) {
 // Builds the config's "postprocess" writers into `result` (no output yet).
 // The paths in `config` are used as they are; `opts` only receives the
 // verbose lines.
-inline void build_post_processes(nlohmann::json const& config,
+#if defined(RVEGEN_PIPELINE_DECLARATIONS_ONLY)
+void build_post_processes(nlohmann::json const& config, pipeline_result& result,
+                          pipeline_options const& opts = {});
+// Steps 1-7b: everything up to (and including) phase assignment.
+[[nodiscard]] pipeline_result generate(nlohmann::json const& config,
+                                       pipeline_options const& opts = {});
+// Validation only: as a run, up to compute(); places no shape.
+void check_config(nlohmann::json const& config, pipeline_options const& opts = {});
+// Step 8: the config's "postprocess" entries.
+void run_post_processes(nlohmann::json const& config, pipeline_result& result,
+                        pipeline_options const& opts = {});
+[[nodiscard]] pipeline_result run_pipeline(nlohmann::json const& config,
+                                           pipeline_options const& opts = {});
+#else
+RVEGEN_PIPELINE_INLINE void build_post_processes(nlohmann::json const& config,
                                  pipeline_result& result,
                                  pipeline_options const& opts = {}) {
   result.pending_post_processes.clear();
@@ -744,7 +794,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
 } // namespace detail
 
 // Steps 1-7b: everything up to (and including) phase assignment.
-[[nodiscard]] inline pipeline_result
+[[nodiscard]] RVEGEN_PIPELINE_INLINE pipeline_result
 generate(nlohmann::json const& config, pipeline_options const& opts = {}) {
   return detail::generate_impl(config, opts, false);
 }
@@ -754,13 +804,13 @@ generate(nlohmann::json const& config, pipeline_options const& opts = {}) {
 // checks the output directories, exactly as a run does, then stops. Places
 // no shape and writes no file. Throws on the first problem; warnings go to
 // `opts.warn`. Writers are validated whatever `opts.run_postprocess` says.
-inline void check_config(nlohmann::json const& config,
+RVEGEN_PIPELINE_INLINE void check_config(nlohmann::json const& config,
                          pipeline_options const& opts = {}) {
   (void)detail::generate_impl(config, opts, true);
 }
 
 // Step 8: the config's "postprocess" entries, each owning its sink.
-inline void run_post_processes(nlohmann::json const& config,
+RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
                                pipeline_result& result,
                                pipeline_options const& opts = {}) {
   register_all_types();
@@ -812,11 +862,13 @@ inline void run_post_processes(nlohmann::json const& config,
   }
 }
 
-[[nodiscard]] inline pipeline_result
+[[nodiscard]] RVEGEN_PIPELINE_INLINE pipeline_result
 run_pipeline(nlohmann::json const& config, pipeline_options const& opts = {}) {
   auto result = generate(config, opts);
   if (opts.run_postprocess) run_post_processes(config, result, opts);
   return result;
 }
+
+#endif
 
 } // namespace rvegen
