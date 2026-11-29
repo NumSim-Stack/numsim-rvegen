@@ -470,6 +470,54 @@ void test_elongated_periodic_boxes() {
   }
 }
 
+// #177: bounded cells are clipped out of the box by the nearest seeds
+// first, as periodic ones are (#175). 300 random seeds took 85 to 150 s
+// with every plane in the vertex enumeration; 2000 now take a fraction of
+// a second, weighted too, also in elongated boxes, with the cells of
+// Voro++.
+void test_bounded_many_seeds() {
+  struct box_case { std::array<double, 3> L; std::size_t n; double weight; };
+  const box_case cases[] = {{{1.0, 1.0, 1.0}, 2000, 0.0},
+                            {{1.0, 1.0, 1.0}, 500, 2e-3},
+                            {{1.0, 3.0, 0.4}, 600, 0.0},
+                            {{4.0, 1.0, 0.25}, 300, 1e-3}};
+  for (auto const& c : cases) {
+    const auto s = make_seeds3(c.n, c.L, 177);
+    std::vector<double> w;
+    std::mt19937 eng{177};
+    std::uniform_real_distribution<double> u{0.0, 1.0};
+    if (c.weight > 0)
+      for (std::size_t i = 0; i < s.size(); ++i) w.push_back(c.weight * u(eng));
+    const auto t0 = std::chrono::steady_clock::now();
+    rvegen::voronoi_generator_3d<double> gen{c.L[0], c.L[1], c.L[2], s,
+                                             rvegen::voronoi_backend::in_house, false, w};
+    const auto cells = gen.build();
+    const double secs =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double V = c.L[0] * c.L[1] * c.L[2];
+    double total = 0;
+    for (auto const& cell : cells) total += cell->volume();
+    std::cout << "bounded " << c.L[0] << "x" << c.L[1] << "x" << c.L[2] << ", " << s.size()
+              << (w.empty() ? "" : " weighted") << " seeds: volume ratio " << total / V
+              << " in " << secs << " s\n";
+    REQUIRE(cells.size() == s.size());
+    REQUIRE(std::abs(total / V - 1.0) < 1e-9);
+    if (w.empty())
+      for (std::size_t i = 0; i < s.size(); ++i) REQUIRE(cells[i]->is_inside(s[i]));
+#ifdef NDEBUG
+    REQUIRE(secs < 5.0);
+#endif
+#ifdef RVEGEN_WITH_VORO_PP
+    rvegen::voronoi_generator_3d<double> ref{c.L[0], c.L[1], c.L[2], s,
+                                             rvegen::voronoi_backend::voro_pp, false, w};
+    const auto expected = ref.build();
+    REQUIRE(expected.size() == cells.size());
+    for (std::size_t i = 0; i < cells.size() && i < expected.size(); ++i)
+      REQUIRE(std::abs(cells[i]->volume() - expected[i]->volume()) < 1e-9 * V);
+#endif
+  }
+}
+
 void test_gmsh_clips_periodic_polygons() {
   const double Lx = 2.0, Ly = 1.5;
   std::mt19937 eng{5};
@@ -594,7 +642,7 @@ void test_in_house_grain_cap() {
   std::mt19937 eng{1};
   REQUIRE((throws_with<std::invalid_argument>([&] {
     (void)rvegen::lognormal_grain_seeds_3d<double>(
-        10, 10, 10, 1.0, 0.0, eng, rvegen::voronoi_backend::in_house, false);
+        20, 20, 20, 1.0, 0.0, eng, rvegen::voronoi_backend::in_house, false);
   }, "Voro++")));
   REQUIRE((throws_with<std::invalid_argument>([&] {
     (void)rvegen::lognormal_grain_seeds_3d<double>(
@@ -602,13 +650,13 @@ void test_in_house_grain_cap() {
   }, "limit of 3000")));
   REQUIRE((throws_with<std::invalid_argument>([] {
     rvegen::voronoi_generator_3d<double> g{
-        1, 1, 1, make_seeds3(301, {1, 1, 1}, 1), rvegen::voronoi_backend::in_house};
-  }, "limit of 300 (bounded)")));
+        1, 1, 1, make_seeds3(3001, {1, 1, 1}, 1), rvegen::voronoi_backend::in_house};
+  }, "limit of 3000 (bounded)")));
   // At the cap it is still accepted.
   rvegen::voronoi_generator_3d<double> ok{
-      1, 1, 1, make_seeds3(300, {1, 1, 1}, 1), rvegen::voronoi_backend::in_house,
+      1, 1, 1, make_seeds3(3000, {1, 1, 1}, 1), rvegen::voronoi_backend::in_house,
       true};
-  REQUIRE(ok.seed_count() == 300);
+  REQUIRE(ok.seed_count() == 3000);
 }
 
 // progress_options::cancel stops the tessellation and the weight iteration.
@@ -839,6 +887,7 @@ int main() {
   test_validation_scales_and_wraps();
   test_weighted_empty_and_thin_periodic();
   test_elongated_periodic_boxes();
+  test_bounded_many_seeds();
   test_gmsh_clips_periodic_polygons();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();

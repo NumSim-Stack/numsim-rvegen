@@ -337,8 +337,8 @@ post-processes — each lives in its own subdirectory with its own
 | `RVEGEN_VORO_PP_PROVIDER`    | `AUTO`  | `SYSTEM` (installed only), `BUNDLED` (pinned sources only) or `AUTO` (installed, else pinned) |
 
 `voronoi_3d` has two backends. The built-in one needs no dependency and is
-meant for small tessellations: it refuses more than 300 seeds (3000 in a
-periodic box) unless the generator is given `"allow_slow_backend": true`.
+meant for small tessellations: it refuses more than 3000 seeds (0.4 s
+bounded, 4 s periodic) unless the generator is given `"allow_slow_backend": true`.
 Voro++ is roughly linear in the number of seeds (8000 periodic grains in
 0.2 s) and is what `"backend": "auto"` uses when the build has it; the run
 prints which backend tessellated. Configure with `-DRVEGEN_WITH_VORO_PP=ON`
