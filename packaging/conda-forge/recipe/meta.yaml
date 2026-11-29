@@ -30,12 +30,12 @@ requirements:
     - boost-cpp >=1.83
     - eigen >=3.4
     - nlohmann_json >=3.12
-    - numsim-core
+    - numsim-core >=1.4
   run:
     - boost-cpp >=1.83
     - eigen >=3.4
     - nlohmann_json >=3.12
-    - numsim-core
+    - numsim-core >=1.4
 
 test:
   commands:

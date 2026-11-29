@@ -247,13 +247,30 @@ resolve_paths(nlohmann::json const& config, pipeline_options const& opts,
   return out;
 }
 
+// The registry that builds a block: `of` the run's context when it has the
+// block's type, else the process-wide one (#187).
+template <typename Registry>
+Registry const& registry_for(Registry type_registries<double>::* of,
+                             nlohmann::json const& spec,
+                             pipeline_options const& opts) {
+  if (opts.context && spec.is_object()) {
+    auto const type = spec.find("type");
+    if (type != spec.end() && type->is_string()) {
+      Registry const& own = opts.context->types().*of;
+      if (own.contains(type->get<std::string>())) return own;
+    }
+  }
+  return Registry::instance();
+}
+
 // Builds one block and sends its "default used for ..." line to opts.debug.
 template <typename Registry, typename... Args>
-auto build_block(Registry& registry, nlohmann::json const& spec,
-                 std::string const& label, pipeline_options const& opts,
-                 Args&... extra_ctor_args) {
+auto build_block(Registry type_registries<double>::* of,
+                 nlohmann::json const& spec, std::string const& label,
+                 pipeline_options const& opts, Args&... extra_ctor_args) {
   return build_from_json_reported(
-      registry, spec, [](std::string const&, std::string const&) {},
+      registry_for(of, spec, opts), spec,
+      [](std::string const&, std::string const&) {},
       [&](std::string const&, std::vector<std::string> const& keys) {
         opts.debug(defaults_line(label, keys));
       },
@@ -365,7 +382,7 @@ RVEGEN_PIPELINE_INLINE void build_post_processes(nlohmann::json const& config,
     }
     detail::with_context(where, [&] {
       result.pending_post_processes.push_back(detail::build_block(
-          post_process_registry_t<>::instance(), spec, where, opts));
+          &type_registries<double>::post_processes, spec, where, opts));
     });
     ++index;
   }
@@ -461,7 +478,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   distribution_map_t<double> dists;
   if (config.contains("distributions")) {
     for (auto const& [name, spec] : config.at("distributions").items()) {
-      auto dist = build_block(distribution_registry_t<>::instance(), spec,
+      auto dist = build_block(&type_registries<double>::distributions, spec,
                               block_label("distributions." + name, spec), opts,
                               engine);
       dists.emplace(name, std::shared_ptr<distribution_base<double>>{
@@ -481,7 +498,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
                                  "distributions name space)"};
       }
       auto dir = build_block(
-          direction_distribution_registry_t<>::instance(), spec,
+          &type_registries<double>::direction_distributions, spec,
           block_label("direction_distributions." + name, spec), opts, engine);
       dists.emplace(
           name, std::make_shared<direction_distribution_holder<double>>(
@@ -516,7 +533,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
       }
     }
     inputs.push_back(build_block(
-        input_registry_t<>::instance(), spec,
+        &type_registries<double>::inputs, spec,
         block_label("shapes[" + std::to_string(shape_index) + "]", spec), opts,
         dists));
     // A planar shape in a 3D box (or a solid in a 2D one) has no meaning:
@@ -580,7 +597,9 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   // termination predicate (#73), so the section is optional for them; a
   // placeholder keeps the compute() signature uniform.
   auto generator = build_from_json_reported(
-      generator_registry_t<>::instance(), config.at("generator"),
+      registry_for(&type_registries<double>::generators,
+                   config.at("generator"), opts),
+      config.at("generator"),
       [&](std::string const& type, std::string const& key) {
         opts.warn("rvegen: warning - unknown key '" + key +
                   "' for generator '" + type + "' is ignored");
@@ -614,7 +633,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
           "' needs one)"};
     }
     termination = build_block(
-        termination_registry_t<>::instance(), config.at("termination"),
+        &type_registries<double>::terminations, config.at("termination"),
         block_label("termination", config.at("termination")), opts,
         out.domain_box);
   }

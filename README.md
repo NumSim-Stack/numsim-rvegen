@@ -33,9 +33,10 @@ More pictures, one per config in `examples/`, are in the
 
 ```bash
 # 1. Dependencies: Boost headers, Eigen, nlohmann_json (e.g. Debian/Ubuntu:
-#    libboost-dev libeigen3-dev nlohmann-json3-dev) and numsim-core >= 1.3,
+#    libboost-dev libeigen3-dev nlohmann-json3-dev) and numsim-core >= 1.4,
 #    installed to a prefix:
-git clone --branch v1.3.0 https://github.com/NumSim-Stack/numsim-core.git
+git clone https://github.com/NumSim-Stack/numsim-core.git
+git -C numsim-core checkout 06aa52a   # 1.4.0
 cmake -S numsim-core -B numsim-core/build -DCMAKE_CXX_COMPILER=g++-14 \
       -DNUMSIM_CORE_BUILD_TESTS=OFF -DNUMSIM_CORE_BUILD_EXAMPLES=OFF
 cmake --install numsim-core/build --prefix "$HOME/numsim-deps"
@@ -106,8 +107,8 @@ libc++/libstdc++). With a system default of GCC 13 the configure step stops at
 the `<print>` check, hence `-DCMAKE_CXX_COMPILER=g++-14` above.
 
 rvegen depends on [numsim-core](https://github.com/NumSim-Stack/numsim-core)
-1.3 or newer (older versions are not accepted).
-CMake first looks for its installed package (`find_package(numsim-core 1.3 CONFIG)`;
+1.4 or newer (older versions are not accepted).
+CMake first looks for its installed package (`find_package(numsim-core 1.4 CONFIG)`;
 set `CMAKE_PREFIX_PATH` to its install prefix) and falls back to a sibling
 checkout at `../../numsim-core/include` relative to this repository. If both
 exist the package wins; `-DCMAKE_DISABLE_FIND_PACKAGE_numsim-core=ON` forces

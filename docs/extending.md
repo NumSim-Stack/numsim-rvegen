@@ -101,7 +101,8 @@ fails on a new `box[2] > 0` test.
    needs them for some runs only registers into a context instead:
    `ctx.collisions().register_pair<A, B>()` and
    `ctx.meshes().register_shape<my_shape<T>>()`. See
-   [Contexts](architecture.md#contexts).
+   [Contexts](architecture.md#contexts). The same goes for the types of a
+   config: `ctx.types().inputs.register_type<my_input<double>>("my_input")`.
 6. **Tests.** Add the shape to `tests/extra_types_smoke.cpp` and its id to the
    uniqueness set in `tests/shape_id_unique_test.cpp`. The dispatchers claim
    each `static_indexing` id at registration (`shapes/shape_id_claims.h`) and

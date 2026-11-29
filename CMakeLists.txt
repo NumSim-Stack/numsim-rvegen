@@ -94,7 +94,7 @@ endif()
 # tree (vcpkg / conda-forge / `find_package(rvegen)`) get
 # INSTALL_INTERFACE paths so the CMake config relocates correctly.
 #
-# numsim-core: rvegen depends on numsim-core (>= 1.3), found below through
+# numsim-core: rvegen depends on numsim-core (>= 1.4), found below through
 # its installed CMake package or, as a fallback, a sibling checkout. The
 # rvegen install does NOT bundle numsim-core headers - that would be a
 # relicensing concern and goes against single-source-of-truth packaging;
@@ -133,14 +133,15 @@ target_compile_features(rvegen_lib INTERFACE cxx_std_23)
 
 # numsim-core: prefer its installed CMake package (target
 # numsim-core::numsim-core, shipped since numsim-core ef6d2ac). Point
-# CMAKE_PREFIX_PATH / numsim-core_DIR at the install prefix. Version 1.3 is
-# the minimum: it has the lazy static_indexing ids the shape-id guard
-# needs; an older package is treated as not found. If no package is found,
-# fall back to a sibling checkout (../../numsim-core/include) so
-# the historical layout keeps working. When both exist the package wins;
+# CMAKE_PREFIX_PATH / numsim-core_DIR at the install prefix. Version 1.4 is
+# the minimum: it has the object_registry a context can own (#187), and the
+# lazy static_indexing ids the shape-id guard needs; an older package is
+# treated as not found. If no package is found, fall back to a sibling
+# checkout (../../numsim-core/include) so the historical layout keeps working
+# (registry_types.h refuses an older one). When both exist the package wins;
 # if it is stale (e.g. an old install in /usr/local), configure with
 # -DCMAKE_DISABLE_FIND_PACKAGE_numsim-core=ON to use the sibling instead.
-find_package(numsim-core 1.3 CONFIG QUIET)
+find_package(numsim-core 1.4 CONFIG QUIET)
 set(RVEGEN_NUMSIM_CORE_FROM_PACKAGE OFF)
 set(_rvegen_core_sibling "${CMAKE_CURRENT_SOURCE_DIR}/../../numsim-core/include")
 if(numsim-core_FOUND)
@@ -158,7 +159,7 @@ else()
     message(STATUS "numsim-core: package not found, using sibling ${_rvegen_core_sibling}")
   else()
     message(WARNING
-      "numsim-core >= 1.3 not found: no CMake package (or one that is too "
+      "numsim-core >= 1.4 not found: no CMake package (or one that is too "
       "old) and no sibling checkout. "
       "Install numsim-core and set CMAKE_PREFIX_PATH, or add its include "
       "directory via CMAKE_CXX_FLAGS=-I<path>.")
