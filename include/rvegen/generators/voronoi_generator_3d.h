@@ -27,8 +27,12 @@
 // Complexity: the vertex enumeration is O(H³) triplets for the H planes
 // that reach it, each O(H) to check. Every cell is first clipped out of
 // its box by the planes of the nearest seeds (#175, #177), so H is the
-// number of the cell's neighbours, not N + 5, and the build grows about
-// like N log N. The constructor rejects more
+// number of the cell's neighbours, not N + 5, for seeds in general
+// position; collecting and sorting the N candidate planes per cell makes
+// the whole build grow about like N^1.7. Seeds on a common sphere or
+// circle are the exception: every plane passes through the same points,
+// none can be dropped, and a cell costs O(N^4) as before (100 seeds on a
+// sphere ~7 s). The constructor rejects more
 // than voronoi_in_house_max_seeds(periodic) seeds (see there for timings)
 // unless it is told to allow the slow backend: switch to Voro++ for larger
 // N.
@@ -118,7 +122,8 @@ enum class voronoi_backend { in_house, voro_pp };
 // tessellation of random seeds in a unit box (only the planes that cut a
 // cell reach the vertex enumeration, #175 and #177):
 //   bounded:  N = 300 ~ 0.02 s, N = 3000 ~ 0.4 s, N = 10000 ~ 2.3 s (before
-//             #177, N = 300 took 85 to 150 s);
+//             #177, N = 300 took 85 to 150 s); seeds on a common sphere or
+//             circle stay slow (see the header comment);
 //   periodic: N = 400 ~ 0.13 s, N = 1600 ~ 1.3 s, N = 3000 ~ 4 s (before
 //             #175, N = 1600 took 826 s).
 // The grain-size iteration repeats the tessellation up to 1000 times, so use
@@ -223,7 +228,8 @@ public:
           " seeds exceed the limit of " +
           std::to_string(voronoi_in_house_max_seeds(periodic)) +
           (periodic ? " (periodic)" : " (bounded)") +
-          " for the in-house backend (its cost grows steeply). Use the Voro++ "
+          " for the in-house backend (its cost grows faster than the seed "
+          "count). Use the Voro++ "
           "backend (" +
           (voro_pp_available()
                ? std::string{"this build has it: backend voro_pp or auto"}

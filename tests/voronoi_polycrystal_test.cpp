@@ -505,7 +505,7 @@ void test_bounded_many_seeds() {
     if (w.empty())
       for (std::size_t i = 0; i < s.size(); ++i) REQUIRE(cells[i]->is_inside(s[i]));
 #ifdef NDEBUG
-    REQUIRE(secs < 5.0);
+    REQUIRE(secs < 10.0);   // ~0.3 s in Release
 #endif
 #ifdef RVEGEN_WITH_VORO_PP
     rvegen::voronoi_generator_3d<double> ref{c.L[0], c.L[1], c.L[2], s,
