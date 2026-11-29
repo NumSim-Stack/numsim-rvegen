@@ -1182,9 +1182,26 @@ void test_periodic_gmsh_geo_of_jittered_lattices() {
       }
       if (translated && !error.empty()) std::cout << error << "\n";
       REQUIRE(error.empty() == translated);
+      REQUIRE(translated || error.find("nearly lies in a wall") != std::string::npos);
       REQUIRE(translated || error.find("translate all seeds") != std::string::npos);
     }
   }
+  // Not for other errors: a bounded tessellation, whose faces are in the walls.
+  std::mt19937_64 eng{1};
+  std::vector<std::array<double, 3>> s(50);
+  for (auto& p : s)
+    for (auto& x : p) x = static_cast<double>(eng() >> 11) * 0x1.0p-53;
+  rvegen::voronoi_generator_3d<double> bounded{1.0, 1.0, 1.0, s};
+  std::string error;
+  try {
+    std::ostringstream out;
+    rvegen::gmsh_geo_writer<double>{"", true}.write(
+        out, rvegen::voronoi_to_shapes(bounded), {1.0, 1.0, 1.0});
+  } catch (std::runtime_error const& e) {
+    error = e.what();
+  }
+  REQUIRE(error.find("not a periodic tessellation") != std::string::npos);
+  REQUIRE(error.find("translate all seeds") == std::string::npos);
 }
 
 } // namespace

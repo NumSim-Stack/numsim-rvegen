@@ -121,8 +121,8 @@ namespace rvegen {
 // tessellation that does not close at 1e-5 is tried at 2e-5, 5e-6 and 4e-5
 // (the file then names the tolerance in a comment).
 // Cells that are not a periodic tessellation of the box are rejected, and so
-// are those with faces that nearly lie in a wall, as on a jittered lattice:
-// translating all seeds moves the walls away from them (#202).
+// are most with a face that nearly lies in a wall, as on a jittered lattice:
+// translating all seeds moves the walls away from it (#202).
 // Coordinates are written box-relative with Mesh.ScalingFactor = L like
 // the inclusion path (see step 0), so the merge tolerance and gmsh's own
 // tolerances do not depend on the absolute size. Unsupported: seeds on a
@@ -792,15 +792,56 @@ private:
     return faces;
   }
 
+  // The cause to add to the error of a periodic tessellation that does not
+  // close, if a cell has a face that nearly lies in a wall: with three or more
+  // points on the wall (vertices within the tolerance of it, and crossings)
+  // and not all of it there, the face does not cross the wall in one line, and
+  // the parts inside the two walls are closed along different lines (#202).
+  static std::string face_nearly_in_wall(shape_vector const& shapes,
+                                         domain<value_type> const& box, bool is_3d) {
+    if (!is_3d) return {};
+    const value_type tol = value_type{1e-5} * std::max({box[0], box[1], box[2]});
+    for (std::size_t i = 0; i < shapes.size(); ++i) {
+      auto const* cell = dynamic_cast<voronoi_cell<value_type> const*>(shapes[i].get());
+      if (cell == nullptr) continue;
+      for (auto const& face : cell->faces())
+        for (int axis = 0; axis < 3; ++axis)
+          for (const value_type wall : {value_type{0}, box[static_cast<std::size_t>(axis)]}) {
+            auto side = [&](std::size_t v) {
+              const value_type d = cell->vertices()[v][axis] - wall;
+              return std::abs(d) <= tol ? 0 : d > value_type{0} ? 1 : -1;
+            };
+            // Vertices within the tolerance of the next one are one point.
+            std::size_t points = 0;
+            bool all_on = true;
+            for (std::size_t k = 0; k < face.size(); ++k) {
+              auto const& p = cell->vertices()[face[k]];
+              auto const& q = cell->vertices()[face[(k + 1) % face.size()]];
+              const int a = side(face[k]), b = side(face[(k + 1) % face.size()]);
+              const bool apart = std::abs(p[0] - q[0]) > tol || std::abs(p[1] - q[1]) > tol ||
+                                 std::abs(p[2] - q[2]) > tol;
+              points += (a == 0 && apart) || a * b < 0;
+              all_on = all_on && a == 0;
+            }
+            if (points >= 3 && !all_on)
+              return ". A face of cell #" + std::to_string(i) +
+                     " nearly lies in a wall of the box (axis " + std::to_string(axis) +
+                     ") and cannot be cut there; the box is periodic, so translate all "
+                     "seeds by the same vector, for example a tenth of the box, to move "
+                     "its walls away from the faces";
+          }
+    }
+    return {};
+  }
+
   // A sliver about tol wide next to a wall can merge differently on that wall
   // and on the opposite one (#197: one of 1000 sets of 300 random grains).
   // A periodic tessellation that does not close is tried again with other
   // tolerances, under the same checks; if none fits, the error of the first
   // one is reported.
   //
-  // A face that nearly lies in a wall cannot be cut there alike for both
-  // walls: with three or more of its vertices put on the wall it does not
-  // cross it in one line (#202). The error says how to move the walls.
+  // A face that nearly lies in a wall cannot be cut alike on both walls
+  // (face_nearly_in_wall). The error names it, and says to move the walls.
   void write_tessellation(std::ostream& out, shape_vector const& shapes,
                           domain<value_type> const& box,
                           bool is_3d) const {
@@ -821,12 +862,7 @@ private:
         if (first.empty()) first = e.what();
       }
     }
-    throw std::runtime_error{
-        first +
-        ". If the cells are a periodic tessellation, some of their faces may "
-        "nearly lie in the walls of the box (seeds on a slightly jittered "
-        "lattice): translate all seeds by the same vector, for example a "
-        "tenth of the box, to move the walls away from them"};
+    throw std::runtime_error{first + face_nearly_in_wall(shapes, box, is_3d)};
   }
 
   void write_tessellation(std::ostream& out, shape_vector const& shapes,
