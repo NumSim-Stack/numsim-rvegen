@@ -726,22 +726,31 @@ private:
       // plane's own roundoff (`plane_err`): the bisector of two close seeds
       // is off by more than tol (700 seeds at random angles on a circle:
       // 1.5 tol), while seeds 1e-10 off a sphere put the planes ~1e-10
-      // apart, which goes to the full enumeration.
+      // apart, which goes to the full enumeration. The point solves the 3x3
+      // normal equations, refined twice against the planes themselves; a
+      // dynamic-size QR cost every file that builds cells ~0.3 GB more to
+      // compile (#188). Where the refinement falls short (normals close to
+      // coplanar), the residual test fails and the cell takes the full
+      // enumeration: slower, never wrong.
       auto one_point = [&](std::vector<std::size_t> const& on) {
-        Eigen::Matrix<T, Eigen::Dynamic, 3> A(on.size(), 3);
-        Eigen::Matrix<T, Eigen::Dynamic, 1> d(on.size());
-        for (std::size_t r = 0; r < on.size(); ++r) {
-          auto const& h = hs[on[r]];
-          A(static_cast<Eigen::Index>(r), 0) = h.A;
-          A(static_cast<Eigen::Index>(r), 1) = h.B;
-          A(static_cast<Eigen::Index>(r), 2) = h.C;
-          d(static_cast<Eigen::Index>(r)) = h.D;
+        Eigen::Matrix3<T> M = Eigen::Matrix3<T>::Zero();
+        for (auto k : on) {
+          const Eigen::Vector3<T> n{hs[k].A, hs[k].B, hs[k].C};
+          M += n * n.transpose();
         }
-        const Eigen::Matrix<T, 3, 1> y = A.colPivHouseholderQr().solve(d);
-        const Eigen::Matrix<T, Eigen::Dynamic, 1> res = (A * y - d).cwiseAbs();
-        for (std::size_t r = 0; r < on.size(); ++r) {
-          const T allowed = T{2} * tol + (plane_err ? T{8} * (*plane_err)[on[r]] : T{0});
-          if (res(static_cast<Eigen::Index>(r)) > allowed) return false;
+        const Eigen::PartialPivLU<Eigen::Matrix3<T>> lu{M};
+        Eigen::Vector3<T> y = Eigen::Vector3<T>::Zero();
+        auto residual = [&](std::size_t k) {
+          return hs[k].D - (hs[k].A * y[0] + hs[k].B * y[1] + hs[k].C * y[2]);
+        };
+        for (int pass = 0; pass < 3; ++pass) {
+          Eigen::Vector3<T> g = Eigen::Vector3<T>::Zero();
+          for (auto k : on) g += residual(k) * Eigen::Vector3<T>{hs[k].A, hs[k].B, hs[k].C};
+          y += lu.solve(g);
+        }
+        for (auto k : on) {
+          const T allowed = T{2} * tol + (plane_err ? T{8} * (*plane_err)[k] : T{0});
+          if (std::abs(residual(k)) > allowed) return false;
         }
         return true;
       };

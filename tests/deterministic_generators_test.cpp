@@ -25,11 +25,9 @@
 #include "rvegen/inputs/polyline_tube_oriented_registered.h"
 #include "rvegen/postprocess/voxel_grid.h"
 #include "rvegen/postprocess/voxel_writer.h"
+#include "rvegen/pipeline.h"
 #include "rvegen/registry/build.h"
-#include "rvegen/registry/register_direction_distributions.h"
-#include "rvegen/registry/register_distributions.h"
-#include "rvegen/registry/register_generators.h"
-#include "rvegen/registry/register_inputs.h"
+#include "rvegen/registry/registry_types.h"
 #include "rvegen/termination/number_of_inclusions.h"
 
 namespace {
@@ -512,10 +510,9 @@ void test_cancel_during_build() {
 } // namespace
 
 int main() {
-  rvegen::register_all_distributions<>();
-  rvegen::register_all_direction_distributions<>();
-  rvegen::register_all_generators<>();
-  rvegen::register_all_inputs<>();
+  // Every built-in type (compiled once in compiled mode, #188); the tests
+  // only look types up.
+  rvegen::register_all_types();
   test_registered();
   test_weave();
   test_tow_weave();

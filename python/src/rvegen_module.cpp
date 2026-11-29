@@ -42,6 +42,8 @@
 #include "rvegen/generators/grain_size_control.h"
 #include "rvegen/phase/phase_assignment.h"
 #include "rvegen/pipeline.h"
+#include "rvegen/registry/registry_types.h"
+#include "rvegen/version.h"
 #include "rvegen/postprocess/voxel_fractions.h"
 #include "rvegen/postprocess/voxel_grid.h"
 #include "rvegen/schema/schema_to_json.h"
