@@ -150,8 +150,10 @@ def test_default_backend_is_auto():
 def test_build_releases_gil():
     import threading
     import time
+    # Large enough to take a while: the periodic in-house build of 150
+    # seeds took 0.3 s before #175 and takes 0.03 s now; 1200 take ~0.8 s.
     gen = rvegen.VoronoiGenerator3d(
-        1.0, 1.0, 1.0, _seeds(150, (1.0, 1.0, 1.0), 3), periodic=True,
+        1.0, 1.0, 1.0, _seeds(1200, (1.0, 1.0, 1.0), 3), periodic=True,
         backend="in_house")
     ticks = []
     stop = threading.Event()
