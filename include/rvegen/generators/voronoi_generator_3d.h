@@ -36,7 +36,8 @@
 // 3000 on a sphere ~2.5 s, on a circle ~18 s). Seeds near, not on, such a
 // set (up to ~1e-6 of the box off) have many distinct vertices closer than
 // the selection margin: those cells take all triples, the cost before
-// #185 (64 seeds 1e-9 off a sphere ~0.25 s). The constructor rejects more
+// #185 (64 seeds 1e-9 off a sphere ~0.25 s, 300 ~2 min); use Voro++ for
+// such sets. The constructor rejects more
 // than voronoi_in_house_max_seeds(periodic) seeds (see there for timings)
 // unless it is told to allow the slow backend: switch to Voro++ for larger
 // N.
