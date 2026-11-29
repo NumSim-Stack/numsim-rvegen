@@ -37,6 +37,8 @@
 // set (up to ~1e-6 of the box off) have many distinct vertices closer than
 // the selection margin; those cells are the clipped polytope itself
 // (#191: 300 seeds 1e-9 off a sphere 89 s before, 0.03 s now; 3000 ~4 s).
+// So are the cells that miss a vertex because all its triples are nearly
+// singular (#195): their faces do not close, and they are too small.
 // The constructor rejects more
 // than voronoi_in_house_max_seeds(periodic) seeds (see there for timings)
 // unless it is told to allow the slow backend: switch to Voro++ for larger
@@ -173,6 +175,25 @@ void check_voronoi_volume_sum(
         ", tolerance " + std::to_string(voronoi_volume_sum_tol) +
         "); the tessellation is not trustworthy"};
   }
+}
+
+// True iff the face loops form one closed surface: every edge is used once in
+// each direction, and V - E + F = 2. A cell that misses a vertex fails it.
+[[nodiscard]] inline bool
+face_loops_closed(std::vector<std::vector<std::size_t>> const& faces) {
+  std::vector<std::pair<std::size_t, std::size_t>> edges;   // directed
+  for (auto const& f : faces)
+    for (std::size_t j = 0; j < f.size(); ++j)
+      edges.emplace_back(f[j], f[j + 1 < f.size() ? j + 1 : 0]);
+  if (edges.empty()) return false;
+  std::sort(edges.begin(), edges.end());
+  if (std::adjacent_find(edges.begin(), edges.end()) != edges.end()) return false;
+  std::size_t V = 1;   // every vertex of a closed surface starts an edge
+  for (std::size_t k = 1; k < edges.size(); ++k) V += edges[k].first != edges[k - 1].first;
+  for (auto const& [a, b] : edges)
+    if (a == b || !std::binary_search(edges.begin(), edges.end(), std::pair{b, a}))
+      return false;
+  return V + faces.size() == edges.size() / 2 + 2;
 }
 
 } // namespace detail
@@ -554,9 +575,10 @@ private:
     return build_bounded_cell(i);
   }
 
-  // The cell as the clipped polytope itself (#191), for a cell whose planes
-  // crowd near a point without meeting in one: seeds near, not on, a common
-  // sphere or circle. There the vertices are distinct but closer than the
+  // The cell as the clipped polytope itself, for a cell that misses a vertex
+  // of nearly singular triples (#195, see build_cell_from), and (#191) for
+  // one whose planes crowd near a point without meeting in one: seeds near,
+  // not on, a common sphere or circle. There the vertices are distinct but closer than the
   // selection margin, and finding them among triples of planes cost O(H^3)
   // per cell (300 seeds 1e-9 off a sphere: 2 min). The polytope was cut by
   // every plane that reaches the cell and satisfies each within tol, the
@@ -564,7 +586,7 @@ private:
   // merged (the triple path adds the error bound of its solves to tol; these
   // vertices are not solved from triples), and faces left with fewer than
   // three vertices are dropped.
-  [[nodiscard]] static std::unique_ptr<shape_base<T>>
+  [[nodiscard]] static std::unique_ptr<voronoi_cell<T>>
   cell_from_polytope(detail::clip_polytope<T> const& poly, T tol) {
     auto const& pv = poly.vertices();
     auto const& pf = poly.faces();
@@ -635,6 +657,16 @@ private:
   // roundoff; when they only come close (seeds near, not on, a sphere), the
   // cell is `polytope` itself (cell_from_polytope), or without one, built
   // from all triples at O(H^3).
+  //
+  // Triples of nearly coplanar normals (|det| < 1e-10) are not solved: their
+  // solution is worthless. With two close seeds on a circle, all triples of a
+  // vertex can be like that (two nearly parallel bisectors and planes along
+  // the axis), and the cell comes out without the vertex: open, up to 3e-5
+  // of the box too small (#195). A cell whose face loops do not close is
+  // therefore `polytope` too, when its loops do and its volume is another
+  // one (by more than 1e-11 of the box). An open cell of the same volume only
+  // has edges about the merge tolerance long (lattices jittered by 1e-13 to
+  // 1e-9); it is kept: gmsh_geo merges them anyway.
   [[nodiscard]] std::unique_ptr<shape_base<T>>
   build_cell_from(std::vector<half_space> const& hs,
                   seed_type const* centre = nullptr, T radius = T{0},
@@ -980,8 +1012,18 @@ private:
       g[0] = v[0]; g[1] = v[1]; g[2] = v[2];
       gte_verts.push_back(g);
     }
-    return std::make_unique<voronoi_cell<T>>(std::move(gte_verts),
-                                              std::move(faces));
+    const bool open = polytope && !detail::face_loops_closed(faces);
+    auto cell = std::make_unique<voronoi_cell<T>>(std::move(gte_verts),
+                                                  std::move(faces));
+    if (open) {   // #195
+      auto whole = cell_from_polytope(*polytope, tol);
+      const T same = std::max(T{1e-11}, T{64} * std::numeric_limits<T>::epsilon()) *
+                     _Lx * _Ly * _Lz;
+      if (std::abs(whole->volume() - cell->volume()) > same &&
+          detail::face_loops_closed(whole->faces()))
+        return whole;
+    }
+    return cell;
   }
 };
 

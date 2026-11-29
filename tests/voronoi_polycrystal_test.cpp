@@ -615,6 +615,65 @@ void test_seeds_hardly_off_a_sphere() {
   }
 }
 
+// #195: close seeds near a circle. All triples of some vertex are nearly
+// singular (|det| < 1e-10) and are not solved; the cell came out without the
+// vertex, up to 1e-5 of the box too small, and build() threw.
+void test_close_seeds_near_a_circle() {
+  struct set { unsigned n; bool periodic; double jitter; unsigned seed; };
+  for (auto const& c : {set{50, true, 1e-7, 2}, set{200, false, 1e-8, 35},
+                        set{200, true, 1e-8, 39}}) {
+    std::mt19937 eng{c.seed};
+    auto u = [&] { return static_cast<double>(eng()) / 4294967296.0; };   // the same everywhere
+    std::vector<std::array<double, 3>> s;
+    for (unsigned i = 0; i < c.n; ++i) {
+      const double ph = 6.283185307179586 * u();
+      const double x = 0.5 + 0.4 * std::cos(ph) + c.jitter * (2 * u() - 1);
+      const double y = 0.5 + 0.4 * std::sin(ph) + c.jitter * (2 * u() - 1);
+      s.push_back({x, y, 0.5 + c.jitter * (2 * u() - 1)});
+    }
+    rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, 1.0, s,
+                                             rvegen::voronoi_backend::in_house, c.periodic};
+    std::vector<std::unique_ptr<rvegen::shape_base<double>>> cells;
+    try {
+      cells = gen.build();
+    } catch (std::exception const& e) {
+      std::cout << e.what() << "\n";
+    }
+    REQUIRE(cells.size() == s.size());
+    double total = 0;
+    for (auto const& cell : cells) {
+      total += cell->volume();
+      auto const* v = dynamic_cast<rvegen::voronoi_cell<double> const*>(cell.get());
+      REQUIRE(v != nullptr && rvegen::detail::face_loops_closed(v->faces()));
+    }
+    REQUIRE(std::abs(total - 1.0) < 1e-12);
+#ifdef RVEGEN_WITH_VORO_PP
+    rvegen::voronoi_generator_3d<double> ref{1.0, 1.0, 1.0, s,
+                                             rvegen::voronoi_backend::voro_pp, c.periodic};
+    const auto expected = ref.build();
+    // Voro++ sums to 1 within 1e-9 only, for the last set.
+    for (std::size_t i = 0; i < cells.size() && i < expected.size(); ++i)
+      REQUIRE(std::abs(cells[i]->volume() - expected[i]->volume()) < 1e-8);
+#endif
+  }
+}
+
+void test_face_loops_closed() {
+  using loops = std::vector<std::vector<std::size_t>>;
+  using rvegen::detail::face_loops_closed;
+  const loops tet{{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {2, 0, 3}};
+  REQUIRE(face_loops_closed(tet));
+  REQUIRE(!face_loops_closed({}));
+  REQUIRE(!face_loops_closed({{0, 2, 1}, {0, 1, 3}, {1, 2, 3}}));              // a face missing
+  REQUIRE(!face_loops_closed({{0, 1, 2}, {0, 1, 3}, {1, 2, 3}, {2, 0, 3}}));   // one turned over
+  loops two = tet;   // two tetrahedra sharing vertex 0: every edge matched
+  for (auto f : tet) {
+    for (auto& k : f) k = k == 0 ? 0 : k + 3;
+    two.push_back(f);
+  }
+  REQUIRE(!face_loops_closed(two));
+}
+
 // #177: bounded cells are clipped out of the box by the nearest seeds
 // first, as periodic ones are (#175). 300 random seeds took 85 to 150 s
 // with every plane in the vertex enumeration; 2000 now take a fraction of
@@ -1036,6 +1095,8 @@ int main() {
   test_degenerate_seed_sets();
   test_clip_by_nearly_the_same_plane();
   test_seeds_hardly_off_a_sphere();
+  test_close_seeds_near_a_circle();
+  test_face_loops_closed();
   test_gmsh_clips_periodic_polygons();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();
