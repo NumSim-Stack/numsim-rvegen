@@ -13,6 +13,7 @@ licences.
 | Boost | headers, found at build time | Boost Software License 1.0 |
 | Voro++ | backend of `voronoi_generator_3d`: linked when the build finds an installed Voro++ or is configured with `RVEGEN_WITH_VORO_PP=ON` (pinned sources); part of the Python wheels | modified BSD (LBNL) |
 | pocketfft (C++ header), Max-Planck-Society, Martin Reinecke, Peter Bell | bundled in `include/rvegen/external/pocketfft`, header installed with rvegen; the FFT of the two-point statistics | BSD 3-Clause |
+| three.js r160 (`three.module.min.js`, `OrbitControls.js`), three.js authors | bundled in `external/three`, installed to `<datadir>/rvegen/three` and into the Python package; inlined into pages written with `"three_js": "embed"`, loaded from unpkg.com by the others | MIT |
 | numsim-core | headers, found at build time | see https://github.com/NumSim-Stack/numsim-core |
 
 gmsh is not linked or redistributed: rvegen only writes `.geo` files that
@@ -145,6 +146,32 @@ Enhancements, then you hereby grant the following license: a  non-exclusive,
 royalty-free perpetual license to install, use, modify, prepare derivative
 works, incorporate into other computer software, distribute, and sublicense
 such enhancements or derivative works thereof, in binary and source code form.
+```
+
+## three.js
+
+```
+The MIT License
+
+Copyright © 2010-2023 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ## pocketfft

@@ -118,6 +118,12 @@ target_include_directories(rvegen_lib INTERFACE
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/rvegen/external>
 )
+# Where the three.js viewer finds three.js for "three_js": "embed" (#132):
+# the vendored copy in the sources, then the installed one.
+target_compile_definitions(rvegen_lib INTERFACE
+    $<BUILD_INTERFACE:RVEGEN_THREE_JS_DIRS="${CMAKE_CURRENT_SOURCE_DIR}/external/three|${CMAKE_INSTALL_FULL_DATADIR}/rvegen/three">
+    $<INSTALL_INTERFACE:RVEGEN_THREE_JS_DIRS="${CMAKE_INSTALL_FULL_DATADIR}/rvegen/three">
+)
 target_link_libraries(rvegen_lib INTERFACE
     Eigen3::Eigen
     Boost::headers
@@ -799,6 +805,12 @@ install(TARGETS rvegen_lib
     EXPORT rvegenTargets
 )
 
+# three.js r160 for the offline viewer ("three_js": "embed").
+install(FILES external/three/three.module.min.js external/three/OrbitControls.js
+              external/three/LICENSE external/three/README.md
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/rvegen/three
+)
+
 # Licence texts: rvegen's own and those of the bundled GTE headers.
 install(FILES LICENSE THIRD_PARTY_NOTICES.md
     DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/rvegen
@@ -1212,6 +1224,17 @@ if(Python3_Interpreter_FOUND)
             --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples
             --work ${CMAKE_CURRENT_BINARY_DIR}/ensemble_cli_check)
   set_tests_properties(ensemble_cli_check PROPERTIES TIMEOUT 600 LABELS "cli")
+
+  # The three.js viewer in headless Chrome without network (#132): an
+  # embedded page renders, a cdn page says it needs the network. Skips
+  # itself when no browser is installed.
+  add_test(NAME three_js_page_check
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/three_js_page_check.py
+            --rvegen $<TARGET_FILE:rvegen>
+            --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples
+            --work ${CMAKE_CURRENT_BINARY_DIR}/three_js_page_check)
+  set_tests_properties(three_js_page_check PROPERTIES TIMEOUT 900 LABELS "cli")
 
   # Gallery smoke: render every example into a scratch directory. Needs
   # numpy + matplotlib; Inkscape / Chrome / gmsh are optional and skipped

@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""The three.js viewer in a real browser, without network (#132).
+
+Writes a mixed 3D RVE (spheres, boxes) and a fibre RVE (merged tube
+meshes) as three.js pages, opens them in headless Chrome/Chromium with
+every host name unresolvable, and checks:
+
+  * a page written with "three_js": "embed" renders: the page script marks
+    <body data-rvegen="rendered N"> with N > 0, and its screenshot is not
+    an empty scene (many colours, background well under 95 %);
+  * a page written with the default "cdn" says that it needs network
+    access instead of showing an empty scene (<body data-rvegen="no-three">).
+
+Exits 0 with a "skip" line when no browser is found.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+OFFLINE = "--host-resolver-rules=MAP * ~NOTFOUND"
+
+
+def find_browser(explicit: str | None) -> str | None:
+    if explicit:
+        return explicit if explicit != "none" else None
+    for name in ("google-chrome", "chromium", "chromium-browser", "chrome"):
+        if path := shutil.which(name):
+            return path
+    return None
+
+
+def chrome(browser: str, page: Path, *extra: str, timeout: int = 180) -> str:
+    with tempfile.TemporaryDirectory(prefix="rvegen-three-js-check-") as profile:
+        cmd = [browser, "--headless=new", "--no-first-run", "--hide-scrollbars",
+               f"--user-data-dir={profile}", OFFLINE,
+               "--enable-unsafe-swiftshader", "--use-angle=swiftshader",
+               "--window-size=800,600", "--virtual-time-budget=15000",
+               *extra, page.resolve().as_uri()]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if p.returncode != 0 and "--no-sandbox" not in extra:
+            # Containers without user namespaces need it.
+            return chrome(browser, page, *extra, "--no-sandbox", timeout=timeout)
+        return p.stdout
+
+
+def body_state(browser: str, page: Path) -> str:
+    dom = chrome(browser, page, "--dump-dom")
+    m = re.search(r'<body[^>]*data-rvegen="([^"]*)"', dom)
+    return m.group(1) if m else ""
+
+
+def blank_reason(png: Path) -> str | None:
+    try:
+        from PIL import Image
+    except ImportError:
+        return None  # the DOM check above still ran
+    with Image.open(png) as im:
+        rgb = im.convert("RGB")
+        colours = rgb.getcolors(rgb.size[0] * rgb.size[1]) or []
+    total = sum(n for n, _ in colours)
+    top = max((n for n, _ in colours), default=0)
+    if len(colours) < 1000:
+        return f"{len(colours)} distinct colours"
+    if total and top / total > 0.95:
+        return f"{100 * top / total:.1f} % one colour"
+    return None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--rvegen", required=True)
+    ap.add_argument("--examples", required=True, type=Path)
+    ap.add_argument("--browser")
+    ap.add_argument("--work", type=Path)
+    a = ap.parse_args()
+
+    browser = find_browser(a.browser)
+    if not browser:
+        print("three_js_page_check: skip (no headless Chrome/Chromium)")
+        return 0
+
+    work = a.work or Path(tempfile.mkdtemp(prefix="rvegen-three-js-"))
+    work.mkdir(parents=True, exist_ok=True)
+    errors: list[str] = []
+    for example in ("mixed_3d", "fibres_3d"):
+        config = json.loads((a.examples / f"{example}.json").read_text())
+        config["postprocess"] = [
+            {"type": "three_js", "output_path": f"{example}-embed.html", "three_js": "embed"},
+            {"type": "three_js", "output_path": f"{example}-cdn.html"},
+        ]
+        cfg = work / f"{example}.json"
+        cfg.write_text(json.dumps(config))
+        p = subprocess.run([a.rvegen, str(cfg)], cwd=work, capture_output=True, text=True,
+                           timeout=300)
+        if p.returncode != 0:
+            errors.append(f"{example}: rvegen failed: {p.stderr.strip()[-300:]}")
+            continue
+
+        embed = work / f"{example}-embed.html"
+        if "unpkg.com/three" in embed.read_text():
+            errors.append(f"{example}: the embedded page still loads three.js from unpkg.com")
+        state = body_state(browser, embed)
+        m = re.fullmatch(r"rendered (\d+)", state)
+        if not m or int(m.group(1)) == 0:
+            errors.append(f"{example}: the embedded page did not render offline (state '{state}')")
+        png = work / f"{example}-embed.png"
+        chrome(browser, embed, f"--screenshot={png}")
+        if not png.is_file():
+            errors.append(f"{example}: no screenshot")
+        elif reason := blank_reason(png):
+            errors.append(f"{example}: the embedded page's screenshot is an empty scene ({reason})")
+
+        state = body_state(browser, work / f"{example}-cdn.html")
+        if state != "no-three":
+            errors.append(f"{example}: offline, the cdn page does not say it needs the network "
+                          f"(state '{state}')")
+        print(f"three_js_page_check: {example} checked")
+
+    for e in errors:
+        print("FAIL:", e)
+    if not errors:
+        print("three_js_page_check: OK")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
