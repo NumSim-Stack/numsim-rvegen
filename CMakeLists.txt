@@ -534,6 +534,15 @@ add_test(NAME generation_report_test COMMAND rvegen_generation_report_test)
 set_tests_properties(generation_report_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+# Ellipse against ellipse (#172): parallel and equal ellipses, the affine
+# test against a search along the outlines, aligned ellipses through the
+# pipeline.
+add_executable(rvegen_ellipse_pairs_test tests/ellipse_pairs_test.cpp)
+target_link_libraries(rvegen_ellipse_pairs_test PRIVATE rvegen_lib)
+add_test(NAME ellipse_pairs_test COMMAND rvegen_ellipse_pairs_test)
+set_tests_properties(ellipse_pairs_test PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
 # Dense periodic packings (#112): equal discs to 0.65 and equal spheres to
 # 0.55 without overlap or crystal order, drawn sizes kept, gaps kept,
 # seeded runs repeat, targets beyond reach reported.
