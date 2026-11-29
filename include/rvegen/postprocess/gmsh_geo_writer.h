@@ -4,10 +4,12 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <exception>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <numbers>
+#include <numeric>
 #include <set>
 #include <ostream>
 #include <sstream>
@@ -115,8 +117,9 @@ namespace rvegen {
 // a high wall are created as translates of those on the low wall, which
 // makes the two partitions identical; each boundary face (curve) on a low
 // wall is then tied to its translate with `Periodic Surface` (`Curve`).
-// The tolerance is 1e-5 of the longest box edge, also for a thin box: a
-// box thinner than about 1e-3 of its length is visibly changed by it.
+// The tolerance is 1e-5 of the longest box edge (2e-5, 5e-6 or 4e-5, tried in
+// this order, for a periodic tessellation that does not close at 1e-5), also
+// for a thin box: a box thinner than about 1e-3 of its length is visibly changed by it.
 // Cells that are not a periodic tessellation of the box are rejected.
 // Coordinates are written box-relative with Mesh.ScalingFactor = L like
 // the inclusion path (see step 0), so the merge tolerance and gmsh's own
@@ -506,7 +509,6 @@ private:
   // cost of fragmenting N polyhedra and keeps explicit, stable tags.
   struct topology {
     std::vector<std::array<value_type, 3>> points;
-    std::map<std::array<long long, 3>, std::size_t> grid;  // quantised point -> id
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> line_id;
     std::map<std::pair<std::size_t, std::size_t>, int> line_uses;
     value_type tol{0};
@@ -520,18 +522,23 @@ private:
     std::vector<unsigned> shifted;
     std::map<std::pair<std::size_t, unsigned>, std::size_t> image;
 
-    std::size_t point(std::array<value_type, 3> const& p) {
-      if (!periodic) return merged(p);
+    // The low-wall point that p derives from and the axes it is shifted along.
+    [[nodiscard]] std::pair<std::array<value_type, 3>, unsigned>
+    low_wall(std::array<value_type, 3> p) const {
       unsigned mask = 0;
-      auto q = p;
-      for (int a = 0; a < 3; ++a) {
+      for (int a = 0; a < 3 && periodic; ++a) {
         if (extent[a] > value_type{0} && p[a] == extent[a]) {
           mask |= 1u << a;
-          q[a] = value_type{0};
+          p[a] = value_type{0};
         }
       }
+      return {p, mask};
+    }
+    // The id of raw point n, shifted along the axes of `mask`.
+    std::size_t point(std::size_t n, unsigned mask) {
+      if (!periodic) return merged(n);
       const std::size_t before = points.size();
-      const std::size_t base = merged(q);
+      const std::size_t base = merged(n);
       if (points.size() != before) {
         canonical.push_back(base);
         shifted.push_back(0u);
@@ -542,7 +549,7 @@ private:
         auto r = points[base - 1];
         for (int a = 0; a < 3; ++a)
           if (mask & (1u << a)) r[a] = extent[a];
-        points.push_back(r);   // not in `grid`: found through its base only
+        points.push_back(r);   // found through its base only
         canonical.push_back(base);
         shifted.push_back(mask);
         it->second = points.size();
@@ -556,23 +563,62 @@ private:
       return it == image.end() ? 0 : it->second;
     }
 
-    std::size_t merged(std::array<value_type, 3> const& p) {
-      std::array<long long, 3> k{};
-      for (int a = 0; a < 3; ++a) k[a] = std::llround(p[a] / tol);
-      for (long long dx = -1; dx <= 1; ++dx)
-        for (long long dy = -1; dy <= 1; ++dy)
-          for (long long dz = -1; dz <= 1; ++dz) {
-            auto it = grid.find({k[0] + dx, k[1] + dy, k[2] + dz});
-            if (it == grid.end()) continue;
-            auto const& q = points[it->second - 1];
-            if (std::abs(q[0] - p[0]) <= tol && std::abs(q[1] - p[1]) <= tol &&
-                std::abs(q[2] - p[2]) <= tol) {
-              return it->second;
+    // Points closer than tol (in every coordinate) are one point, and so are
+    // chains of them: the merge does not depend on the order in which the
+    // cells list their vertices, so the copies of one vertex, which differ
+    // by roundoff, always end up in the same point (#197: with three
+    // vertices about tol apart, two cells could merge one of them into
+    // different points). Collect every point with add(), then group().
+    std::vector<std::array<value_type, 3>> raw;
+    std::vector<std::size_t> root;                  // union-find over raw
+    std::vector<std::size_t> id_of;                 // group root -> point id, 0: none yet
+    std::size_t find_root(std::size_t a) {
+      while (root[a] != a) a = root[a] = root[root[a]];
+      return a;
+    }
+    std::size_t add(std::array<value_type, 3> const& p) {
+      raw.push_back(p);
+      return raw.size() - 1;
+    }
+    void group() {
+      root.resize(raw.size());
+      std::iota(root.begin(), root.end(), std::size_t{0});
+      id_of.assign(raw.size(), 0);
+      // Cells of size tol: points within tol are in neighbouring cells. Only
+      // the points that are not exact copies of one already there are kept.
+      std::map<std::array<long long, 3>, std::vector<std::size_t>> cells;
+      for (std::size_t n = 0; n < raw.size(); ++n) {
+        auto const& p = raw[n];
+        std::array<long long, 3> k{};
+        for (std::size_t a = 0; a < 3; ++a) k[a] = std::llround(p[a] / tol);
+        bool copy = false;
+        for (long long dx = -1; dx <= 1; ++dx)
+          for (long long dy = -1; dy <= 1; ++dy)
+            for (long long dz = -1; dz <= 1; ++dz) {
+              auto const it = cells.find({k[0] + dx, k[1] + dy, k[2] + dz});
+              if (it == cells.end()) continue;
+              for (auto m : it->second) {
+                auto const& q = raw[m];
+                if (!(std::abs(q[0] - p[0]) <= tol && std::abs(q[1] - p[1]) <= tol &&
+                      std::abs(q[2] - p[2]) <= tol))
+                  continue;
+                copy = copy || q == p;
+                // The first point of a group is its root and stands for it.
+                const auto a = find_root(m), b = find_root(n);
+                root[std::max(a, b)] = std::min(a, b);
+              }
             }
-          }
-      points.push_back(p);
-      grid[k] = points.size();
-      return points.size();
+        if (!copy) cells[k].push_back(n);
+      }
+    }
+    // The point id of raw point n.
+    std::size_t merged(std::size_t n) {
+      const auto r = find_root(n);
+      if (id_of[r] == 0) {
+        points.push_back(raw[r]);
+        id_of[r] = points.size();
+      }
+      return id_of[r];
     }
     // Signed line id for traversal a -> b (negative when reversed).
     long long line(std::size_t a, std::size_t b) {
@@ -733,9 +779,37 @@ private:
     return faces;
   }
 
+  // A sliver about tol wide next to a wall can merge differently on that wall
+  // and on the opposite one (#197: one of 1000 sets of 300 random grains).
+  // A periodic tessellation that does not close is tried again with other
+  // tolerances, under the same checks; if none fits, the error of the first
+  // one is reported.
   void write_tessellation(std::ostream& out, shape_vector const& shapes,
                           domain<value_type> const& box,
                           bool is_3d) const {
+    if (!_periodic) {
+      write_tessellation(out, shapes, box, is_3d, value_type{1e-5});
+      return;
+    }
+    std::ostringstream text;
+    std::exception_ptr first;
+    for (const value_type rel : {value_type{1e-5}, value_type{2e-5}, value_type{5e-6},
+                                 value_type{4e-5}}) {
+      try {
+        text.str({});
+        write_tessellation(text, shapes, box, is_3d, rel);
+        out << text.str();
+        return;
+      } catch (std::runtime_error const&) {
+        if (!first) first = std::current_exception();
+      }
+    }
+    std::rethrow_exception(first);
+  }
+
+  void write_tessellation(std::ostream& out, shape_vector const& shapes,
+                          domain<value_type> const& box, bool is_3d,
+                          value_type relative_tol) const {
     for (std::size_t i = 0; i < shapes.size(); ++i) {
       const bool ok =
           is_3d ? dynamic_cast<voronoi_cell<value_type> const*>(shapes[i].get()) != nullptr
@@ -758,7 +832,7 @@ private:
     // the merge radius is well above that; nearly degenerate Voronoi
     // vertices (jittered lattices) collapse onto one point instead.
     const value_type L = std::max({box[0], box[1], box[2]});
-    topo.tol = value_type{1e-5} * L;
+    topo.tol = relative_tol * L;
 
     // The pieces to emit, each a list of faces (2D: one ring), and the
     // grain each belongs to. Without periodicity a piece is a shape and
@@ -830,10 +904,20 @@ private:
 
     // Per piece: list of faces as vertex-id rings (2D: one ring per cell).
     std::vector<std::vector<std::vector<std::size_t>>> cells(pieces.size());
+    std::vector<std::pair<std::size_t, unsigned>> corners;   // raw point, shift
+    for (auto const& piece : pieces)
+      for (auto const& face : piece)
+        for (auto const& v : face) {
+          const auto [low, mask] = topo.low_wall(v);
+          corners.emplace_back(topo.add(low), mask);
+        }
+    topo.group();
+    std::size_t corner = 0;
     for (std::size_t i = 0; i < pieces.size(); ++i) {
       for (auto const& face : pieces[i]) {
         std::vector<std::size_t> ring;
-        for (auto const& v : face) ring.push_back(topo.point(v));
+        for (std::size_t k = 0; k < face.size(); ++k, ++corner)
+          ring.push_back(topo.point(corners[corner].first, corners[corner].second));
         ring = clean_ring(std::move(ring));
         if (ring.size() >= 3) {
           cells[i].push_back(std::move(ring));

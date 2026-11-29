@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <string>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -1019,6 +1020,47 @@ void test_voxel_ids_grains_wraps_and_plain_shapes() {
   REQUIRE(grid[8] == 7 && grid[9] == 8 && grid[10] == 5 && grid[11] == 0);
 }
 
+// #197: in some random periodic polycrystals (0.6 % at 300 grains, 4 % at
+// 2000), vertices are about the merge tolerance of gmsh_geo apart. Neighbouring cells, or opposite walls
+// (seed 8), merged them differently and the writer refused the set.
+void test_periodic_gmsh_geo_of_random_sets() {
+  struct set { std::size_t n; unsigned seed; bool voro_pp; };
+  std::vector<set> sets{{300, 8, false}, {300, 155, false}};
+#ifdef RVEGEN_WITH_VORO_PP
+  for (const unsigned seed : {8u, 33u}) sets.push_back({300, seed, true});
+  for (const unsigned seed : {1u, 32u}) sets.push_back({1000, seed, true});
+  for (const unsigned seed : {9u, 26u}) sets.push_back({2000, seed, true});
+#endif
+  for (auto const& c : sets) {
+    std::mt19937_64 eng{c.seed};   // the seeds of "n_seeds", "seed"
+    std::vector<std::array<double, 3>> s(c.n);
+    for (auto& p : s)
+      for (auto& x : p) x = static_cast<double>(eng() >> 11) * 0x1.0p-53;
+    rvegen::voronoi_generator_3d<double> gen{
+        1.0, 1.0, 1.0, s,
+        c.voro_pp ? rvegen::voronoi_backend::voro_pp : rvegen::voronoi_backend::in_house, true};
+    const auto shapes = rvegen::voronoi_to_shapes(gen);
+    std::ostringstream out;
+    std::string error;
+    try {
+      rvegen::gmsh_geo_writer<double>{"", true}.write(out, shapes, {1.0, 1.0, 1.0});
+    } catch (std::exception const& e) {
+      error = e.what();
+    }
+    if (!error.empty())
+      std::cout << c.n << " grains, seed " << c.seed << ": " << error << "\n";
+    REQUIRE(error.empty());
+    const std::string text = out.str();
+    REQUIRE(text.find("Periodic Surface") != std::string::npos);
+    // Every grain is there.
+    std::size_t grains = 0;
+    for (std::size_t at = 0; (at = text.find("Physical Volume(\"grain_", at)) != std::string::npos;
+         ++at)
+      ++grains;
+    REQUIRE(grains == c.n);
+  }
+}
+
 } // namespace
 
 int main() {
@@ -1037,6 +1079,7 @@ int main() {
   test_clip_by_nearly_the_same_plane();
   test_seeds_hardly_off_a_sphere();
   test_gmsh_clips_periodic_polygons();
+  test_periodic_gmsh_geo_of_random_sets();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();
   test_periodic_close_pairs();
