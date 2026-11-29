@@ -47,9 +47,11 @@ Termination target: the achieved fill must reach what the config asks for.
                         must lie in [max(t - 0.02, 0.9 t), 1.3 t + 0.01]
                         for target t (the voxel estimate and the last shape
                         placed account for the slack)
-  number_of_inclusions  the CLI's shape count must equal the target; skipped
-                        for the periodic generator, whose count includes
-                        wrap-around copies
+  number_of_inclusions  the CLI's shape count must equal the target; for
+                        the periodic generator, whose count includes
+                        wrap-around copies, the number of inclusions in a
+                        run_summary of the same config (seed fixed) must
+                        equal it, and its shape count the CLI's
 
 N is the shape count the CLI reports. The checks rely on the exit status
 only (no "PASS" line matching), so any failure or crash fails the test.
@@ -636,6 +638,19 @@ def measured_fraction(rvegen, config, config_dir, work, domain):
     return sum(1 for v in vals if v > 0) / len(vals)
 
 
+def run_summary(rvegen, config, config_dir, work):
+    """The run_summary report of the config, run again with only that writer."""
+    derived = dict(config)
+    derived["postprocess"] = [{"type": "run_summary", "output_path": "count_check.json"}]
+    path = work / "count_check.json.in"
+    path.write_text(json.dumps(derived))
+    r = subprocess.run([rvegen, str(path), "--input-dir", str(config_dir)], cwd=work,
+                       capture_output=True, text=True, timeout=900)
+    if r.returncode != 0:
+        fail(f"count check run exited {r.returncode}\n{r.stdout}{r.stderr}")
+    return json.loads((work / "count_check.json").read_text())
+
+
 def check_target(rvegen, config, config_dir, nshapes, work, domain):
     """The RVE must reach the termination target the config asks for."""
     term = config.get("termination", {})
@@ -648,8 +663,18 @@ def check_target(rvegen, config, config_dir, nshapes, work, domain):
             fail(f"volume fraction {got:.4f} not within [{lo:.4f}, {hi:.4f}] "
                  f"of the target {target} (RVE under- or over-filled)")
         return f"volume fraction {got:.4f} for target {target}"
-    if kind == "number_of_inclusions" and config.get("generator", {}).get("type") != "periodic":
+    if kind == "number_of_inclusions":
         target = int(term["target"])
+        if config.get("generator", {}).get("type") == "periodic":
+            summary = run_summary(rvegen, config, config_dir, work)
+            got = int(summary["n_inclusions"])
+            if int(summary["n_shapes"]) != nshapes:
+                fail(f"count check run gave {summary['n_shapes']} shapes, "
+                     f"the example run {nshapes}")
+            if got != target:
+                fail(f"{got} inclusions placed (with {nshapes} shapes counting "
+                     f"the copies), target is {target}")
+            return f"{got} inclusions ({nshapes} shapes with copies) for target {target}"
         if nshapes != target:
             fail(f"{nshapes} shapes generated, target is {target}")
         return f"{nshapes} inclusions for target {target}"

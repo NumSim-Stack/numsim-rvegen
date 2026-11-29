@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -299,6 +300,14 @@ boundary_clear(shape_base<T> const& shape,
   return true;
 }
 
+namespace testing {
+// For differential tests of the broad phase: when set, a candidate is
+// compared with every accepted shape instead of with the grid's
+// candidates. The placed shapes must be the same either way. Read when a
+// generator starts a run; not for production use (quadratic).
+inline std::atomic<bool> exhaustive_neighbour_search{false};
+} // namespace testing
+
 // The accepted shapes as the placement loop sees them: their boxes in a
 // grid and, when a relative gap is set, their sizes. Index i is
 // accepted[i] of the generator.
@@ -307,7 +316,9 @@ class gap_neighbourhood {
 public:
   using shape_vector = std::vector<std::unique_ptr<shape_base<T>>>;
 
-  explicit gap_neighbourhood(placement_gap<T> const& gap) : _gap{gap} {}
+  explicit gap_neighbourhood(placement_gap<T> const& gap)
+      : _gap{gap},
+        _exhaustive{testing::exhaustive_neighbour_search.load(std::memory_order_relaxed)} {}
 
   // True when `shape` overlaps an accepted shape or is closer to one than
   // the required gap. Without a gap this is the plain two-stage collision
@@ -317,6 +328,14 @@ public:
     auto const& bb = *shape.bounding_box();
     auto const bound = collision_dispatcher<T>::instance().bind_lhs(shape);
     const T reach = _gap.reach(size);
+    if (_exhaustive) {
+      for (std::size_t i = 0; i < _count; ++i) {
+        if (reach > T{0} ? bound(shape, *accepted[i], _gap.between(size, _sizes[i]))
+                         : bound(shape, *accepted[i]))
+          return true;
+      }
+      return false;
+    }
     if (!(reach > T{0})) {
       return _grid.any_overlap(bb, [&](std::size_t i) {
         return bound(shape, *accepted[i]);
@@ -336,6 +355,7 @@ public:
   // Call for every shape appended to `accepted`, in the same order.
   void insert(shape_base<T> const& shape, T size) {
     _grid.insert(*shape.bounding_box());
+    ++_count;
     if (_gap.between_shapes()) _sizes.push_back(size);
   }
 
@@ -343,6 +363,8 @@ private:
   placement_gap<T> _gap;
   aabb_grid<T> _grid;
   std::vector<T> _sizes;
+  std::size_t _count{0};
+  bool _exhaustive{false};
 };
 
 } // namespace rvegen

@@ -182,6 +182,37 @@ void test_voronoi_cell_volume_centroid() {
   REQUIRE(std::abs(m2[2] - 1.0) < 1e-12);
 }
 
+// A face that starts with two edges of 1e-10, one end 3e-11 off its
+// plane: Voro++ gives such faces for nearly regular seed lattices (#131).
+// A normal from that first vertex triple tilts by about 0.3 rad and lets a
+// point 0.05 above the cube pass as inside; the face plane must come from
+// all of its edges.
+void test_voronoi_cell_face_with_tiny_edges() {
+  using V = gte::Vector<3, double>;
+  auto mk = [](double x, double y, double z) {
+    V v; v[0] = x; v[1] = y; v[2] = z; return v;
+  };
+  // The unit cube; its corner (1, 1, 1) has two neighbours 1e-10 away
+  // along the top face's edges, one of them lifted by 3e-11.
+  std::vector<V> verts{mk(0, 0, 0), mk(1, 0, 0), mk(1, 1, 0), mk(0, 1, 0),
+                       mk(0, 0, 1), mk(1, 0, 1), mk(1, 1, 1), mk(0, 1, 1),
+                       mk(1, 1 - 1e-10, 1 + 3e-11), mk(1 - 1e-10, 1, 1)};
+  std::vector<std::vector<std::size_t>> faces{
+      {8, 6, 9, 7, 4, 5},   // top, starting at the tiny edges
+      {0, 3, 2, 1},         // bottom
+      {1, 2, 6, 8, 5},      // x = 1
+      {2, 3, 7, 9, 6},      // y = 1
+      {0, 4, 7, 3},         // x = 0
+      {0, 1, 5, 4}};        // y = 0
+  rvegen::voronoi_cell<double> c{verts, faces};
+  REQUIRE(std::abs(c.volume() - 1.0) < 1e-9);
+  REQUIRE(c.is_inside({0.5, 0.5, 0.99}));
+  REQUIRE(c.is_inside({0.9, 0.9, 0.999}));
+  REQUIRE(!c.is_inside({0.5, 0.05, 1.05}));
+  REQUIRE(!c.is_inside({0.5, 0.9, 1.01}));
+  REQUIRE(!c.is_inside({0.1, 0.1, 1.001}));
+}
+
 } // namespace
 
 // Review follow-up (#93): tolerance scales with the SHORTEST edge, and
@@ -293,6 +324,7 @@ int main() {
   test_empty_polygon_bounding_box_and_expansion();
   test_polygon_is_inside_scale_relative();
   test_voronoi_cell_volume_centroid();
+  test_voronoi_cell_face_with_tiny_edges();
   test_thin_slab_and_jittered_lattice();
   test_gmsh_skips_empty_polygon();
   test_max_expansion_encloses_asymmetric_shapes();

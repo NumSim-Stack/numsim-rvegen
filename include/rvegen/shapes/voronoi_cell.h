@@ -75,6 +75,10 @@ public:
 
   voronoi_cell() = default;
 
+  // Each face lists its vertices in cyclic order around the face (either
+  // direction; the constructor makes them outward). An unordered or
+  // self-crossing list gives a wrong or vanishing face normal, and a face
+  // whose normal vanishes is dropped. Both backends deliver cyclic faces.
   voronoi_cell(std::vector<vector_type> vertices,
                std::vector<face_type> faces)
       : _vertices{std::move(vertices)}, _faces{std::move(faces)} {
@@ -210,7 +214,7 @@ public:
 private:
   struct face_plane {
     vector_type normal;
-    T offset;   // normal · v[0] for any face vertex v[0]
+    T offset;   // normal · (mean of the face vertices)
   };
 
   // Builds outward-pointing normals for every face. The face polygon
@@ -219,22 +223,20 @@ private:
   // itself is the mean of all vertices — fine for the convex-cell
   // case here.
   //
-  // If the first three face vertices happen to be collinear, the
-  // (b-a) × (c-a) cross product is zero. We walk the rest of the
-  // face polygon to find a non-degenerate triple before giving up.
-  // A face whose vertices are entirely collinear (i.e. degenerate to
-  // a line) is silently dropped — emitting it would assign a zero
-  // normal, which would always evaluate as inside in `is_inside`.
+  // The normal is Newell's: the sum of the cross products of consecutive
+  // vertices (taken relative to the face's first vertex), which is twice
+  // the area vector of the polygon. It uses every edge, so faces with very
+  // short edges next to long ones (Voro++ gives such faces for nearly
+  // regular seed lattices, edges of 1e-10 on cells of 0.25) still get the
+  // plane of the long edges. A normal from one vertex triple took its
+  // direction from two of those short edges, i.e. from rounding noise, and
+  // let points well outside the cell pass as inside (#131).
   //
-  // Scale-invariant collinearity test: |e1 × e2| = |e1| · |e2| ·
-  // sin(angle), so dividing the cross magnitude by |e1| · |e2|
-  // gives sin(angle) — a dimensionless number in [0, 1] that does
-  // not depend on the size of the input vertices. The threshold
-  // `epsilon * 1024` is then a sin-of-angle tolerance: any angle
-  // smaller than ~1e-13 rad (for double) is treated as collinear.
-  // The previous absolute threshold worked for unit-scale inputs but
-  // would silently accept near-collinear triples at micrometre
-  // scale or reject genuine triples at kilometre scale.
+  // A face whose area is negligible against its perimeter squared is
+  // collinear (a line) and silently dropped — emitting it would assign a
+  // zero normal, which would always evaluate as inside in `is_inside`.
+  // The ratio is dimensionless, so the test does not depend on the scale
+  // of the input.
   void rebuild_face_planes() {
     _centroid = vector_type::Zero();
     if (_vertices.empty()) return;
@@ -252,37 +254,32 @@ private:
       auto& face = _faces[fidx];
       if (face.size() < 3) continue;
       const auto& a = _vertices[face[0]];
-      vector_type n;
-      T mag = T{0};
-      bool found = false;
-      // Walk pairs (i, i+1) starting from i=1 looking for a
-      // non-collinear triple.
-      for (std::size_t i = 1; i + 1 < face.size(); ++i) {
-        const auto& b = _vertices[face[i]];
-        const auto& c = _vertices[face[i + 1]];
-        const vector_type e1 = b - a;
-        const vector_type e2 = c - a;
-        n[0] = e1[1] * e2[2] - e1[2] * e2[1];
-        n[1] = e1[2] * e2[0] - e1[0] * e2[2];
-        n[2] = e1[0] * e2[1] - e1[1] * e2[0];
-        mag = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-        const T e1_mag = std::sqrt(gte::Dot(e1, e1));
-        const T e2_mag = std::sqrt(gte::Dot(e2, e2));
-        const T denom = e1_mag * e2_mag;
-        if (denom > T{0} && mag / denom > sin_eps) {
-          found = true;
-          break;
-        }
+      vector_type n = vector_type::Zero();
+      T perimeter = T{0};
+      for (std::size_t i = 0; i < face.size(); ++i) {
+        const vector_type e1 = _vertices[face[i]] - a;
+        const vector_type e2 = _vertices[face[(i + 1) % face.size()]] - a;
+        n[0] += e1[1] * e2[2] - e1[2] * e2[1];
+        n[1] += e1[2] * e2[0] - e1[0] * e2[2];
+        n[2] += e1[0] * e2[1] - e1[1] * e2[0];
+        const vector_type edge = e2 - e1;
+        perimeter += std::sqrt(gte::Dot(edge, edge));
       }
-      if (!found) continue;   // entirely collinear face — drop
+      const T mag = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+      if (!(mag > sin_eps * perimeter * perimeter)) continue;  // collinear
       n /= mag;
+      // The plane passes through the mean of the face's vertices, so the
+      // rounding of one vertex does not decide where it lies.
+      vector_type mean = vector_type::Zero();
+      for (auto idx : face) mean += _vertices[idx];
+      mean /= static_cast<T>(face.size());
       // Flip outward if the centroid is on the positive side. When we
       // flip, the stored face vertex list must also be reversed so the
       // winding matches the outward normal — otherwise downstream
       // mesh emission (`to_mesh(voronoi_cell)`) honours the raw
       // winding and emits inward-facing triangles for those faces,
       // even though `is_inside` would still be correct.
-      const T offset0 = n[0] * a[0] + n[1] * a[1] + n[2] * a[2];
+      const T offset0 = n[0] * mean[0] + n[1] * mean[1] + n[2] * mean[2];
       const T centroid_side = n[0] * _centroid[0] + n[1] * _centroid[1] +
                                n[2] * _centroid[2] - offset0;
       if (centroid_side > T{0}) {

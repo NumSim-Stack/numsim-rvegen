@@ -838,6 +838,19 @@ matplotlib are available, and one checks that the type list above matches the
 registries. CI additionally builds Debug with AddressSanitizer and UBSan, and
 builds with Clang.
 
+Property tests (`ctest -L property`) check properties instead of fixed
+answers:
+- the broad phase against a brute-force loop
+- every collision pair against point sampling with each shape's own
+  `is_inside`
+- the mesh readers under a mutation fuzzer
+- Voronoi point location (every point in exactly one cell, both backends)
+
+Their iteration counts are sized for CI. `RVEGEN_TEST_SCALE=10 ctest -L
+property` runs ten times as many. `-DRVEGEN_BUILD_FUZZERS=ON` (Clang) also
+builds `rvegen_mesh_reader_fuzzer`, a libFuzzer target for the mesh readers;
+`rvegen_mesh_fuzz_test --write-seeds DIR` writes a starting corpus.
+
 ### Performance
 
 [`docs/performance.md`](docs/performance.md) has reference timings (10^5
