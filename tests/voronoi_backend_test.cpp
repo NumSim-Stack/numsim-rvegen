@@ -185,10 +185,9 @@ void test_voro_pp_fatal_error_throws() {
 #endif
 
 // The in-house seed limit (#123): the message names both ways out, and
-// allow_slow_backend lifts it (constructing is enough; building 301 bounded
-// seeds takes over a minute).
+// allow_slow_backend lifts it (constructing is enough).
 void test_in_house_limit_can_be_lifted() {
-  const auto bounded = make_seeds(301, 1.0, 3);
+  const auto bounded = make_seeds(3001, 1.0, 3);
   std::string message;
   try {
     rvegen::voronoi_generator_3d<double> g{
@@ -196,7 +195,7 @@ void test_in_house_limit_can_be_lifted() {
   } catch (std::invalid_argument const& e) {
     message = e.what();
   }
-  REQUIRE(message.find("limit of 300 (bounded)") != std::string::npos);
+  REQUIRE(message.find("limit of 3000 (bounded)") != std::string::npos);
   REQUIRE(message.find("allow_slow_backend") != std::string::npos);
   REQUIRE(message.find(rvegen::voro_pp_available()
                            ? "this build has it"
@@ -204,12 +203,12 @@ void test_in_house_limit_can_be_lifted() {
   const rvegen::voronoi_generator_3d<double> lifted{
       1.0, 1.0, 1.0, bounded, rvegen::voronoi_backend::in_house, false, {},
       true};
-  REQUIRE(lifted.seed_count() == 301);
+  REQUIRE(lifted.seed_count() == 3001);
   // At the limit nothing is refused, with or without the flag.
   const rvegen::voronoi_generator_3d<double> at_limit{
-      1.0, 1.0, 1.0, make_seeds(300, 1.0, 3),
+      1.0, 1.0, 1.0, make_seeds(3000, 1.0, 3),
       rvegen::voronoi_backend::in_house};
-  REQUIRE(at_limit.seed_count() == 300);
+  REQUIRE(at_limit.seed_count() == 3000);
 }
 
 void test_default_backend_is_in_house() {

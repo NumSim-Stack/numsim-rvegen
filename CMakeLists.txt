@@ -975,7 +975,7 @@ rvegen_cli_msg_test(deterministic_ignored_keys deterministic_ignored_keys.json
 # with both ways out, the override is not combined with the grain-size fit,
 # and a run says which backend tessellated.
 rvegen_cli_msg_test(voronoi_3d_in_house_limit voronoi_3d_in_house_limit.json
-  "1000 seeds exceed the limit of 300 .bounded. for the in-house backend.*RVEGEN_WITH_VORO_PP|1000 seeds exceed the limit of 300 .bounded. for the in-house backend.*this build has it")
+  "5000 seeds exceed the limit of 3000 .bounded. for the in-house backend.*RVEGEN_WITH_VORO_PP|5000 seeds exceed the limit of 3000 .bounded. for the in-house backend.*this build has it")
 rvegen_cli_msg_test(voronoi_3d_allow_slow_grain_size voronoi_3d_allow_slow_grain_size.json
   "'allow_slow_backend' is not available with 'grain_diameter_mean'")
 rvegen_cli_msg_test(voronoi_3d_backend_note voronoi_3d_backend_note.json

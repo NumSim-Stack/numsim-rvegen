@@ -706,14 +706,14 @@ void test_paths_and_verbose_lines() {
                                    ? "rvegen: voronoi_3d: tessellated with Voro++"
                                    : "this build has no Voro++"));
   }
-  // allow_slow_backend reaches the generator from the config (#123): 301
+  // allow_slow_backend reaches the generator from the config (#123): 3001
   // bounded seeds are refused without it and tessellated with it (stopped
-  // here after a few cells; the whole build takes over a minute).
+  // here after a few cells).
   {
     auto run = [](bool allow) {
       auto cfg = json::parse(R"({
         "domain_box": [1.0, 1.0, 1.0],
-        "generator": {"type": "voronoi_3d", "n_seeds": 301,
+        "generator": {"type": "voronoi_3d", "n_seeds": 3001,
                       "backend": "in_house"},
         "postprocess": []
       })");
@@ -730,7 +730,7 @@ void test_paths_and_verbose_lines() {
       }
       return std::string{"finished"};
     };
-    REQUIRE(run(false).find("301 seeds exceed the limit of 300") !=
+    REQUIRE(run(false).find("3001 seeds exceed the limit of 3000") !=
             std::string::npos);
     REQUIRE(run(true) == "cancelled");
   }
