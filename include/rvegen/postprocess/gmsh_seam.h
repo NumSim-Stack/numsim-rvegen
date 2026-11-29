@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -80,6 +81,7 @@ template <typename T>
   };
   // Where the outline crosses each cut line: A cos t + B sin t = d.
   std::vector<std::array<T, 2>> crossings;
+  std::vector<T> at;   // their parameters, in [0, 2 pi)
   for (auto const& c : cs) {
     if (c.axis > 1) continue;
     const T A = c.axis == 0 ? rx * ca : rx * sa;
@@ -87,10 +89,31 @@ template <typename T>
     const T rho = std::hypot(A, B);
     if (!(std::abs(c.offset) < rho)) continue;
     const T base = std::atan2(B, A), half = std::acos(c.offset / rho);
-    crossings.push_back(point(base + half));
-    crossings.push_back(point(base - half));
+    for (T t : {base + half, base - half}) {
+      crossings.push_back(point(t));
+      const T two_pi = T{2} * std::numbers::pi_v<T>;
+      at.push_back(t - two_pi * std::floor(t / two_pi));
+    }
   }
   if (crossings.empty()) return T{0};
+  // A default seam vertex halfway along its piece of the outline (between
+  // the crossings before and after it) splits that piece evenly and stays
+  // where it is, also on a small cap that pokes through a face: moving it
+  // off the cap would leave the cap's arc as one short curve (#150 review).
+  {
+    T before = -std::numeric_limits<T>::infinity(), after = std::numeric_limits<T>::infinity();
+    std::size_t ib = 0, ia = 0;
+    for (std::size_t k = 0; k < at.size(); ++k) {
+      const T up = at[k];
+      const T down = at[k] - T{2} * std::numbers::pi_v<T>;
+      if (up < after) { after = up; ia = k; }
+      if (down > before) { before = down; ib = k; }
+    }
+    const auto p0 = point(T{0});
+    const T d1 = std::hypot(p0[0] - crossings[ib][0], p0[1] - crossings[ib][1]);
+    const T d2 = std::hypot(p0[0] - crossings[ia][0], p0[1] - crossings[ia][1]);
+    if (std::min(d1, d2) >= static_cast<T>(keep_default) * std::max(d1, d2)) return T{0};
+  }
   auto clearance = [&](T t) {
     const auto p = point(t);
     T m = std::numeric_limits<T>::infinity();
@@ -170,6 +193,10 @@ template <typename T>
   if (cs.empty()) return std::nullopt;
   const frame<T> standard{{T{0}, T{0}, T{1}}, {T{1}, T{0}, T{0}}};
   const T at_default = sphere_clearance(r, standard, cs);
+  // No frame reaches 2 r (a cut plane passes within r of the centre, so a
+  // pole lies within 2 r of it, and a crossing has a slope of at most r):
+  // from r on the default is kept whatever the search finds.
+  if (at_default >= static_cast<T>(keep_default) * T{2} * r) return std::nullopt;
   // Pole directions: a Fibonacci set on the upper half sphere (a pole
   // direction and its opposite give the same poles), with the axes.
   std::vector<std::array<T, 3>> poles{{T{1}, T{0}, T{0}}, {T{0}, T{1}, T{0}}, {T{0}, T{0}, T{1}}};

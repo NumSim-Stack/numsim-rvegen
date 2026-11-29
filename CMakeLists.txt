@@ -534,14 +534,14 @@ add_test(NAME generation_report_test COMMAND rvegen_generation_report_test)
 set_tests_properties(generation_report_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
-# Ellipse against ellipse (#172): parallel and equal ellipses, the affine
-# test against a search along the outlines, aligned ellipses through the
-# pipeline.
 # Where the .geo writer puts the seams of cut primitives (#150).
 add_executable(rvegen_gmsh_seam_test tests/gmsh_seam_test.cpp)
 target_link_libraries(rvegen_gmsh_seam_test PRIVATE rvegen_lib)
 add_test(NAME gmsh_seam_test COMMAND rvegen_gmsh_seam_test)
 
+# Ellipse against ellipse (#172): parallel and equal ellipses, the affine
+# test against a search along the outlines, aligned ellipses through the
+# pipeline.
 add_executable(rvegen_ellipse_pairs_test tests/ellipse_pairs_test.cpp)
 target_link_libraries(rvegen_ellipse_pairs_test PRIVATE rvegen_lib)
 add_test(NAME ellipse_pairs_test COMMAND rvegen_ellipse_pairs_test)

@@ -656,16 +656,22 @@ void test_seams_clear_of_cuts() {
   for (bool periodic : {true, false}) {
     const std::string tag = periodic ? "periodic" : "clipped";
     // 2D: the circle of the report, an ellipse along a face, an upright
-    // ellipse along another; with their images when periodic.
+    // ellipse along another; a circle and an ellipse whose default seam
+    // sits on a small cap through a face (it must stay there); with their
+    // images when periodic.
     auto disks = make_shapes([&] {
       std::vector<item> v;
       v.push_back(mk<C>("p", 0.4148859815684145, 0.0014268794719271005, 0.0437));
       v.push_back(mk<E>("p", 0.7, 0.9988, 0.06, 0.035, 0.0));
       v.push_back(mk<E>("p", 0.0009, 0.5, 0.07, 0.03, half_pi));
+      v.push_back(mk<C>("p", 1.0 - 0.07 + 0.0015, 0.25, 0.07));
+      v.push_back(mk<E>("p", 1.0 - 0.08 + 0.0015, 0.75, 0.08, 0.03, 0.0));
       if (periodic) {
         v.push_back(mk<C>("p", 0.4148859815684145, 1.0014268794719271, 0.0437));
         v.push_back(mk<E>("p", 0.7, -0.0012, 0.06, 0.035, 0.0));
         v.push_back(mk<E>("p", 1.0009, 0.5, 0.07, 0.03, half_pi));
+        v.push_back(mk<C>("p", -0.07 + 0.0015, 0.25, 0.07));
+        v.push_back(mk<E>("p", -0.08 + 0.0015, 0.75, 0.08, 0.03, 0.0));
       }
       return v;
     }());
