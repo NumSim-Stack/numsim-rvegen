@@ -6,13 +6,15 @@ spheres are generated with min_gap = wall_gap = the largest mesh size, the
 .geo file is meshed with gmsh (periodic constraints on), and the run fails
 on a non-zero exit status, an "Error" line or an empty mesh.
 
-The shortest element edge is printed per dimension. It is not checked by
-default: the gaps remove the slivers between inclusions and at the faces,
-but an OpenCASCADE seam vertex next to a face still leaves a short edge now
-and then (#150). --min-edge 0.2 turns the check on.
+The shortest element edge is printed per dimension. With --min-edge F (the
+CMake test passes 0.2) a run also fails when an element edge is shorter
+than F x the smallest mesh size: the gaps remove the slivers between
+inclusions and at the faces, and the writer turns cut primitives so their
+OpenCASCADE seams stay clear of the faces (#150).
 
 usage: gmsh_min_gap_check.py --rvegen <exe> --gmsh <exe> --workdir <dir>
                              [--seeds N] [--min-gap G] [--wall-gap G]
+                             [--min-edge F]
 """
 import argparse
 import json
