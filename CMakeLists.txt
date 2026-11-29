@@ -534,6 +534,11 @@ add_test(NAME generation_report_test COMMAND rvegen_generation_report_test)
 set_tests_properties(generation_report_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+# Where the .geo writer puts the seams of cut primitives (#150).
+add_executable(rvegen_gmsh_seam_test tests/gmsh_seam_test.cpp)
+target_link_libraries(rvegen_gmsh_seam_test PRIVATE rvegen_lib)
+add_test(NAME gmsh_seam_test COMMAND rvegen_gmsh_seam_test)
+
 # Property, differential and fuzz tests (#131). Iteration counts are the
 # CI budget; RVEGEN_TEST_SCALE=<n> in the environment multiplies them.
 foreach(_property_test
@@ -1157,14 +1162,16 @@ if(Python3_Interpreter_FOUND)
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_dimension_inference_check.py
             ${CMAKE_CURRENT_SOURCE_DIR})
   # Periodic packs generated with a minimum gap mesh without errors, 20
-  # seeds each in 2D and 3D (#111). Needs gmsh.
+  # seeds each in 2D and 3D (#111), and without element edges below 0.2 x
+  # the smallest mesh size (#150). Needs gmsh.
   if(RVEGEN_GMSH_EXECUTABLE)
     add_test(NAME gmsh_min_gap
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/tests/gmsh_min_gap_check.py
               --rvegen $<TARGET_FILE:rvegen>
               --gmsh "${RVEGEN_GMSH_EXECUTABLE}"
-              --workdir ${CMAKE_CURRENT_BINARY_DIR}/gmsh_min_gap)
+              --workdir ${CMAKE_CURRENT_BINARY_DIR}/gmsh_min_gap
+              --min-edge 0.2)
     set_tests_properties(gmsh_min_gap PROPERTIES TIMEOUT 900)
   endif()
   # Benchmark runner (#155): its scaling and comparison rules on made-up

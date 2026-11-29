@@ -19,6 +19,7 @@
 
 #include <numsim-core/input_parameter_controller.h>
 
+#include "gmsh_seam.h"
 #include "post_process_base.h"
 #include "../intersection/aabb_overlap.h"
 #include "../shapes/shape_extent.h"
@@ -1217,10 +1218,17 @@ private:
         continue;
       }
       if (auto const* c = dynamic_cast<circle<value_type> const*>(raw); c) {
+        const value_type r = emitted_radius(c->get_middle_point(), c->radius, domain_box);
         out << "Disk(" << entity_id << ") = {"
             << num((*c)(0)) << ", " << num((*c)(1)) << ", 0, "
-            << num(emitted_radius(c->get_middle_point(), c->radius, domain_box)) << ", "
-            << num(emitted_radius(c->get_middle_point(), c->radius, domain_box)) << "};\n";
+            << num(r) << ", " << num(r) << "};\n";
+        // The seam vertex away from the cuts (#150).
+        const value_type t0 = detail::seam::ellipse_seam_parameter(
+            r, r, value_type{0}, seam_cuts(c->get_middle_point(), r, domain_box));
+        if (t0 != value_type{0}) {
+          out << "Rotate {{0, 0, 1}, {" << num((*c)(0)) << ", " << num((*c)(1)) << ", 0}, "
+              << raw_num(t0) << "} { Surface{" << entity_id << "}; }\n";
+        }
       } else if (auto const* r = dynamic_cast<rectangle<value_type> const*>(raw); r) {
         const auto half_w = r->width()  * value_type{0.5};
         const auto half_h = r->height() * value_type{0.5};
@@ -1228,7 +1236,7 @@ private:
             << num((*r)(0) - half_w) << ", " << num((*r)(1) - half_h) << ", 0, "
             << num(r->width()) << ", " << num(r->height()) << ", 0};\n";
       } else if (auto const* e = dynamic_cast<ellipse<value_type> const*>(raw); e) {
-        write_ellipse(out, *e, entity_id);
+        write_ellipse(out, *e, entity_id, domain_box);
       } else if (auto const* p = dynamic_cast<convex_polygon<value_type> const*>(raw); p) {
         write_polygon(out, clipped_vertices(*p, domain_box), entity_id);
       }
@@ -1253,11 +1261,11 @@ private:
         continue;
       }
       if (auto const* s = dynamic_cast<sphere<value_type> const*>(raw); s) {
+        const value_type r = emitted_radius(s->get_middle_point(), s->radius, domain_box);
         out << "Sphere(" << entity_id << ") = {"
             << num((*s)(0)) << ", " << num((*s)(1)) << ", " << num((*s)(2)) << ", "
-            << num(emitted_radius(s->get_middle_point(), s->radius, domain_box))
-            << "};\n";
-        if (_periodic) write_pole_rotation(out, *s, entity_id, domain_box);
+            << num(r) << "};\n";
+        write_seam_rotation(out, *s, r, entity_id, domain_box);
       } else if (auto const* b = dynamic_cast<box<value_type> const*>(raw); b) {
         const auto hx = b->width()  * value_type{0.5};
         const auto hy = b->height() * value_type{0.5};
@@ -1271,65 +1279,45 @@ private:
     return write_clips(out, shapes, ids, domain_box, "Volume");
   }
 
-  // gmsh's OCC sphere has its poles on +-z. A sphere cut by a periodic
-  // face whose plane passes close to a pole (|offset| << r) gets a cap
-  // boundary that nearly touches the parametric singularity; gmsh's
-  // surface mesher then fails, "splits those edges and tries again", and
-  // thereby changes the 1D mesh of one boundary curve but not of its
-  // periodic partner ("curve N has 5 vertices, whereas correspondant M
-  // has 2"). Moving the poles to a better axis avoids it. The choice only
-  // depends on the centre modulo the box (distance to the nearest lattice
-  // plane), so a sphere and its periodic images are rotated identically
-  // and their cut curves keep matching seams. z (gmsh's default) is kept
-  // unless another axis is clearly better.
-  static int pole_axis(sphere<value_type> const& s,
-                       domain<value_type> const& box) {
-    std::array<value_type, 3> off{};  // signed offset to nearest lattice plane
-    std::array<bool, 3> cut{};
-    const value_type r = s.radius;
-    for (std::size_t k = 0; k < 3; ++k) {
-      if (!(box[k] > value_type{0})) continue;
-      const value_type t = s(k) / box[k];
-      off[k] = (t - std::round(t)) * box[k];
-      cut[k] = std::abs(off[k]) < r;
-    }
-    auto score = [&](std::size_t pole) {
-      value_type m = r;
-      for (std::size_t k = 0; k < 3; ++k) {
-        if (!cut[k]) continue;
-        // distance of the nearest pole to the plane along axis k
-        m = std::min(m, k == pole ? r - std::abs(off[k]) : std::abs(off[k]));
-      }
-      return m;
-    };
-    int best = 2;
-    value_type best_score = score(2);
-    if (best_score >= value_type{0.5} * r) return best;
-    for (int a : {0, 1}) {
-      const value_type sc = score(static_cast<std::size_t>(a));
-      if (sc > best_score * value_type{1.0001}) {
-        best = a;
-        best_score = sc;
-      }
-    }
-    return best;
+  // The planes that cut a primitive of radius r around `centre`: the
+  // domain faces, and in a periodic file every lattice plane k * L (the
+  // images of a primitive are cut by them at the same offsets).
+  std::vector<detail::seam::cut<value_type>>
+  seam_cuts(std::array<value_type, 3> const& centre, value_type r,
+            domain<value_type> const& box) const {
+    std::array<value_type, 3> L{box[0], box[1], dim_of(box) > 2 ? box[2] : value_type{0}};
+    return detail::seam::cuts(centre, r, L, dim_of(box), _periodic);
   }
 
-  void write_pole_rotation(std::ostream& out, sphere<value_type> const& s,
-                                  std::size_t id,
-                                  domain<value_type> const& box) const {
-    const int axis = pole_axis(s, box);
-    if (axis == 2) return;
-    // z -> x : rotate about y; z -> -y : rotate about x.
-    out << "Rotate {{" << (axis == 0 ? "0, 1, 0" : "1, 0, 0") << "}, {"
-        << num(s(0)) << ", " << num(s(1)) << ", " << num(s(2))
-        << "}, Pi/2} { Volume{" << id << "}; }\n";
+  // gmsh's OCC sphere has its poles on +-z and its seam meridian in the +x
+  // half of the xz-plane. A face that cuts the sphere next to a pole or
+  // along the seam leaves a sliver the mesher has to resolve: edges far
+  // below the mesh size (#150), or in a periodic file a cut curve meshed
+  // differently from its partner ("curve N has 5 vertices, whereas
+  // correspondant M has 2"). A cut sphere is turned so that its poles and
+  // seam stay clear of the cuts (detail::seam::sphere_seam_frame); the
+  // choice only depends on the offsets of the cutting planes, so a sphere
+  // and its periodic images are turned alike and their cut curves keep
+  // matching.
+  void write_seam_rotation(std::ostream& out, sphere<value_type> const& s, value_type r,
+                           std::size_t id, domain<value_type> const& box) const {
+    const auto f = detail::seam::sphere_seam_frame(r, seam_cuts(s.get_middle_point(), r, box));
+    if (!f) return;
+    const auto rot = detail::seam::rotation_of(*f);
+    if (!(rot.angle > value_type{0})) return;
+    out << "Rotate {{" << raw_num(rot.axis[0]) << ", " << raw_num(rot.axis[1]) << ", "
+        << raw_num(rot.axis[2]) << "}, {" << num(s(0)) << ", " << num(s(1)) << ", "
+        << num(s(2)) << "}, " << raw_num(rot.angle) << "} { Volume{" << id << "}; }\n";
   }
 
   // gmsh's OCC Disk needs rx >= ry; swap the semi-axes and rotate a
   // further 90° when the ellipse's first axis is the minor one.
+  //
+  // The seam vertex sits at the end of the major axis. When a cut passes
+  // close to it (#150), the outline is written as a full Ellipse arc that
+  // starts at a parameter clear of the cuts, closed by a Plane Surface.
   void write_ellipse(std::ostream& out, ellipse<value_type> const& e,
-                            std::size_t id) const {
+                     std::size_t id, domain<value_type> const& box) const {
     value_type rx = e.extent[0];
     value_type ry = e.extent[1];
     value_type angle = std::atan2(e.axis[0][1], e.axis[0][0]);
@@ -1337,9 +1325,19 @@ private:
       std::swap(rx, ry);
       angle += std::numbers::pi_v<value_type> / value_type{2};
     }
-    out << "Disk(" << id << ") = {"
-        << num(e.center[0]) << ", " << num(e.center[1]) << ", 0, "
-        << num(rx) << ", " << num(ry) << "};\n";
+    const value_type t0 = detail::seam::ellipse_seam_parameter(
+        rx, ry, angle, seam_cuts({e.center[0], e.center[1], value_type{0}}, rx, box));
+    if (t0 == value_type{0}) {
+      out << "Disk(" << id << ") = {"
+          << num(e.center[0]) << ", " << num(e.center[1]) << ", 0, "
+          << num(rx) << ", " << num(ry) << "};\n";
+    } else {
+      out << "_e = newc; Ellipse(_e) = {" << num(e.center[0]) << ", " << num(e.center[1])
+          << ", 0, " << num(rx) << ", " << num(ry) << ", " << raw_num(t0) << ", "
+          << raw_num(t0 + value_type{2} * std::numbers::pi_v<value_type>) << "};\n"
+          << "_el = newll; Curve Loop(_el) = {_e};\n"
+          << "Plane Surface(" << id << ") = {_el};\n";
+    }
     if (angle != value_type{0}) {
       out << "Rotate {{0, 0, 1}, {" << num(e.center[0]) << ", " << num(e.center[1])
           << ", 0}, " << raw_num(angle) << "} { Surface{" << id << "}; }\n";
