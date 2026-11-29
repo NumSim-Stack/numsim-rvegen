@@ -65,6 +65,14 @@ public:
     return out;
   }
 
+  // The vertex list and, per face, its loop of vertex indices
+  // (counter-clockwise seen from outside). Vertices without a face may be
+  // in the list.
+  [[nodiscard]] std::vector<point> const& vertices() const noexcept { return _v; }
+  [[nodiscard]] std::vector<std::vector<std::uint32_t>> const& faces() const noexcept {
+    return _f;
+  }
+
   // max over the vertices of a x + b y + c z - d: how far the polytope
   // reaches past the plane (negative: it stays inside by that much).
   [[nodiscard]] T max_excess(T a, T b, T c, T d) const noexcept {

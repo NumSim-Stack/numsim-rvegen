@@ -35,9 +35,9 @@
 // vertex stands for all of them (100 on a sphere: 7 s before, 0.004 s now;
 // 3000 on a sphere ~2.5 s, on a circle ~18 s). Seeds near, not on, such a
 // set (up to ~1e-6 of the box off) have many distinct vertices closer than
-// the selection margin: those cells take all triples, the cost before
-// #185 (64 seeds 1e-9 off a sphere ~0.25 s, 300 ~2 min); use Voro++ for
-// such sets. The constructor rejects more
+// the selection margin; those cells are the clipped polytope itself
+// (#191: 300 seeds 1e-9 off a sphere 89 s before, 0.03 s now; 3000 ~4 s).
+// The constructor rejects more
 // than voronoi_in_house_max_seeds(periodic) seeds (see there for timings)
 // unless it is told to allow the slow backend: switch to Voro++ for larger
 // N.
@@ -499,7 +499,7 @@ private:
       }
     }
     const auto corners = cell.face_vertices();
-    return build_cell_from(hs, &Pi, R + margin, &corners, &plane_err);
+    return build_cell_from(hs, &Pi, R + margin, &corners, &plane_err, &cell);
   }
 
   // Periodic cell of seed i: planes against the 3x3x3 images. No box
@@ -554,6 +554,48 @@ private:
     return build_bounded_cell(i);
   }
 
+  // The cell as the clipped polytope itself (#191), for a cell whose planes
+  // crowd near a point without meeting in one: seeds near, not on, a common
+  // sphere or circle. There the vertices are distinct but closer than the
+  // selection margin, and finding them among triples of planes cost O(H^3)
+  // per cell (300 seeds 1e-9 off a sphere: 2 min). The polytope was cut by
+  // every plane that reaches the cell and satisfies each within tol, the
+  // tolerance of the triple path too; its vertices closer than tol are
+  // merged as there, and faces left with fewer than three vertices dropped.
+  [[nodiscard]] static std::unique_ptr<shape_base<T>>
+  cell_from_polytope(detail::clip_polytope<T> const& poly, T tol) {
+    auto const& pv = poly.vertices();
+    auto const& pf = poly.faces();
+    constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+    std::vector<std::size_t> id(pv.size(), none);
+    std::vector<gte::Vector<3, T>> verts;
+    auto close = [&](std::array<T, 3> const& a, gte::Vector<3, T> const& b) {
+      const T dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+      return dx * dx + dy * dy + dz * dz < tol * tol;
+    };
+    std::vector<std::vector<std::size_t>> faces;
+    for (auto const& f : pf) {
+      std::vector<std::size_t> loop;
+      for (auto k : f) {
+        if (id[k] == none) {
+          for (std::size_t v = 0; v < verts.size() && id[k] == none; ++v)
+            if (close(pv[k], verts[v])) id[k] = v;
+          if (id[k] == none) {
+            id[k] = verts.size();
+            gte::Vector<3, T> g;
+            g[0] = pv[k][0]; g[1] = pv[k][1]; g[2] = pv[k][2];
+            verts.push_back(g);
+          }
+        }
+        if (loop.empty() || loop.back() != id[k]) loop.push_back(id[k]);
+      }
+      while (loop.size() > 1 && loop.front() == loop.back()) loop.pop_back();
+      if (loop.size() >= 3) faces.push_back(std::move(loop));
+    }
+    if (faces.size() < 4) return std::make_unique<voronoi_cell<T>>();
+    return std::make_unique<voronoi_cell<T>>(std::move(verts), std::move(faces));
+  }
+
   // `centre`, `radius`: when given, the cell is known to lie within
   // `radius` of `centre`, so a pair of planes whose line of intersection
   // passes farther away cannot hold a vertex and its triples are skipped.
@@ -570,12 +612,14 @@ private:
   // valid triple stands for the vertex, and every plane through it is
   // added to it. That needs the planes to pass through one point within
   // roundoff; when they only come close (seeds near, not on, a sphere), the
-  // cell is built from all triples, at the old cost.
+  // cell is `polytope` itself (cell_from_polytope), or without one, built
+  // from all triples at O(H^3).
   [[nodiscard]] std::unique_ptr<shape_base<T>>
   build_cell_from(std::vector<half_space> const& hs,
                   seed_type const* centre = nullptr, T radius = T{0},
                   std::vector<std::array<T, 3>> const* hints = nullptr,
-                  std::vector<T> const* plane_err = nullptr) const {
+                  std::vector<T> const* plane_err = nullptr,
+                  detail::clip_polytope<T> const* polytope = nullptr) const {
     const std::size_t H = hs.size();
 
     // For each candidate vertex, remember WHICH half-spaces it
@@ -781,6 +825,7 @@ private:
           }
         if (found) crowded.push_back({on, cands.back().point, cands.back().err});
       }
+      if (full && polytope) return cell_from_polytope(*polytope, tol);
       if (full) {
         cands.clear();
         crowded.clear();

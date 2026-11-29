@@ -528,6 +528,11 @@ void test_degenerate_seed_sets() {
   sets.push_back({"jittered sphere", sphere(64, 1e-9), false});
   sets.push_back({"jittered sphere", sphere(40, 1e-7), true});
   sets.push_back({"jittered circle", circle(64, 1e-9), false});
+  // #191: such cells are the clipped polytope; from all triples, 300 seeds
+  // 1e-9 off a sphere took 89 s, off a circle 66 s.
+  sets.push_back({"jittered sphere", sphere(300, 1e-9), false});
+  sets.push_back({"jittered circle", circle(300, 1e-9), false});
+  sets.push_back({"jittered sphere", sphere(200, 1e-8), true});
   for (auto const& c : sets) {
     const auto t0 = std::chrono::steady_clock::now();
     rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, 1.0, c.seeds,
