@@ -16,10 +16,17 @@
 //     entry rather than failing. Registering a DIFFERENT shape type whose
 //     static_indexing id is already taken throws std::logic_error (see
 //     shape_id_claims.h) instead of silently overwriting the slot.
-//   * clear() empties the table for test isolation.
+//   * clear() empties the table.
+//
+// Which dispatcher: current() is the one a context_scope (context.h)
+// installed on this thread, otherwise the process-wide instance(); the
+// writers ask current(). Thread safety as for collision_dispatcher:
+// register first, then look up concurrently.
 
 #include <cassert>
 #include <cstddef>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 #include <numsim-core/static_indexing.h>
@@ -35,12 +42,52 @@ class mesh_dispatcher {
 public:
   using fn_t = triangle_mesh<T> (*)(shape_base<T> const&);
 
+  // An empty dispatcher. context<T> owns one with the built-ins registered.
+  mesh_dispatcher() = default;
   mesh_dispatcher(mesh_dispatcher const&) = delete;
   mesh_dispatcher& operator=(mesh_dispatcher const&) = delete;
 
+  // The process-wide default dispatcher.
   static mesh_dispatcher& instance() {
     static mesh_dispatcher d;
     return d;
+  }
+
+  // The dispatcher in use on this thread: the one installed by
+  // exchange_current (context_scope does that), otherwise instance().
+  [[nodiscard]] static mesh_dispatcher& current() noexcept {
+    return _current ? *_current : instance();
+  }
+
+  // Install `d` for this thread (nullptr: back to instance()); returns the
+  // previous one, to be put back. Prefer context_scope.
+  static mesh_dispatcher* exchange_current(mesh_dispatcher* d) noexcept {
+    return std::exchange(_current, d);
+  }
+
+  // For the writers' lazy registration of the built-ins (mesh_or_warn):
+  // under this dispatcher's lock, when need(*this) holds and the table
+  // changed since the last such call, run install(*this).
+  template <typename Need, typename Install>
+  void refresh_if(Need&& need, Install&& install) {
+    std::lock_guard<std::mutex> lk{_refresh_mtx};
+    if (need(*this) && _generation != _refreshed_at) {
+      install(*this);
+      _refreshed_at = _generation;
+    }
+  }
+
+  // operator() for callers that may run while another thread's refresh_if
+  // installs entries: the entry is read under the same lock, the
+  // conversion runs outside it.
+  [[nodiscard]] triangle_mesh<T> locked_call(shape_base<T> const& s) {
+    fn_t fn = nullptr;
+    {
+      std::lock_guard<std::mutex> lk{_refresh_mtx};
+      const auto idx = static_cast<std::size_t>(s.shape_id());
+      if (idx < _table.size()) fn = _table[idx];
+    }
+    return fn ? fn(s) : triangle_mesh<T>{};
   }
 
   // Register a concrete shape's free `to_mesh(Shape const&)` overload.
@@ -101,7 +148,7 @@ public:
   [[nodiscard]] std::size_t generation() const noexcept { return _generation; }
 
 private:
-  mesh_dispatcher() = default;
+  static inline thread_local mesh_dispatcher* _current = nullptr;
 
   bool has_id(numsim_core::type_id id) const {
     const auto idx = static_cast<std::size_t>(id);
@@ -127,6 +174,8 @@ private:
   std::vector<fn_t> _table;
   shape_id_claims _ids;
   std::size_t _generation{0};
+  std::mutex _refresh_mtx;
+  std::size_t _refreshed_at{static_cast<std::size_t>(-1)};
 };
 
 } // namespace rvegen

@@ -157,7 +157,7 @@ template <typename T>
 [[nodiscard]] inline bool near_point(shape_base<T> const& shape,
                                      std::array<T, 3> const& p, T gap,
                                      bool three_d) {
-  auto const& dispatch = collision_dispatcher<T>::instance();
+  auto const& dispatch = collision_dispatcher<T>::current();
   if (three_d) {
     sphere<T> probe{p[0], p[1], p[2], T{0}};
     probe.make_bounding_box();
@@ -258,7 +258,7 @@ boundary_clear(shape_base<T> const& shape,
     return true;
   }
 
-  auto const& dispatch = collision_dispatcher<T>::instance();
+  auto const& dispatch = collision_dispatcher<T>::current();
   // Edges: the line where the faces (axis i, side si) and (axis j, side sj)
   // meet, running along axis k over the extent of the shape.
   for (std::size_t k = 0; k < 3; ++k) {
@@ -326,7 +326,7 @@ public:
   [[nodiscard]] bool too_close(shape_base<T> const& shape, T size,
                                shape_vector const& accepted) {
     auto const& bb = *shape.bounding_box();
-    auto const bound = collision_dispatcher<T>::instance().bind_lhs(shape);
+    auto const bound = collision_dispatcher<T>::current().bind_lhs(shape);
     const T reach = _gap.reach(size);
     if (_exhaustive) {
       for (std::size_t i = 0; i < _count; ++i) {

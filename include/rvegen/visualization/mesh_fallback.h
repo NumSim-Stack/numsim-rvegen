@@ -92,26 +92,18 @@ inline void warn_large_output(char const* writer_name, std::size_t n_shapes,
 template <typename T>
 [[nodiscard]] inline triangle_mesh<T>
 mesh_or_warn(shape_base<T> const& shape, char const* writer_name) {
-  auto& d = mesh_dispatcher<T>::instance();
-  // Nobody else populates the singleton in library code; if the host app
-  // has no conversion for this shape, install any missing built-ins
-  // (host registrations, including overrides of built-ins, are kept). The
-  // check-and-register runs under a lock so concurrent writers do not race
-  // on the table; the lock also orders the registration before every
-  // writer's subsequent read. (Hosts that register their own shapes must
+  auto& d = mesh_dispatcher<T>::current();
+  // Nobody else populates the default dispatcher in library code; if the
+  // host app has no conversion for this shape, install any missing
+  // built-ins (host registrations, including overrides of built-ins, are
+  // kept). The check-and-register and the lookup run under the
+  // dispatcher's lock, so writers sharing a dispatcher do not race on the
+  // table while one of them installs. Only a table that changed since the
+  // last check is touched. (Hosts that register their own shapes must
   // still do so before starting writers.)
-  {
-    static std::mutex reg_mtx;
-    static std::size_t seen_generation = static_cast<std::size_t>(-1);
-    std::lock_guard<std::mutex> lk{reg_mtx};
-    // Only touch the table when it changed since the last check, so the
-    // steady state is read-only (no writes racing with concurrent meshing).
-    if (!d.handles(shape) && d.generation() != seen_generation) {
-      register_missing_meshes<T>();
-      seen_generation = d.generation();
-    }
-  }
-  auto m = d(shape);
+  d.refresh_if([&](mesh_dispatcher<T> const& m) { return !m.handles(shape); },
+               [](mesh_dispatcher<T>& m) { register_missing_meshes<T>(m); });
+  auto m = d.locked_call(shape);
   if (m.empty()) warn_unrendered_once(shape, writer_name);
   return m;
 }

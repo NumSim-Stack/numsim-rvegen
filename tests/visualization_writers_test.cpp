@@ -232,7 +232,9 @@ void test_camera_scales_with_domain() {
 }
 
 void test_tube_rendered_via_dispatcher() {
-  rvegen::mesh_dispatcher<double>::instance().clear();
+  // An empty context of its own: the writers install the built-ins there.
+  rvegen::context<double> ctx{rvegen::context<double>::empty};
+  rvegen::context_scope scope{ctx};
   rvegen::reset_unrendered_warnings();
   shapes_t shapes;
   shapes.emplace_back(std::make_unique<rvegen::polyline_tube<double>>(
@@ -265,8 +267,10 @@ struct dummy_shape final : rvegen::shape_base<double> {
 
 void test_unrenderable_shape_warns_once() {
   // A shape nobody registered a mesh for (built-ins are auto-registered).
-  auto& d = rvegen::mesh_dispatcher<double>::instance();
-  d.clear();
+  // An empty context of its own: the writers install the built-ins there.
+  rvegen::context<double> ctx{rvegen::context<double>::empty};
+  rvegen::context_scope scope{ctx};
+  auto& d = ctx.meshes();
   d.register_shape<rvegen::sphere<double>>();
   rvegen::reset_unrendered_warnings();
 
@@ -294,7 +298,6 @@ void test_unrenderable_shape_warns_once() {
   rvegen::svg_writer<double>{}.write(o, s3, {1, 1, 0});
   std::cerr.rdbuf(old);
   REQUIRE(count_of(eb.str(), "svg_writer: skipping") == 1);
-  d.clear();
 }
 void test_degenerate_domain_and_thin_zoom() {
   shapes_t shapes;
@@ -323,8 +326,10 @@ void test_degenerate_domain_and_thin_zoom() {
 }
 
 void test_custom_registration_keeps_builtins() {
-  auto& d = rvegen::mesh_dispatcher<double>::instance();
-  d.clear();
+  // An empty context of its own: the writers install the built-ins there.
+  rvegen::context<double> ctx{rvegen::context<double>::empty};
+  rvegen::context_scope scope{ctx};
+  auto& d = ctx.meshes();
   rvegen::reset_unrendered_warnings();
   // Host registers only one shape; the tube must still be meshed.
   d.register_shape<rvegen::sphere<double>>();
@@ -335,11 +340,12 @@ void test_custom_registration_keeps_builtins() {
   std::ostringstream js;
   rvegen::three_js_writer<double>{}.write(js, shapes, {1, 1, 1});
   REQUIRE(js.str().find("{ colour: ") != std::string::npos);
-  d.clear();
 }
 
 void test_warning_uses_readable_type_name() {
-  rvegen::mesh_dispatcher<double>::instance().clear();
+  // An empty context of its own: the writers install the built-ins there.
+  rvegen::context<double> ctx{rvegen::context<double>::empty};
+  rvegen::context_scope scope{ctx};
   rvegen::reset_unrendered_warnings();
   shapes_t shapes;
   shapes.emplace_back(std::make_unique<dummy_shape>());
@@ -350,17 +356,18 @@ void test_warning_uses_readable_type_name() {
   std::cerr.rdbuf(old);
   REQUIRE(eb.str().find("dummy_shape") != std::string::npos);
   REQUIRE(eb.str().find("Z") == std::string::npos || eb.str().find("::") != std::string::npos);
-  rvegen::mesh_dispatcher<double>::instance().clear();
 }
 
 void test_concurrent_writers_auto_register() {
   // Empty dispatcher + many writers at once: the lazy built-in
-  // registration must not race (checked under -fsanitize=thread).
-  rvegen::mesh_dispatcher<double>::instance().clear();
+  // registration must not race (checked under -fsanitize=thread). All
+  // threads share one empty context.
+  rvegen::context<double> ctx{rvegen::context<double>::empty};
   std::vector<std::thread> th;
   std::atomic<int> bad{0};
   for (int i = 0; i < 8; ++i) {
     th.emplace_back([&] {
+      rvegen::context_scope scope{ctx};
       for (int k = 0; k < 50; ++k) {
         shapes_t s;
         s.emplace_back(std::make_unique<rvegen::polyline_tube<double>>(
@@ -374,6 +381,8 @@ void test_concurrent_writers_auto_register() {
   }
   for (auto& t : th) t.join();
   REQUIRE(bad == 0);
+  REQUIRE(ctx.meshes().handles(rvegen::polyline_tube<double>{
+      std::vector<std::array<double, 3>>{{0, 0, 0}, {1, 0, 0}}, 0.1}));
 }
 
 // The base64 payload of `const <name> = { count: N, data: '...', colour: '...' }`.
