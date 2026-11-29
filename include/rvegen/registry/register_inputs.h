@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compiled_mode.h"
+
 #include <numsim-core/object_registry.h>
 
 #include "../inputs/box_input.h"
@@ -89,7 +91,11 @@ inline void register_mesh_inclusion_input() {
 }
 
 template <typename T = double>
-inline void register_all_inputs() {
+RVEGEN_REGISTRY_FN void register_all_inputs()
+#if defined(RVEGEN_REGISTRY_DECLARE_ONLY)
+;
+#else
+{
   register_circle_input<T>();
   register_sphere_input<T>();
   register_rectangle_input<T>();
@@ -100,5 +106,6 @@ inline void register_all_inputs() {
   register_polyline_tube_oriented_input<T>();
   register_mesh_inclusion_input<T>();
 }
+#endif
 
 } // namespace rvegen

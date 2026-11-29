@@ -330,6 +330,35 @@ if(_rvegen_voropp)
 endif()
 
 # ---------------------------------------------------------------------------
+# Compiled mode (#133). Registering every built-in type instantiates every
+# generator, writer and distribution, so each test, the CLI and the Python
+# module compiled the whole library again (about 70 s and 2.7 GB per
+# translation unit with GCC 14 -O2). rvegen_compiled compiles the pipeline
+# entry points (pipeline.h) once, in four translation units; whoever links
+# it gets RVEGEN_COMPILED, which leaves only their declarations in the
+# header. In-tree only: the installed package stays header-only
+# (rvegen::rvegen), so find_package consumers build as before.
+# RVEGEN_COMPILED=OFF builds everything header-only, as before.
+# ---------------------------------------------------------------------------
+option(RVEGEN_COMPILED
+  "Compile the pipeline once into rvegen_compiled for the tests, CLI and Python module"
+  ON)
+if(RVEGEN_COMPILED)
+  add_library(rvegen_compiled STATIC
+    src/pipeline.cpp
+    src/register_basic_types.cpp
+    src/register_generators.cpp
+    src/register_post_processes.cpp
+  )
+  target_link_libraries(rvegen_compiled PUBLIC rvegen_lib)
+  target_compile_definitions(rvegen_compiled PUBLIC RVEGEN_COMPILED)
+  set_target_properties(rvegen_compiled PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  set(RVEGEN_LINK rvegen_compiled)
+else()
+  set(RVEGEN_LINK rvegen_lib)
+endif()
+
+# ---------------------------------------------------------------------------
 # Tests. Gated on BUILD_TESTING (CTest convention) so consumers that pull
 # rvegen via add_subdirectory (e.g. Tessera) can disable rvegen's tests
 # from registering into the parent CTest database with `set(BUILD_TESTING
@@ -339,68 +368,68 @@ if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
 enable_testing()
 
 add_executable(rvegen_new_tree_smoke tests/new_tree_smoke.cpp)
-target_link_libraries(rvegen_new_tree_smoke PRIVATE rvegen_lib)
+target_link_libraries(rvegen_new_tree_smoke PRIVATE ${RVEGEN_LINK})
 add_test(NAME new_tree_smoke COMMAND rvegen_new_tree_smoke)
 
 add_executable(rvegen_collision_pairs_test tests/collision_pairs_test.cpp)
-target_link_libraries(rvegen_collision_pairs_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_collision_pairs_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME collision_pairs_test COMMAND rvegen_collision_pairs_test)
 
 # Minimum gap between inclusions and to the faces (#111): exact pair
 # distances, generated packs measured by sampling (periodic images
 # included), relative and wall gaps, zero gaps change nothing.
 add_executable(rvegen_min_gap_test tests/min_gap_test.cpp)
-target_link_libraries(rvegen_min_gap_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_min_gap_test PRIVATE ${RVEGEN_LINK})
 target_compile_definitions(rvegen_min_gap_test PRIVATE
     RVEGEN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 add_test(NAME min_gap_test COMMAND rvegen_min_gap_test)
 
 add_executable(rvegen_placement_test tests/placement_test.cpp)
 target_link_libraries(rvegen_placement_test PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME placement_test COMMAND rvegen_placement_test)
 
 add_executable(rvegen_end_to_end_smoke tests/end_to_end_smoke.cpp)
-target_link_libraries(rvegen_end_to_end_smoke PRIVATE rvegen_lib)
+target_link_libraries(rvegen_end_to_end_smoke PRIVATE ${RVEGEN_LINK})
 add_test(NAME end_to_end_smoke COMMAND rvegen_end_to_end_smoke)
 
 add_executable(rvegen_weave_geometry_test tests/weave_geometry_test.cpp)
-target_link_libraries(rvegen_weave_geometry_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_weave_geometry_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME weave_geometry_test COMMAND rvegen_weave_geometry_test)
 
 add_executable(rvegen_json_visitor_smoke tests/json_visitor_smoke.cpp)
 target_link_libraries(rvegen_json_visitor_smoke PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME json_visitor_smoke COMMAND rvegen_json_visitor_smoke)
 
 add_executable(rvegen_orientation_sampler_test tests/orientation_sampler_test.cpp)
-target_link_libraries(rvegen_orientation_sampler_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_orientation_sampler_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME orientation_sampler_test COMMAND rvegen_orientation_sampler_test)
 
 add_executable(rvegen_orientation_a2_test tests/orientation_a2_test.cpp)
-target_link_libraries(rvegen_orientation_a2_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_orientation_a2_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME orientation_a2_test COMMAND rvegen_orientation_a2_test)
 
 add_executable(rvegen_registry_smoke tests/registry_smoke.cpp)
 target_link_libraries(rvegen_registry_smoke PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME registry_smoke COMMAND rvegen_registry_smoke)
 
 add_executable(rvegen_input_validation_test tests/input_validation_test.cpp)
 target_link_libraries(rvegen_input_validation_test PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME input_validation_test COMMAND rvegen_input_validation_test)
 
 add_executable(rvegen_golden_random_test tests/golden_random_test.cpp)
-target_link_libraries(rvegen_golden_random_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_golden_random_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME golden_random_test COMMAND rvegen_golden_random_test)
 
 # Cross-platform reproducibility (#130). golden_portable_test needs the two
@@ -413,26 +442,26 @@ target_include_directories(rvegen_golden_portable_test PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME golden_portable_test COMMAND rvegen_golden_portable_test)
 add_executable(rvegen_golden_generators_test tests/golden_generators_test.cpp)
-target_link_libraries(rvegen_golden_generators_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_golden_generators_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME golden_generators_test COMMAND rvegen_golden_generators_test)
 
 add_executable(rvegen_full_registry_smoke tests/full_registry_smoke.cpp)
 target_link_libraries(rvegen_full_registry_smoke PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME full_registry_smoke COMMAND rvegen_full_registry_smoke)
 
 add_executable(rvegen_deterministic_generators_test tests/deterministic_generators_test.cpp)
 target_link_libraries(rvegen_deterministic_generators_test PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME deterministic_generators_test COMMAND rvegen_deterministic_generators_test)
 
 add_executable(rvegen_phases_test tests/phases_test.cpp)
 target_link_libraries(rvegen_phases_test PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME phases_test COMMAND rvegen_phases_test
@@ -441,7 +470,7 @@ add_test(NAME phases_test COMMAND rvegen_phases_test
 
 add_executable(rvegen_pipeline_test tests/pipeline_test.cpp)
 target_link_libraries(rvegen_pipeline_test PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME pipeline_test COMMAND rvegen_pipeline_test
@@ -449,7 +478,7 @@ add_test(NAME pipeline_test COMMAND rvegen_pipeline_test
 
 add_executable(rvegen_extra_types_smoke tests/extra_types_smoke.cpp)
 target_link_libraries(rvegen_extra_types_smoke PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME extra_types_smoke COMMAND rvegen_extra_types_smoke)
@@ -457,7 +486,7 @@ add_test(NAME extra_types_smoke COMMAND rvegen_extra_types_smoke)
 find_package(Threads REQUIRED)
 add_executable(rvegen_concurrency_smoke tests/concurrency_smoke.cpp)
 target_link_libraries(rvegen_concurrency_smoke PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     Threads::Threads
 )
 add_test(NAME concurrency_smoke COMMAND rvegen_concurrency_smoke)
@@ -465,29 +494,29 @@ add_test(NAME concurrency_smoke COMMAND rvegen_concurrency_smoke)
 # Contexts (#134): runs on separate contexts, concurrently.
 add_executable(rvegen_context_test tests/context_test.cpp)
 target_link_libraries(rvegen_context_test PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
     Threads::Threads
 )
 add_test(NAME context_test COMMAND rvegen_context_test)
 
 add_executable(rvegen_mesh_io_test tests/mesh_io_test.cpp)
-target_link_libraries(rvegen_mesh_io_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_mesh_io_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME mesh_io_test COMMAND rvegen_mesh_io_test)
 
 add_executable(rvegen_mesh_transform_test tests/mesh_transform_test.cpp)
-target_link_libraries(rvegen_mesh_transform_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_mesh_transform_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME mesh_transform_test COMMAND rvegen_mesh_transform_test)
 
 add_executable(rvegen_post_process_smoke tests/post_process_smoke.cpp)
 target_link_libraries(rvegen_post_process_smoke PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME post_process_smoke COMMAND rvegen_post_process_smoke)
 
 add_executable(rvegen_voxel_stats_3d_test tests/voxel_stats_3d_test.cpp)
-target_link_libraries(rvegen_voxel_stats_3d_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_voxel_stats_3d_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME voxel_stats_3d_test COMMAND rvegen_voxel_stats_3d_test)
 
 # Exact S2 by FFT (#127): the correlator against a walk over every pair of
@@ -496,7 +525,7 @@ add_test(NAME voxel_stats_3d_test COMMAND rvegen_voxel_stats_3d_test)
 # pocketfft of their own before and after rvegen's.
 add_executable(rvegen_two_point_fft_test tests/two_point_fft_test.cpp
     tests/fft_isolation_first.cpp tests/fft_isolation_second.cpp)
-target_link_libraries(rvegen_two_point_fft_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_two_point_fft_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME two_point_fft_test COMMAND rvegen_two_point_fft_test)
 
 # voronoi_2d skips the clips that cannot cut (#154): cells identical to the
@@ -504,7 +533,7 @@ add_test(NAME two_point_fft_test COMMAND rvegen_two_point_fft_test)
 # time limit is a second guard against a return of the quadratic cost (the
 # 30 000-seed part would then take many minutes).
 add_executable(rvegen_voronoi_2d_neighbour_test tests/voronoi_2d_neighbour_test.cpp)
-target_link_libraries(rvegen_voronoi_2d_neighbour_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_voronoi_2d_neighbour_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME voronoi_2d_neighbour_test COMMAND rvegen_voronoi_2d_neighbour_test)
 set_tests_properties(voronoi_2d_neighbour_test PROPERTIES TIMEOUT 600)
 
@@ -512,37 +541,37 @@ set_tests_properties(voronoi_2d_neighbour_test PROPERTIES TIMEOUT 600)
 # a point-by-point reference, shape widths, the resolution check, the v4
 # voxel file and the VTK volume_fraction array, the lines of a run.
 add_executable(rvegen_voxel_fractions_test tests/voxel_fractions_test.cpp)
-target_link_libraries(rvegen_voxel_fractions_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_voxel_fractions_test PRIVATE ${RVEGEN_LINK})
 target_compile_definitions(rvegen_voxel_fractions_test PRIVATE
     RVEGEN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 add_test(NAME voxel_fractions_test COMMAND rvegen_voxel_fractions_test)
 
 # Running tally of the termination criteria (#153).
 add_executable(rvegen_termination_tally_test tests/termination_tally_test.cpp)
-target_link_libraries(rvegen_termination_tally_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_termination_tally_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME termination_tally_test COMMAND rvegen_termination_tally_test)
 
 # Triangle tree of mesh inclusions (#126): pair tests, point queries and
 # rotated bounds against references that visit every triangle.
 add_executable(rvegen_mesh_acceleration_test tests/mesh_acceleration_test.cpp)
-target_link_libraries(rvegen_mesh_acceleration_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_mesh_acceleration_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME mesh_acceleration_test COMMAND rvegen_mesh_acceleration_test)
 
 add_executable(rvegen_mesh_dispatch_test tests/mesh_dispatch_test.cpp)
-target_link_libraries(rvegen_mesh_dispatch_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_mesh_dispatch_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME mesh_dispatch_test COMMAND rvegen_mesh_dispatch_test)
 
 # Shape-id uniqueness (#85): every built-in shape type has its own
 # static_indexing id, and the dispatchers refuse a duplicate id.
 add_executable(rvegen_shape_id_unique_test tests/shape_id_unique_test.cpp)
-target_link_libraries(rvegen_shape_id_unique_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_shape_id_unique_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME shape_id_unique_test COMMAND rvegen_shape_id_unique_test)
 
 # Generation report (#119): achieved against requested for every placement
 # generator and termination type, strict runs, the run_summary writer. The
 # test also pins rvegen::version to the project version.
 add_executable(rvegen_generation_report_test tests/generation_report_test.cpp)
-target_link_libraries(rvegen_generation_report_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_generation_report_test PRIVATE ${RVEGEN_LINK})
 target_compile_definitions(rvegen_generation_report_test PRIVATE
   RVEGEN_EXPECTED_VERSION="${PROJECT_VERSION}")
 add_test(NAME generation_report_test COMMAND rvegen_generation_report_test)
@@ -551,7 +580,7 @@ set_tests_properties(generation_report_test PROPERTIES
 
 # Where the .geo writer puts the seams of cut primitives (#150).
 add_executable(rvegen_gmsh_seam_test tests/gmsh_seam_test.cpp)
-target_link_libraries(rvegen_gmsh_seam_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_gmsh_seam_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME gmsh_seam_test COMMAND rvegen_gmsh_seam_test)
 
 # Property, differential and fuzz tests (#131). Iteration counts are the
@@ -562,7 +591,7 @@ foreach(_property_test
     mesh_fuzz_test
     voronoi_point_location_test)
   add_executable(rvegen_${_property_test} tests/${_property_test}.cpp)
-  target_link_libraries(rvegen_${_property_test} PRIVATE rvegen_lib)
+  target_link_libraries(rvegen_${_property_test} PRIVATE ${RVEGEN_LINK})
   add_test(NAME ${_property_test} COMMAND rvegen_${_property_test})
   set_tests_properties(${_property_test} PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR} LABELS "property")
@@ -576,7 +605,7 @@ if(RVEGEN_BUILD_FUZZERS)
     message(FATAL_ERROR "RVEGEN_BUILD_FUZZERS needs clang (libFuzzer), not ${CMAKE_CXX_COMPILER_ID}")
   endif()
   add_executable(rvegen_mesh_reader_fuzzer tests/fuzz/mesh_reader_fuzzer.cpp)
-  target_link_libraries(rvegen_mesh_reader_fuzzer PRIVATE rvegen_lib)
+  target_link_libraries(rvegen_mesh_reader_fuzzer PRIVATE ${RVEGEN_LINK})
   target_compile_options(rvegen_mesh_reader_fuzzer PRIVATE
     -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined
     -fno-omit-frame-pointer)
@@ -598,7 +627,7 @@ endif()
 # test against a search along the outlines, aligned ellipses through the
 # pipeline.
 add_executable(rvegen_ellipse_pairs_test tests/ellipse_pairs_test.cpp)
-target_link_libraries(rvegen_ellipse_pairs_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_ellipse_pairs_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME ellipse_pairs_test COMMAND rvegen_ellipse_pairs_test)
 set_tests_properties(ellipse_pairs_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
@@ -607,7 +636,7 @@ set_tests_properties(ellipse_pairs_test PROPERTIES
 # 0.55 without overlap or crystal order, drawn sizes kept, gaps kept,
 # seeded runs repeat, targets beyond reach reported.
 add_executable(rvegen_dense_packing_test tests/dense_packing_test.cpp)
-target_link_libraries(rvegen_dense_packing_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_dense_packing_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME dense_packing_test COMMAND rvegen_dense_packing_test)
 set_tests_properties(dense_packing_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
@@ -616,7 +645,7 @@ set_tests_properties(dense_packing_test PROPERTIES
 # lenticular yarns (dense, no overlap found by a direct search around every
 # crossing and across the seam, voxel fraction), tows packed into them.
 add_executable(rvegen_flat_yarn_test tests/flat_yarn_test.cpp)
-target_link_libraries(rvegen_flat_yarn_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_flat_yarn_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME flat_yarn_test COMMAND rvegen_flat_yarn_test)
 set_tests_properties(flat_yarn_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
@@ -626,7 +655,7 @@ set_tests_properties(flat_yarn_test PROPERTIES
 # grains against the Mackenzie distribution, fibre textures, orientation
 # files, the table's ids against the voxel grid, VTK cell data.
 add_executable(rvegen_crystal_orientation_test tests/crystal_orientation_test.cpp)
-target_link_libraries(rvegen_crystal_orientation_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_crystal_orientation_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME crystal_orientation_test COMMAND rvegen_crystal_orientation_test)
 set_tests_properties(crystal_orientation_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
@@ -635,7 +664,7 @@ set_tests_properties(crystal_orientation_test PROPERTIES
 # orientation tensors, surface gaps, phases and grains, against independent
 # calculations; valid JSON for 0, 1 and many inclusions; every example.
 add_executable(rvegen_geometry_summary_test tests/geometry_summary_test.cpp)
-target_link_libraries(rvegen_geometry_summary_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_geometry_summary_test PRIVATE ${RVEGEN_LINK})
 target_compile_definitions(rvegen_geometry_summary_test PRIVATE
     RVEGEN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 add_test(NAME geometry_summary_test COMMAND rvegen_geometry_summary_test)
@@ -646,7 +675,7 @@ set_tests_properties(geometry_summary_test PROPERTIES
 # rows against pipeline runs made in the test, the 1 / V fall of the
 # variance of the fraction, the CSV.
 add_executable(rvegen_ensemble_test tests/ensemble_test.cpp)
-target_link_libraries(rvegen_ensemble_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_ensemble_test PRIVATE ${RVEGEN_LINK})
 target_compile_definitions(rvegen_ensemble_test PRIVATE
     RVEGEN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 add_test(NAME ensemble_test COMMAND rvegen_ensemble_test)
@@ -654,49 +683,49 @@ add_test(NAME ensemble_test COMMAND rvegen_ensemble_test)
 # The domain type (#122): dimension and extent validation in one place,
 # and the load-time check that a config's shapes have the box's dimension.
 add_executable(rvegen_domain_test tests/domain_test.cpp)
-target_link_libraries(rvegen_domain_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_domain_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME domain_test COMMAND rvegen_domain_test)
 
 # Periodic copies linked to their primary (#121): lattice shift, shared id,
 # and every count going by is_primary() instead of a centre test.
 add_executable(rvegen_periodic_images_test tests/periodic_images_test.cpp)
-target_link_libraries(rvegen_periodic_images_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_periodic_images_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME periodic_images_test COMMAND rvegen_periodic_images_test)
 
 # Shared helpers (#135): wrap_to_box, format_number, extent_of.
 add_executable(rvegen_shared_helpers_test tests/shared_helpers_test.cpp)
-target_link_libraries(rvegen_shared_helpers_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_shared_helpers_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME shared_helpers_test COMMAND rvegen_shared_helpers_test)
 
 add_executable(rvegen_visualization_writers_test tests/visualization_writers_test.cpp)
-target_link_libraries(rvegen_visualization_writers_test PRIVATE rvegen_lib Threads::Threads)
+target_link_libraries(rvegen_visualization_writers_test PRIVATE ${RVEGEN_LINK} Threads::Threads)
 add_test(NAME visualization_writers_test COMMAND rvegen_visualization_writers_test)
 
 add_executable(rvegen_schema_audit_test tests/schema_audit_test.cpp)
-target_link_libraries(rvegen_schema_audit_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_schema_audit_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME schema_audit_test COMMAND rvegen_schema_audit_test)
 
 add_executable(rvegen_schema_construct_test tests/schema_construct_test.cpp)
 target_link_libraries(rvegen_schema_construct_test PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 add_test(NAME schema_construct_test COMMAND rvegen_schema_construct_test)
 
 add_executable(rvegen_voronoi_robustness_test tests/voronoi_robustness_test.cpp)
-target_link_libraries(rvegen_voronoi_robustness_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_voronoi_robustness_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME voronoi_robustness_test COMMAND rvegen_voronoi_robustness_test)
 
 add_executable(rvegen_voronoi_backend_test tests/voronoi_backend_test.cpp)
-target_link_libraries(rvegen_voronoi_backend_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_voronoi_backend_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME voronoi_backend_test COMMAND rvegen_voronoi_backend_test)
 
 add_executable(rvegen_voronoi_polycrystal_test tests/voronoi_polycrystal_test.cpp)
-target_link_libraries(rvegen_voronoi_polycrystal_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_voronoi_polycrystal_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME voronoi_polycrystal_test COMMAND rvegen_voronoi_polycrystal_test)
 
 add_executable(rvegen_progress_cancel_test tests/progress_cancel_test.cpp)
-target_link_libraries(rvegen_progress_cancel_test PRIVATE rvegen_lib)
+target_link_libraries(rvegen_progress_cancel_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME progress_cancel_test COMMAND rvegen_progress_cancel_test)
 
 # gmsh round-trip (#74): meshes gmsh_geo_writer output with a real gmsh
@@ -712,7 +741,7 @@ if(RVEGEN_REQUIRE_GMSH AND NOT RVEGEN_GMSH_EXECUTABLE)
 endif()
 if(RVEGEN_GMSH_EXECUTABLE)
   add_executable(rvegen_gmsh_geo_roundtrip_test tests/gmsh_geo_roundtrip_test.cpp)
-  target_link_libraries(rvegen_gmsh_geo_roundtrip_test PRIVATE rvegen_lib)
+  target_link_libraries(rvegen_gmsh_geo_roundtrip_test PRIVATE ${RVEGEN_LINK})
   target_compile_definitions(rvegen_gmsh_geo_roundtrip_test PRIVATE
       RVEGEN_GMSH_EXECUTABLE="${RVEGEN_GMSH_EXECUTABLE}")
   add_test(NAME gmsh_geo_roundtrip_test COMMAND rvegen_gmsh_geo_roundtrip_test
@@ -730,14 +759,14 @@ find_package(benchmark QUIET)
 if(benchmark_FOUND)
   add_executable(rvegen_dispatch_bench bench/dispatch_compare.cpp)
   target_link_libraries(rvegen_dispatch_bench PRIVATE
-      rvegen_lib
+      ${RVEGEN_LINK}
       benchmark::benchmark
   )
   # Mesh inclusions: pair tests, point query, rotation, build (#126).
   #   ./rvegen_mesh_bench
   add_executable(rvegen_mesh_bench bench/mesh_queries.cpp)
   target_link_libraries(rvegen_mesh_bench PRIVATE
-      rvegen_lib
+      ${RVEGEN_LINK}
       benchmark::benchmark
   )
 endif()
@@ -751,7 +780,7 @@ endif() # NOT DEFINED BUILD_TESTING OR BUILD_TESTING
 # ---------------------------------------------------------------------------
 add_executable(rvegen apps/rvegen_cli.cpp)
 target_link_libraries(rvegen PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
 

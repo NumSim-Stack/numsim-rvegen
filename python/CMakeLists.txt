@@ -45,7 +45,12 @@ endif()
 
 pybind11_add_module(_core src/rvegen_module.cpp)
 
-target_link_libraries(_core PRIVATE rvegen_lib)
+# The compiled pipeline when the parent build has it (#133).
+if(TARGET rvegen_compiled)
+  target_link_libraries(_core PRIVATE rvegen_compiled)
+else()
+  target_link_libraries(_core PRIVATE rvegen_lib)
+endif()
 target_compile_features(_core PRIVATE cxx_std_23)
 
 if(SKBUILD_PROJECT_NAME)

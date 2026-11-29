@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compiled_mode.h"
+
 #include <numsim-core/object_registry.h>
 
 #include "../postprocess/gmsh_geo_writer.h"
@@ -89,7 +91,11 @@ inline void register_run_summary_writer() {
 }
 
 template <typename T = double>
-inline void register_all_post_processes() {
+RVEGEN_REGISTRY_FN void register_all_post_processes()
+#if defined(RVEGEN_REGISTRY_DECLARE_ONLY)
+;
+#else
+{
   register_gmsh_geo_writer<T>();
   register_voxel_writer<T>();
   register_vtk_legacy_writer<T>();
@@ -101,5 +107,6 @@ inline void register_all_post_processes() {
   register_grain_orientation_writer<T>();
   register_geometry_summary_writer<T>();
 }
+#endif
 
 } // namespace rvegen

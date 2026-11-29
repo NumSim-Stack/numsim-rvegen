@@ -333,6 +333,7 @@ post-processes — each lives in its own subdirectory with its own
 | `BUILD_TESTING`              | `ON`    | Register the CTest suite                  |
 | `RVEGEN_BUILD_DOCS`          | `OFF`   | Doxygen API reference (`docs` target)     |
 | `RVEGEN_BUILD_PYTHON`        | `OFF`   | pybind11 bindings under `python/`         |
+| `RVEGEN_COMPILED`            | `ON`    | Compile the pipeline once into `rvegen_compiled` for the tests, CLI and Python module, which halves a clean build ([details](docs/architecture.md#compiled-mode)); `OFF` builds everything header-only. The installed package is header-only either way |
 | `RVEGEN_WITH_VORO_PP`        | `AUTO`  | Voro++ backend of `voronoi_3d`: `AUTO` uses an installed Voro++ if there is one, `ON` also downloads the pinned sources, `OFF` never |
 | `RVEGEN_VORO_PP_PROVIDER`    | `AUTO`  | `SYSTEM` (installed only), `BUNDLED` (pinned sources only) or `AUTO` (installed, else pinned) |
 
