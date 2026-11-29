@@ -9,7 +9,10 @@
     "boost-container",
     "eigen3",
     "nlohmann-json",
-    "numsim-core",
+    {
+      "name": "numsim-core",
+      "version>=": "1.4.0"
+    },
     {
       "name": "vcpkg-cmake",
       "host": true

@@ -103,10 +103,12 @@ struct pipeline_options {
   // "strict": true in the config) it is an error: generate() throws
   // target_not_reached and no post-process runs.
   bool strict_targets = false;
-  // The collision and mesh dispatchers of the run (context.h). nullptr:
-  // the process-wide defaults. generate(), check_config(),
+  // The collision and mesh dispatchers of the run, and types of its own
+  // (context.h). nullptr: the process-wide ones. generate(), check_config(),
   // run_post_processes() and the ensemble use it on the calling thread
-  // while they run; the context must outlive those calls. Statistics or
+  // while they run; the context must outlive those calls. Pass the same one
+  // to generate() and run_post_processes(): the second builds the writers
+  // when the first did not. Statistics or
   // writers called directly after generate() returns need their own
   // context_scope to use the same context.
   rvegen::context<double>* context = nullptr;

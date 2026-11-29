@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: NumSim-Stack/numsim-core
-          ref: 61bcb7663ddd8ae9fc3fd239a716a4cacb366e6f  # v1.3.0
+          ref: 06aa52aa1d8b316fa9978704c4f2024c50a311e9  # 1.4.0
           path: _deps/numsim-core
 
       - name: Build wheels

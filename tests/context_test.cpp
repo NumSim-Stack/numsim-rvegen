@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -16,6 +18,13 @@
 #include "rvegen/ensemble.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/context.h"
+#include "rvegen/distributions/bingham_distribution.h"
+#include "rvegen/distributions/uniform_real_distribution.h"
+#include "rvegen/generators/only_inside_generator.h"
+#include "rvegen/generators/random_generator.h"
+#include "rvegen/inputs/circle_input.h"
+#include "rvegen/postprocess/svg_writer.h"
+#include "rvegen/termination/number_of_inclusions.h"
 #include "rvegen/intersection/collision_dispatcher.h"
 #include "rvegen/pipeline_types.h"
 #include "rvegen/shapes/polyline_tube.h"
@@ -209,6 +218,86 @@ void test_ensemble_gaps_use_the_context() {
   if (rows.size() == 1 && rows[0].gap_mean) REQUIRE(*rows[0].gap_mean == in_context);
 }
 
+// #187: types registered in a context are known to its runs only, and may
+// replace a built-in there.
+std::string error_of(json const& config, ctx_t* ctx) {
+  rvegen::pipeline_options opts;
+  opts.context = ctx;
+  opts.run_postprocess = false;
+  try {
+    rvegen::check_config(config, opts);
+  } catch (std::exception const& e) {
+    return e.what();
+  }
+  return {};
+}
+
+void test_types_belong_to_the_context() {
+  const auto expected = fingerprint(mixed_2d(), nullptr);
+  ctx_t mine;
+  ctx_t other;
+  // One type of each kind, under a new name.
+  mine.types().distributions
+      .register_type<rvegen::uniform_real_distribution<double, std::mt19937>>("mine");
+  mine.types().direction_distributions
+      .register_type<rvegen::bingham_distribution<double, std::mt19937>>("mine");
+  mine.types().inputs.register_type<rvegen::circle_input<double>>("mine");
+  mine.types().generators.register_type<rvegen::only_inside_generator<double>>("mine");
+  mine.types().terminations
+      .register_type<rvegen::number_of_inclusions<double>>("mine");
+  mine.types().post_processes.register_type<rvegen::svg_writer<double>>("mine");
+  REQUIRE(other.types().generators.size() == 0);
+  REQUIRE(!rvegen::generator_registry_t<>::instance().contains("mine"));
+
+  // Each kind is looked up in its own registry of the context.
+  for (char const* block :
+       {"/distributions/x", "/direction_distributions/d", "/shapes/0",
+        "/generator", "/termination", "/postprocess/0"}) {
+    json config = mixed_2d();
+    config["direction_distributions"]["d"] = {
+        {"type", "bingham"}, {"mean_axis_x", 1.0}, {"mean_axis_y", 0.0},
+        {"mean_axis_z", 0.0}, {"kappa", 8.0}};
+    config["postprocess"] = {{{"type", "svg"}, {"output_path", "context_test.svg"},
+                              {"canvas_width", 400.0}}};
+    REQUIRE(error_of(config, nullptr).empty());
+    config[json::json_pointer{block}]["type"] = "mine";
+    const auto error = error_of(config, &mine);
+    if (!error.empty()) std::cout << block << ": " << error << "\n";
+    REQUIRE(error.empty());
+    REQUIRE(fingerprint(config, &mine) == expected);
+    REQUIRE(error_of(config, &other).find("'mine'") != std::string::npos);
+    REQUIRE(error_of(config, nullptr).find("'mine'") != std::string::npos);
+  }
+
+  // A context may replace a built-in; other runs keep it, also at the same
+  // time.
+  ctx_t replaced;
+  replaced.types().generators.register_type<rvegen::random_generator<double>>("only_inside");
+  // Positions up to the walls, where the two generators differ.
+  json at_walls = mixed_2d();
+  at_walls["distributions"]["x"] = {{"type", "uniform_real"}, {"a", 0.0}, {"b", 1.0}};
+  const auto inside = fingerprint(at_walls, nullptr);
+  const auto random = fingerprint(at_walls, &replaced);
+  REQUIRE(!inside.empty() && !random.empty() && random != inside);
+  std::atomic<int> mismatches{0};
+  std::vector<std::thread> th;
+  for (int k = 0; k < 6; ++k)
+    th.emplace_back([&, k] {
+      ctx_t* const ctx = k % 3 == 0 ? &replaced : k % 3 == 1 ? &other : nullptr;
+      if (fingerprint(at_walls, ctx) != (k % 3 == 0 ? random : inside)) ++mismatches;
+    });
+  for (auto& t : th) t.join();
+  REQUIRE(mismatches == 0);
+
+  // A scope does not select types.
+  json config = mixed_2d();
+  config["generator"]["type"] = "mine";
+  {
+    rvegen::context_scope scope{mine};
+    REQUIRE(!error_of(config, nullptr).empty());
+  }
+}
+
 } // namespace
 
 int main() {
@@ -216,6 +305,7 @@ int main() {
   test_lazy_meshes_go_to_the_context();
   test_concurrent_runs_match_sequential();
   test_ensemble_gaps_use_the_context();
+  test_types_belong_to_the_context();
   if (failures) {
     std::cerr << failures << " failure(s)\n";
     return EXIT_FAILURE;

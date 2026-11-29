@@ -19,7 +19,8 @@
 //   * Registry singletons (object_registry::instance()) are populated
 //     once via register_all_*() at startup, then read-only. Concurrent
 //     create() / schema() calls are safe; concurrent register_type calls
-//     during the parallel section are not.
+//     during the parallel section are not. A context has registries of its
+//     own besides (context.h), under the same rule.
 //   * The collision and mesh dispatchers belong to a context (context.h);
 //     without one, the process-wide defaults are used. Register before
 //     use, then look up concurrently. Runs on separate contexts may have
