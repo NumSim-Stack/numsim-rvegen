@@ -4,7 +4,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <exception>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -121,7 +120,9 @@ namespace rvegen {
 // thinner than about 1e-3 of its length is visibly changed by it. A periodic
 // tessellation that does not close at 1e-5 is tried at 2e-5, 5e-6 and 4e-5
 // (the file then names the tolerance in a comment).
-// Cells that are not a periodic tessellation of the box are rejected.
+// Cells that are not a periodic tessellation of the box are rejected, and so
+// are those with faces that nearly lie in a wall, as on a jittered lattice:
+// translating all seeds moves the walls away from them (#202).
 // Coordinates are written box-relative with Mesh.ScalingFactor = L like
 // the inclusion path (see step 0), so the merge tolerance and gmsh's own
 // tolerances do not depend on the absolute size. Unsupported: seeds on a
@@ -796,6 +797,10 @@ private:
   // A periodic tessellation that does not close is tried again with other
   // tolerances, under the same checks; if none fits, the error of the first
   // one is reported.
+  //
+  // A face that nearly lies in a wall cannot be cut there alike for both
+  // walls: with three or more of its vertices put on the wall it does not
+  // cross it in one line (#202). The error says how to move the walls.
   void write_tessellation(std::ostream& out, shape_vector const& shapes,
                           domain<value_type> const& box,
                           bool is_3d) const {
@@ -804,7 +809,7 @@ private:
       return;
     }
     std::ostringstream text;
-    std::exception_ptr first;
+    std::string first;
     for (const value_type rel : {value_type{1e-5}, value_type{2e-5}, value_type{5e-6},
                                  value_type{4e-5}}) {
       try {
@@ -812,11 +817,16 @@ private:
         write_tessellation(text, shapes, box, is_3d, rel);
         out << text.str();
         return;
-      } catch (std::runtime_error const&) {
-        if (!first) first = std::current_exception();
+      } catch (std::runtime_error const& e) {
+        if (first.empty()) first = e.what();
       }
     }
-    std::rethrow_exception(first);
+    throw std::runtime_error{
+        first +
+        ". If the cells are a periodic tessellation, some of their faces may "
+        "nearly lie in the walls of the box (seeds on a slightly jittered "
+        "lattice): translate all seeds by the same vector, for example a "
+        "tenth of the box, to move the walls away from them"};
   }
 
   void write_tessellation(std::ostream& out, shape_vector const& shapes,
