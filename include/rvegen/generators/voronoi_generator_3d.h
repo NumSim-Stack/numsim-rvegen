@@ -47,8 +47,11 @@
 // wraps: the caller sees the cell around its seed, translation images are
 // implicit). Cell volumes sum to the box volume, and neighbouring faces
 // match across opposite boundaries up to a translation by L. The in-house
-// backend prunes the 27N image planes to those that can touch the cell
-// (two passes), but stays O(N^5)-ish: use Voro++ for large periodic N.
+// backend prunes the 27N image planes to those that can touch the cell:
+// the box around the seed is clipped by the nearest images until no image
+// farther out can cut it (also in boxes far from a cube, #175), and only
+// the planes that cut it go to the vertex enumeration. It stays slower
+// than Voro++: use Voro++ for large periodic N.
 //
 // Weights (#8, Laguerre / power diagram): optional per-seed weights w_i
 // [length^2] replace |x-P_i|^2 by |x-P_i|^2 - w_i, so cell volumes can be
@@ -92,6 +95,7 @@
 #include "../shapes/voronoi_cell.h"
 #include "rve_generator_base.h"   // progress_options (cancel hook)
 #include "voronoi_backend_voropp.h"
+#include "voronoi_clip_polytope.h"
 #include "voronoi_seed_validation.h"
 
 namespace rvegen {
@@ -111,10 +115,11 @@ enum class voronoi_backend { in_house, voro_pp };
 // Largest seed count accepted by the in-house backend. Measured cost of one
 // tessellation of random seeds in a unit box:
 //   bounded:  N = 100 ~ 1 s, N = 200 ~ 17 s, N = 300 ~ 85 s (grows ~N^4);
-//   periodic: N = 400 ~ 3 s, N = 1600 ~ 13 s, N = 3200 ~ 67 s (the image
-//             pruning keeps it roughly N^1.5).
-// The caps sit near one minute per build; the grain-size iteration repeats
-// the tessellation up to 1000 times, so use the Voro++ backend for more
+//   periodic: N = 400 ~ 0.13 s, N = 1600 ~ 1.3 s, N = 3000 ~ 4 s (only the
+//             planes that cut a cell reach the vertex enumeration, #175;
+//             before, N = 1600 took 826 s).
+// The bounded cap sits near one minute per build; the grain-size iteration
+// repeats the tessellation up to 1000 times, so use the Voro++ backend for more
 // seeds. The constructor argument `allow_slow_backend` lifts the cap for a
 // caller who has no Voro++ and accepts the wait.
 [[nodiscard]] constexpr std::size_t
@@ -389,8 +394,8 @@ private:
                 (wj - weight(i)) / (T{2} * len)};
   }
 
-  // Periodic cell of seed i: planes against the 3x3x3 images, pruned in two
-  // passes (see header comment). No box planes: the 6 own-image planes
+  // Periodic cell of seed i: planes against the 3x3x3 images, pruned to
+  // those that cut the cell (see header comment). No box planes: the 6 own-image planes
   // already confine the cell to [Pi - L/2, Pi + L/2] per axis.
   [[nodiscard]] std::unique_ptr<shape_base<T>>
   build_periodic_cell(std::size_t i) const {
@@ -412,36 +417,71 @@ private:
                             j == i && nz_shift == 1});
           }
     }
-    // Pass 1: own axis images + the nearest images.
-    constexpr std::size_t nearest = 30;
+    // Which planes cut the cell (#175). The cell is cut out of the box
+    // P_i +- L/2 (what the own axis images leave) one plane at a time,
+    // nearest images first: a convex polytope clipped by a plane costs
+    // O(V), against O(H^3) for the vertex enumeration of
+    // build_cell_from. An image cannot cut the polytope when its plane
+    // lies farther from P_i than the polytope's farthest vertex R. The
+    // plane of an image at seed distance d lies d / 2 - (w_j - w_i) / (2 d)
+    // from P_i (power diagram), at least d / 2 - e / (2 d) with
+    // e = max(0, max_j w_j - w_i), so no image beyond
+    // reach = r + sqrt(r^2 + e) (r = R plus slack) can, and the images are
+    // taken in order of distance until the next one is beyond reach. In an
+    // elongated box the nearest images all lie across the short edges;
+    // taking a fixed number of them left the cell bounded only by the own
+    // images along the long edge, and nearly all 27 N planes went to
+    // build_cell_from (1348 s for 64 seeds in 1 x 4 x 0.25).
+    //
+    // The clipped polytope only selects the planes: build_cell_from builds
+    // the cell from every plane that comes within a margin of it, in the
+    // order of `imgs`, so the result is the one it gives with all planes
+    // within R, up to roundoff (the planes left out hold no vertex).
+    T weight_excess{0};
+    for (std::size_t j = 0; j < _seeds.size(); ++j)
+      weight_excess = std::max(weight_excess, weight(j) - weight(i));
+    const T tol = geometric_tol();
+    // Planes within this of the polytope are kept, so that the polytope's
+    // roundoff and build_cell_from's tolerance cannot lose one.
+    const T margin = T{1024} * tol + T{1e-6} * scale();
+    detail::clip_polytope<T> cell{Pi, {_Lx, _Ly, _Lz}};
     std::vector<std::size_t> idx(imgs.size());
     std::iota(idx.begin(), idx.end(), std::size_t{0});
-    const std::size_t m = std::min(nearest, idx.size());
-    std::partial_sort(idx.begin(), idx.begin() + static_cast<std::ptrdiff_t>(m),
-                      idx.end(), [&](std::size_t a, std::size_t b) {
-                        return imgs[a].dist2 < imgs[b].dist2;
-                      });
+    auto closer = [&](std::size_t a, std::size_t b) {
+      return imgs[a].dist2 < imgs[b].dist2;
+    };
+    T R = cell.radius(Pi);
+    for (std::size_t k = 0, sorted = 0; k < idx.size(); ++k) {
+      if (k == sorted) {
+        // Sort the next chunk, twice as large as the sorted part.
+        const std::size_t end = std::min(idx.size(), std::max<std::size_t>(32, 2 * sorted));
+        std::partial_sort(idx.begin() + static_cast<std::ptrdiff_t>(sorted),
+                          idx.begin() + static_cast<std::ptrdiff_t>(end), idx.end(), closer);
+        sorted = end;
+      }
+      auto const& im = imgs[idx[k]];
+      const T r = R + margin;
+      const T reach = r + std::sqrt(r * r + weight_excess);
+      if (im.dist2 > reach * reach) break;
+      if (im.own_axis) continue;   // the starting box
+      const T dist = im.h.D - (im.h.A * Pi[0] + im.h.B * Pi[1] + im.h.C * Pi[2]);
+      if (dist > R + margin) continue;
+      if (cell.clip(im.h.A, im.h.B, im.h.C, im.h.D, tol)) R = cell.radius(Pi);
+      if (cell.empty()) break;
+    }
     std::vector<half_space> hs;
-    for (std::size_t k = 0; k < idx.size(); ++k) {
-      if (k < m || imgs[idx[k]].own_axis) hs.push_back(imgs[idx[k]].h);
+    if (cell.empty()) {
+      // Cannot happen for a seed inside its own cell; fall back to every
+      // plane that can reach the box.
+      for (auto const& im : imgs) hs.push_back(im.h);
+      return build_cell_from(hs, &Pi, cell.initial_radius());
     }
-    auto first = build_cell_from(hs);
-    auto const* c1 = static_cast<voronoi_cell<T> const*>(first.get());
-    if (c1->vertices().empty()) return first;
-    // Pass 2: every plane that can still touch the cell. All of cell 1 lies
-    // within R of Pi, so planes farther than R from Pi are redundant.
-    T R{0};
-    for (auto const& v : c1->vertices()) {
-      const T dx = v[0] - Pi[0], dy = v[1] - Pi[1], dz = v[2] - Pi[2];
-      R = std::max(R, std::sqrt(dx * dx + dy * dy + dz * dz));
-    }
-    const T slack = R * T{1e-6} + static_cast<T>(detail::voronoi_rel_tol) * scale();
-    hs.clear();
     for (auto const& im : imgs) {
       const T dist = im.h.D - (im.h.A * Pi[0] + im.h.B * Pi[1] + im.h.C * Pi[2]);
-      if (dist <= R + slack) hs.push_back(im.h);
+      if (dist > R + margin) continue;
+      if (cell.max_excess(im.h.A, im.h.B, im.h.C, im.h.D) >= -margin) hs.push_back(im.h);
     }
-    return build_cell_from(hs);
+    return build_cell_from(hs, &Pi, R + margin);
   }
 
   // Build cell i: enumerate vertices, group by face, order CCW,
@@ -452,7 +492,13 @@ private:
   }
 
   [[nodiscard]] std::unique_ptr<shape_base<T>>
-  build_cell_from(std::vector<half_space> const& hs) const {
+  // `centre`, `radius`: when given, the cell is known to lie within
+  // `radius` of `centre`, so a pair of planes whose line of intersection
+  // passes farther away cannot hold a vertex and its triples are skipped.
+  // The candidates that remain, and their order, are the same as without
+  // the bound; it only saves the work (#175).
+  build_cell_from(std::vector<half_space> const& hs,
+                  seed_type const* centre = nullptr, T radius = T{0}) const {
     const std::size_t H = hs.size();
 
     // For each candidate vertex, remember WHICH half-spaces it
@@ -466,8 +512,33 @@ private:
     // Distance tolerance, relative to the domain size.
     const T tol = geometric_tol();
 
+    // Distance of plane k from the centre (unit normals), for the bound.
+    std::vector<T> from_centre;
+    if (centre) {
+      from_centre.reserve(H);
+      for (auto const& h : hs)
+        from_centre.push_back(h.D - (h.A * (*centre)[0] + h.B * (*centre)[1] +
+                                     h.C * (*centre)[2]));
+    }
+    // Generous: candidates are accepted within `tol` outside a plane, and
+    // near-parallel planes amplify that at a vertex.
+    const T reach = radius * (T{1} + T{1e-6}) + T{1024} * tol;
+    auto line_too_far = [&](std::size_t a, std::size_t b) {
+      if (!centre) return false;
+      // Nearest point of the line a ∩ b to the centre: centre + alpha n_a
+      // + beta n_b with alpha + beta c = d_a, alpha c + beta = d_b.
+      const T c = hs[a].A * hs[b].A + hs[a].B * hs[b].B + hs[a].C * hs[b].C;
+      const T s2 = T{1} - c * c;
+      if (!(s2 > T{1e-12})) return false;  // nearly parallel: leave it to the solve
+      const T da = from_centre[a], db = from_centre[b];
+      const T alpha = (da - c * db) / s2, beta = (db - c * da) / s2;
+      const T dist2 = alpha * alpha + beta * beta + T{2} * alpha * beta * c;
+      return dist2 > reach * reach;
+    };
+
     for (std::size_t a = 0; a < H; ++a) {
       for (std::size_t b = a + 1; b < H; ++b) {
+        if (line_too_far(a, b)) continue;
         for (std::size_t c = b + 1; c < H; ++c) {
           Eigen::Matrix3<T> M;
           M << hs[a].A, hs[a].B, hs[a].C,
@@ -482,6 +553,11 @@ private:
             continue;   // parallel / coplanar — no unique intersection
           }
           const Eigen::Vector3<T> x = lu.solve(rhs);
+          if (centre) {
+            const T ex = x[0] - (*centre)[0], ey = x[1] - (*centre)[1],
+                    ez = x[2] - (*centre)[2];
+            if (ex * ex + ey * ey + ez * ez > reach * reach) continue;
+          }
           const T err = T{64} * std::numeric_limits<T>::epsilon() *
                         std::max({_Lx, _Ly, _Lz}) / det;
           // Feasibility: all half-spaces satisfied within tolerance.

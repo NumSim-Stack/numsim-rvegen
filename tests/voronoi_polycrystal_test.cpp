@@ -373,6 +373,60 @@ void test_weighted_empty_and_thin_periodic() {
 #endif
 }
 
+// Periodic cells in elongated boxes (#175): with the box far from a cube,
+// most of the images nearest a seed are useless, and the cell builder
+// used to take every image within reach at once (40 s for the 27 seeds
+// below). The cells must tile the box, contain their seed, and match
+// Voro++ when the build has it.
+void test_elongated_periodic_boxes() {
+  struct box_case { std::array<double, 3> L; std::size_t n; bool lattice; };
+  const box_case cases[] = {{{1.0, 3.0, 0.4}, 27, true},
+                            {{1.0, 4.0, 0.25}, 30, false},
+                            {{1.0, 2.0, 0.5}, 40, false},
+                            {{5.0, 0.5, 0.5}, 25, false}};
+  for (auto const& c : cases) {
+    std::vector<std::array<double, 3>> s;
+    if (c.lattice) {
+      // A slightly shaken 3 x 3 x 3 lattice, as in the report.
+      std::mt19937 eng{7};
+      std::uniform_real_distribution<double> shake{-1e-4, 1e-4};
+      for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+          for (int k = 0; k < 3; ++k)
+            s.push_back({((i + 0.5) / 3 + shake(eng)) * c.L[0],
+                         ((j + 0.5) / 3 + shake(eng)) * c.L[1],
+                         ((k + 0.5) / 3 + shake(eng)) * c.L[2]});
+    } else {
+      s = make_seeds3(c.n, c.L, 175);
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    rvegen::voronoi_generator_3d<double> gen{c.L[0], c.L[1], c.L[2], s,
+                                             rvegen::voronoi_backend::in_house, true};
+    const auto cells = gen.build();
+    const double secs =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double V = c.L[0] * c.L[1] * c.L[2];
+    double total = 0;
+    for (auto const& cell : cells) total += cell->volume();
+    std::cout << "elongated periodic " << c.L[0] << "x" << c.L[1] << "x" << c.L[2] << ", "
+              << s.size() << " seeds: volume ratio " << total / V << " in " << secs << " s\n";
+    REQUIRE(cells.size() == s.size());
+    REQUIRE(std::abs(total / V - 1.0) < 1e-9);
+    for (std::size_t i = 0; i < s.size(); ++i) REQUIRE(cells[i]->is_inside(s[i]));
+#ifdef NDEBUG
+    REQUIRE(secs < 5.0);
+#endif
+#ifdef RVEGEN_WITH_VORO_PP
+    rvegen::voronoi_generator_3d<double> ref{c.L[0], c.L[1], c.L[2], s,
+                                             rvegen::voronoi_backend::voro_pp, true};
+    const auto expected = ref.build();
+    REQUIRE(expected.size() == cells.size());
+    for (std::size_t i = 0; i < cells.size() && i < expected.size(); ++i)
+      REQUIRE(std::abs(cells[i]->volume() - expected[i]->volume()) < 1e-9 * V);
+#endif
+  }
+}
+
 void test_gmsh_clips_periodic_polygons() {
   const double Lx = 2.0, Ly = 1.5;
   std::mt19937 eng{5};
@@ -741,6 +795,7 @@ int main() {
   test_grain_nonconvergence_flagged();
   test_validation_scales_and_wraps();
   test_weighted_empty_and_thin_periodic();
+  test_elongated_periodic_boxes();
   test_gmsh_clips_periodic_polygons();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();
