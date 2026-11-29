@@ -307,9 +307,8 @@ void test_mesh_mesh() {
 
 // ---- dispatcher round-trip ----------------------------------------------------
 void test_dispatcher() {
-  auto& d = collision_dispatcher<D>::instance();
-  d.clear();
-  register_all_collision_pairs<D>();
+  collision_dispatcher<D> d;   // its own, not the process-wide one
+  register_all_collision_pairs<D>(d);
 
   polyline_tube<D> d1 = diag_tube(0.5);
   polyline_tube<D> d2{std::vector<P3>{{0, 2, 0}, {8, 10, 0}}, 0.5};

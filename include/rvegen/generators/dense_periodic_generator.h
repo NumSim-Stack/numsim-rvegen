@@ -399,6 +399,17 @@ public:
         }
       }
       if (collides) {
+        // The relaxation measures the shapes exactly; the check above asks
+        // the collision dispatcher in use. Without a registered pair (an
+        // empty context) it compares bounding boxes, which cannot pass.
+        if (!collision_dispatcher<value_type>::current().bind_lhs(*primary).has_test(
+                *primary)) {
+          throw std::logic_error{
+              "dense_periodic: the collision dispatcher in use has no test "
+              "for this shape type; register the built-in pairs "
+              "(register_all_collision_pairs, or a context with the "
+              "built-ins)"};
+        }
         throw std::logic_error{
             "dense_periodic: the relaxed packing failed the collision check "
             "(inclusion " + std::to_string(i) + "); please report this"};

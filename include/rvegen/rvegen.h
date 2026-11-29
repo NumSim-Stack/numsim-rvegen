@@ -20,6 +20,10 @@
 //     once via register_all_*() at startup, then read-only. Concurrent
 //     create() / schema() calls are safe; concurrent register_type calls
 //     during the parallel section are not.
+//   * The collision and mesh dispatchers belong to a context (context.h);
+//     without one, the process-wide defaults are used. Register before
+//     use, then look up concurrently. Runs on separate contexts may have
+//     different registrations and run at the same time.
 //   * Same seed → same shape sequence, regardless of thread count or
 //     interleaving. This is verified by tests/concurrency_smoke.cpp.
 //
@@ -79,6 +83,7 @@
 #include "registry/register_collisions.h"
 #include "registry/register_post_processes.h"
 #include "registry/register_meshes.h"
+#include "context.h"
 #include "registry/build.h"
 
 // visualization (boundary types between rvegen shapes and out-of-tree

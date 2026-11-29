@@ -251,9 +251,8 @@ void test_pairs_ellipse() {
 }
 
 void test_dispatcher() {
-  auto& d = collision_dispatcher<D>::instance();
-  d.clear();
-  register_all_collision_pairs<D>();
+  collision_dispatcher<D> d;   // its own, not the process-wide one
+  register_all_collision_pairs<D>(d);
   // Every registered pair has its gap-aware test.
   REQUIRE(d.size() > 0 && d.size() == d.gap_size());
 
@@ -272,7 +271,7 @@ void test_dispatcher() {
   circle<D> c{1, 1, 0.2};                    // boxes sqrt(2) * 0.5 apart
   c.make_bounding_box();
   REQUIRE(!d(a, c, 0.70) && d(a, c, 0.71));
-  register_all_collision_pairs<D>();
+  register_all_collision_pairs<D>(d);
   REQUIRE(!d(a, c, 0.91) && d(a, c, 0.92));  // the circles: sqrt(2) - 0.5
 }
 

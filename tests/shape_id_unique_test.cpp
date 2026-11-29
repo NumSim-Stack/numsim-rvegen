@@ -81,10 +81,9 @@ void test_claims_direct() {
 }
 
 void test_mesh_dispatcher_rejects_duplicate_id() {
-  auto& d = rvegen::mesh_dispatcher<double>::instance();
-  d.clear();
-  rvegen::register_all_meshes<double>();
-  rvegen::register_all_meshes<double>();  // idempotent
+  rvegen::mesh_dispatcher<double> d;   // its own, not the process-wide one
+  rvegen::register_all_meshes<double>(d);
+  rvegen::register_all_meshes<double>(d);  // idempotent
   std::size_t const before = d.size();
 
   impostor_sphere::m_id = rvegen::sphere<double>::m_id;
@@ -103,14 +102,12 @@ void test_mesh_dispatcher_rejects_duplicate_id() {
   auto const via = d(static_cast<rvegen::shape_base<double> const&>(s));
   REQUIRE(!via.empty());
   REQUIRE(via.verts.size() == direct.verts.size());
-  d.clear();
 }
 
 void test_collision_dispatcher_rejects_duplicate_id() {
-  auto& d = rvegen::collision_dispatcher<double>::instance();
-  d.clear();
-  rvegen::register_all_collision_pairs<double>();
-  rvegen::register_all_collision_pairs<double>();  // idempotent
+  rvegen::collision_dispatcher<double> d;   // its own, not the process-wide one
+  rvegen::register_all_collision_pairs<double>(d);
+  rvegen::register_all_collision_pairs<double>(d);  // idempotent
   std::size_t const before = d.size();
 
   impostor_sphere::m_id = rvegen::sphere<double>::m_id;
@@ -129,7 +126,6 @@ void test_collision_dispatcher_rejects_duplicate_id() {
   REQUIRE(!d(a, b));
   rvegen::circle<double> c{1.5, 0.0, 1.0};
   REQUIRE(d(a, c));
-  d.clear();
 }
 
 } // namespace
