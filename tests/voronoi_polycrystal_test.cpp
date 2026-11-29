@@ -470,6 +470,80 @@ void test_elongated_periodic_boxes() {
   }
 }
 
+// #185: seeds on a common circle or sphere. Every bisector passes through
+// the centre (or the axis), so all of them meet at one vertex; the vertex
+// enumeration used to try all their triples (200 on a circle: 25 s, 150 on
+// a sphere: 48 s, bounded). Now well under a second, bounded and
+// periodic, with the cells of Voro++.
+void test_degenerate_seed_sets() {
+  constexpr double two_pi = 6.283185307179586;
+  struct set { char const* name; std::vector<std::array<double, 3>> seeds; bool periodic; };
+  std::vector<set> sets;
+  // Seeds moved by up to `jitter` in each coordinate: near, not on, the
+  // circle or sphere. Their vertices lie closer together than the margin
+  // that picks the planes at a point, but are distinct.
+  std::mt19937 shake{1850};
+  auto jittered = [&](std::vector<std::array<double, 3>> s, double jitter) {
+    std::uniform_real_distribution<double> u{-jitter, jitter};
+    for (auto& p : s)
+      for (auto& x : p) x += u(shake);
+    return s;
+  };
+  auto circle = [&](std::size_t n, double jitter = 0) {
+    std::vector<std::array<double, 3>> s;
+    for (std::size_t i = 0; i < n; ++i) {
+      const double ph = two_pi * (static_cast<double>(i) + 0.5) / static_cast<double>(n);
+      s.push_back({0.5 + 0.4 * std::cos(ph), 0.5 + 0.4 * std::sin(ph), 0.5});
+    }
+    return jittered(s, jitter);
+  };
+  auto sphere = [&](std::size_t n, double jitter = 0) {
+    std::mt19937 eng{185};
+    std::uniform_real_distribution<double> u{0.0, 1.0};
+    std::vector<std::array<double, 3>> s;
+    for (std::size_t i = 0; i < n; ++i) {
+      const double z = 2 * u(eng) - 1, ph = two_pi * u(eng), r = std::sqrt(1 - z * z);
+      s.push_back({0.5 + 0.4 * r * std::cos(ph), 0.5 + 0.4 * r * std::sin(ph), 0.5 + 0.4 * z});
+    }
+    return jittered(s, jitter);
+  };
+  sets.push_back({"circle", circle(200), false});
+  sets.push_back({"sphere", sphere(150), false});
+  sets.push_back({"circle", circle(60), true});
+  sets.push_back({"sphere", sphere(100), true});
+  // Near-degenerate: one vertex standing for all the planes there would
+  // lose most of the volume (0.56 of the box for 64 seeds at 1e-9).
+  sets.push_back({"jittered sphere", sphere(14, 1e-10), false});
+  sets.push_back({"jittered sphere", sphere(64, 1e-9), false});
+  sets.push_back({"jittered sphere", sphere(40, 1e-7), true});
+  sets.push_back({"jittered circle", circle(64, 1e-9), false});
+  for (auto const& c : sets) {
+    const auto t0 = std::chrono::steady_clock::now();
+    rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, 1.0, c.seeds,
+                                             rvegen::voronoi_backend::in_house, c.periodic};
+    const auto cells = gen.build();
+    const double secs =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    double total = 0;
+    for (auto const& cell : cells) total += cell->volume();
+    std::cout << (c.periodic ? "periodic " : "bounded ") << c.seeds.size() << " seeds on a "
+              << c.name << ": volume ratio " << total << " in " << secs << " s\n";
+    REQUIRE(cells.size() == c.seeds.size());
+    REQUIRE(std::abs(total - 1.0) < 1e-9);
+#ifdef NDEBUG
+    REQUIRE(secs < 5.0);   // ~0.01 s in Release
+#endif
+#ifdef RVEGEN_WITH_VORO_PP
+    rvegen::voronoi_generator_3d<double> ref{1.0, 1.0, 1.0, c.seeds,
+                                             rvegen::voronoi_backend::voro_pp, c.periodic};
+    const auto expected = ref.build();
+    REQUIRE(expected.size() == cells.size());
+    for (std::size_t i = 0; i < cells.size() && i < expected.size(); ++i)
+      REQUIRE(std::abs(cells[i]->volume() - expected[i]->volume()) < 1e-9);
+#endif
+  }
+}
+
 // #177: bounded cells are clipped out of the box by the nearest seeds
 // first, as periodic ones are (#175). 300 random seeds took 85 to 150 s
 // with every plane in the vertex enumeration; 2000 now take a fraction of
@@ -888,6 +962,7 @@ int main() {
   test_weighted_empty_and_thin_periodic();
   test_elongated_periodic_boxes();
   test_bounded_many_seeds();
+  test_degenerate_seed_sets();
   test_gmsh_clips_periodic_polygons();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();
