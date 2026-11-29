@@ -9,8 +9,10 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "rvegen/generators/rve_generator_base.h"
@@ -560,6 +562,59 @@ void test_degenerate_seed_sets() {
   }
 }
 
+// #191: a plane within eps of a face of the polytope replaces that face; it
+// must not be there twice (volume 0.733 instead of 0.7).
+void test_clip_by_nearly_the_same_plane() {
+  rvegen::detail::clip_polytope<double> p{{0.5, 0.5, 0.5}, {1.0, 1.0, 1.0}};
+  REQUIRE(p.clip(1, 0, 0, 0.7, 1.4e-14));
+  REQUIRE(p.clip(1, 0.8e-14, 0.8e-14, 0.7 - 0.5e-14, 1.4e-14));
+  REQUIRE(p.faces().size() == 6);
+  std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
+  for (auto const& f : p.faces())
+    for (std::size_t j = 0; j < f.size(); ++j) ++edges[{f[j], f[(j + 1) % f.size()]}];
+  for (auto const& [e, n] : edges) {
+    REQUIRE(n == 1);
+    REQUIRE(edges.count({e.second, e.first}) == 1);
+  }
+}
+
+// #191: seeds 1e-13 to 1e-11 off a sphere, where the vertices of a cell lie
+// about the merge tolerance apart: the cells fill the box, hold their seeds,
+// and no face visits a vertex twice.
+void test_seeds_hardly_off_a_sphere() {
+  // Sets whose merged vertices left a face that visited one of them twice
+  // (with libstdc++; other sets of the same kind elsewhere).
+  for (const unsigned it : {12u, 195u, 434u, 451u, 458u, 484u, 558u}) {
+    std::mt19937 eng{it};
+    std::uniform_real_distribution<double> u{0.0, 1.0}, sym{-1.0, 1.0};
+    const double jitter = std::pow(10.0, -13.0 + 2.0 * u(eng));
+    const bool periodic = it % 2 == 1;
+    std::vector<std::array<double, 3>> s;
+    for (unsigned i = 0; i < 20 + it % 20; ++i) {
+      const double z = 2 * u(eng) - 1, ph = 6.283185307179586 * u(eng), r = std::sqrt(1 - z * z);
+      const double x = 0.5 + 0.4 * r * std::cos(ph) + jitter * sym(eng);
+      const double y = 0.5 + 0.4 * r * std::sin(ph) + jitter * sym(eng);
+      s.push_back({x, y, 0.5 + 0.4 * z + jitter * sym(eng)});
+    }
+    rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, 1.0, s,
+                                             rvegen::voronoi_backend::in_house, periodic};
+    const auto cells = gen.build();
+    double total = 0;
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+      total += cells[i]->volume();
+      REQUIRE(cells[i]->is_inside(s[i]));
+      auto const* cell = dynamic_cast<rvegen::voronoi_cell<double> const*>(cells[i].get());
+      REQUIRE(cell != nullptr);
+      if (!cell) continue;
+      for (auto f : cell->faces()) {
+        std::sort(f.begin(), f.end());
+        REQUIRE(std::adjacent_find(f.begin(), f.end()) == f.end());
+      }
+    }
+    REQUIRE(std::abs(total - 1.0) < 1e-9);
+  }
+}
+
 // #177: bounded cells are clipped out of the box by the nearest seeds
 // first, as periodic ones are (#175). 300 random seeds took 85 to 150 s
 // with every plane in the vertex enumeration; 2000 now take a fraction of
@@ -979,6 +1034,8 @@ int main() {
   test_elongated_periodic_boxes();
   test_bounded_many_seeds();
   test_degenerate_seed_sets();
+  test_clip_by_nearly_the_same_plane();
+  test_seeds_hardly_off_a_sphere();
   test_gmsh_clips_periodic_polygons();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();

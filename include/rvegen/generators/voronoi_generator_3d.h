@@ -560,8 +560,10 @@ private:
   // selection margin, and finding them among triples of planes cost O(H^3)
   // per cell (300 seeds 1e-9 off a sphere: 2 min). The polytope was cut by
   // every plane that reaches the cell and satisfies each within tol, the
-  // tolerance of the triple path too; its vertices closer than tol are
-  // merged as there, and faces left with fewer than three vertices dropped.
+  // tolerance of the triple path too. Its vertices closer than tol are
+  // merged (the triple path adds the error bound of its solves to tol; these
+  // vertices are not solved from triples), and faces left with fewer than
+  // three vertices are dropped.
   [[nodiscard]] static std::unique_ptr<shape_base<T>>
   cell_from_polytope(detail::clip_polytope<T> const& poly, T tol) {
     auto const& pv = poly.vertices();
@@ -590,7 +592,26 @@ private:
         if (loop.empty() || loop.back() != id[k]) loop.push_back(id[k]);
       }
       while (loop.size() > 1 && loop.front() == loop.back()) loop.pop_back();
-      if (loop.size() >= 3) faces.push_back(std::move(loop));
+      // Merged vertices can leave a loop that comes back to one of them
+      // (A B A C): cut it there into loops that visit each vertex once, and
+      // keep those that still have an area.
+      std::vector<std::vector<std::size_t>> parts{std::move(loop)};
+      while (!parts.empty()) {
+        auto l = std::move(parts.back());
+        parts.pop_back();
+        bool split = false;
+        for (std::size_t i = 0; i < l.size() && !split; ++i)
+          for (std::size_t j = i + 1; j < l.size() && !split; ++j)
+            if (l[i] == l[j]) {
+              const auto b = l.begin() + static_cast<std::ptrdiff_t>(i);
+              const auto e = l.begin() + static_cast<std::ptrdiff_t>(j);
+              parts.emplace_back(b, e);
+              l.erase(b, e);
+              parts.push_back(std::move(l));
+              split = true;
+            }
+        if (!split && l.size() >= 3) faces.push_back(std::move(l));
+      }
     }
     if (faces.size() < 4) return std::make_unique<voronoi_cell<T>>();
     return std::make_unique<voronoi_cell<T>>(std::move(verts), std::move(faces));
@@ -811,7 +832,7 @@ private:
         // point, its first valid triple, in the order of the full
         // enumeration, stands for all of them. Otherwise (seeds near but
         // not on a common sphere: several vertices closer than `near`) the
-        // cell is built from all triples, as before.
+        // cell is the polytope, or without one built from all triples.
         if (!one_point(on)) {
           full = true;
           break;

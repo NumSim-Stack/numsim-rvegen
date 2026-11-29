@@ -129,13 +129,19 @@ public:
     std::vector<std::vector<std::uint32_t>> faces;
     for (auto const& f : _f) {
       std::vector<std::uint32_t> out;
+      bool on = true;   // every vertex left lies on the plane
       for (std::size_t j = 0; j < f.size(); ++j) {
         const std::uint32_t p = f[j], q = f[(j + 1) % f.size()];
-        if (map[p] != gone) out.push_back(map[p]);
+        if (map[p] != gone) {
+          out.push_back(map[p]);
+          on = on && _s[p] >= -eps;
+        }
         if ((_s[p] < -eps && _s[q] > eps) || (_s[p] > eps && _s[q] < -eps))
           out.push_back(cut_point(p, q));
       }
-      if (out.size() >= 3) faces.push_back(std::move(out));
+      // A face in the plane (within eps) is part of the cap: kept as well, it
+      // would be there twice.
+      if (out.size() >= 3 && !on) faces.push_back(std::move(out));
     }
     // The cap: the points on the plane, counter-clockwise about (a, b, c).
     if (on_plane.size() >= 3) {
