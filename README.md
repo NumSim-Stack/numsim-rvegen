@@ -198,7 +198,7 @@ declared by its static `parameters()` method):
 |                 | `vtk_legacy`               | `output_path`, `nx`, `ny`, `nz` (ParaView-readable); optional `subsamples`, `min_voxels_per_feature` |
 |                 | `svg`                      | `output_path`, `canvas_width` (2D picture) |
 |                 | `svg_3d`                   | `output_path`, `canvas_width` (projected 3D picture) |
-|                 | `three_js`                 | `output_path` (HTML viewer; loads three.js from unpkg.com, so the page needs network access) |
+|                 | `three_js`                 | `output_path` (HTML viewer); `three_js`: `cdn` (default: loads three.js from unpkg.com, needs network access) or `embed` (inlined, about 0.9 MB more, works offline); instanced shapes, about 2 MB per 100000 spheres; colours by phase |
 |                 | `statistics`               | `output_path` (CSV), `nx`, `ny`, `nz` (3D), `nbins`; optional `periodic`, `phase_correlations`: exact two-point probability S2, radial and along each axis, per phase; radial distribution g(r) |
 |                 | `run_summary`              | `output_path` (JSON): rvegen version, seed, the config, the generation report, shape count and volume fraction |
 |                 | `grain_orientations`       | `output_path`, `format` (`table`, `vtk` with `nx`, `ny`, `nz`, or `misorientation` with `bins`): the crystal orientation per grain, see below |
@@ -338,8 +338,8 @@ post-processes — each lives in its own subdirectory with its own
 | `RVEGEN_VORO_PP_PROVIDER`    | `AUTO`  | `SYSTEM` (installed only), `BUNDLED` (pinned sources only) or `AUTO` (installed, else pinned) |
 
 `voronoi_3d` has two backends. The built-in one needs no dependency and is
-meant for small tessellations: it refuses more than 300 seeds (3000 in a
-periodic box) unless the generator is given `"allow_slow_backend": true`.
+meant for small tessellations: it refuses more than 3000 seeds (0.4 s
+bounded, 4 s periodic) unless the generator is given `"allow_slow_backend": true`.
 Voro++ is roughly linear in the number of seeds (8000 periodic grains in
 0.2 s) and is what `"backend": "auto"` uses when the build has it; the run
 prints which backend tessellated. Configure with `-DRVEGEN_WITH_VORO_PP=ON`

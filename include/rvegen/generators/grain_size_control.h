@@ -42,8 +42,8 @@
 //   * the box must hold at least 2 mean-sized grains (V_box / E[V_grain] >=
 //     2); a smaller box cannot reproduce the requested distribution at all;
 //   * with the in-house backend the grain count is capped at
-//     voronoi_in_house_max_seeds(periodic) (300 bounded, 3000 periodic;
-//     its cost grows steeply); use voro_pp for more grains;
+//     voronoi_in_house_max_seeds(periodic) (3000); use voro_pp for more
+//     grains;
 //   * convergence is only expected for moderate sigma (about <= 0.8): for
 //     sigma near 1 the weight limiter cannot keep every cell alive and the
 //     result is flagged `converged = false`.

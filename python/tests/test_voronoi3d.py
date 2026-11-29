@@ -69,12 +69,12 @@ def test_bad_backend_and_weights():
 
 
 def test_in_house_limit_and_override():
-    s = _seeds(301, (1, 1, 1))
+    s = _seeds(3001, (1, 1, 1))
     with pytest.raises(ValueError, match="allow_slow_backend"):
         rvegen.VoronoiGenerator3d(1, 1, 1, s, backend="in_house")
     gen = rvegen.VoronoiGenerator3d(1, 1, 1, s, backend="in_house",
                                     allow_slow_backend=True)
-    assert gen.seed_count == 301
+    assert gen.seed_count == 3001
 
 
 def test_ten_thousand_grains_with_voro_pp():

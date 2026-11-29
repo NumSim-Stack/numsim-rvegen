@@ -18,6 +18,14 @@ Python surface:
   ``schema(name)``.
 """
 
+import os as _os
+
+# three.js for the viewer's "three_js": "embed" pages, shipped in the wheel.
+_three = _os.path.join(_os.path.dirname(__file__), "three")
+if _os.path.isfile(_os.path.join(_three, "three.module.min.js")):
+    _os.environ.setdefault("RVEGEN_THREE_JS_DIR", _three)
+del _three
+
 from ._core import (
     Box,
     Circle,

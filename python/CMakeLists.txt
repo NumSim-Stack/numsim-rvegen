@@ -55,4 +55,10 @@ target_compile_features(_core PRIVATE cxx_std_23)
 
 if(SKBUILD_PROJECT_NAME)
   install(TARGETS _core DESTINATION rvegen)
+  # three.js for pages written with "three_js": "embed" (#132); the
+  # package points RVEGEN_THREE_JS_DIR at it on import.
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../external/three/three.module.min.js
+                ${CMAKE_CURRENT_SOURCE_DIR}/../external/three/OrbitControls.js
+                ${CMAKE_CURRENT_SOURCE_DIR}/../external/three/LICENSE
+          DESTINATION rvegen/three)
 endif()

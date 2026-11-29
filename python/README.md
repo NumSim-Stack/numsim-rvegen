@@ -180,7 +180,7 @@ sources are downloaded at build time and compiled into the module, so it
 has no run-time dependency on a Voro++ library. Without network access the
 configure step fails at that download; pass `-DRVEGEN_WITH_VORO_PP=OFF`
 (`CMAKE_ARGS="-DRVEGEN_WITH_VORO_PP=OFF" pip install .`) and the built-in
-backend is used, which stops at 300 seeds (3000 periodic) unless
+backend is used, which stops at 3000 seeds unless
 `allow_slow_backend=True` is given. `-DRVEGEN_VORO_PP_PROVIDER=SYSTEM`
 links an installed Voro++ instead (for distribution packages); with it a
 Voro++ fatal error ends the interpreter.
