@@ -515,7 +515,11 @@ def check_html(path, nshapes):
     t = path.read_text()
     if "<script" not in t:
         fail(f"{path.name}: three.js page has no script")
-    n = t.count("kind:")
+    # Instances (spheres, boxes, disks, rects) plus the shapes merged into
+    # meshes (three_js_writer.h).
+    n = sum(int(c) for c in re.findall(r"^const \w+ = \{ count: (\d+),", t, re.M))
+    m = re.search(r"^const meshed = (\d+);", t, re.M)
+    n += int(m.group(1)) if m else 0
     if n < nshapes:
         fail(f"{path.name}: {n} shapes in the page for {nshapes} generated")
     return f"{n} shapes"

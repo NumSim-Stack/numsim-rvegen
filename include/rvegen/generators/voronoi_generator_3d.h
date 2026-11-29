@@ -24,9 +24,15 @@
 //      half-space's outward normal.
 //   5. Construct a `voronoi_cell` from the (vertices, faces) pair.
 //
-// Complexity: O(N · (N + 5)³) vertex-triplets, each O(N) feasibility
-// test ≈ O(N⁵) in the worst case (measured ~N⁴ for random seeds). For
-// N ≤ 50 seeds this is well under a second; the constructor rejects more
+// Complexity: the vertex enumeration is O(H³) triplets for the H planes
+// that reach it, each O(H) to check. Every cell is first clipped out of
+// its box by the planes of the nearest seeds (#175, #177), so H is the
+// number of the cell's neighbours, not N + 5, for seeds in general
+// position; collecting and sorting the N candidate planes per cell makes
+// the whole build grow about like N^1.7. Seeds on a common sphere or
+// circle are the exception: every plane passes through the same points,
+// none can be dropped, and a cell costs O(N^4) as before (100 seeds on a
+// sphere ~7 s). The constructor rejects more
 // than voronoi_in_house_max_seeds(periodic) seeds (see there for timings)
 // unless it is told to allow the slow backend: switch to Voro++ for larger
 // N.
@@ -113,18 +119,20 @@ enum class voronoi_backend { in_house, voro_pp };
 }
 
 // Largest seed count accepted by the in-house backend. Measured cost of one
-// tessellation of random seeds in a unit box:
-//   bounded:  N = 100 ~ 1 s, N = 200 ~ 17 s, N = 300 ~ 85 s (grows ~N^4);
-//   periodic: N = 400 ~ 0.13 s, N = 1600 ~ 1.3 s, N = 3000 ~ 4 s (only the
-//             planes that cut a cell reach the vertex enumeration, #175;
-//             before, N = 1600 took 826 s).
-// The bounded cap sits near one minute per build; the grain-size iteration
-// repeats the tessellation up to 1000 times, so use the Voro++ backend for more
+// tessellation of random seeds in a unit box (only the planes that cut a
+// cell reach the vertex enumeration, #175 and #177):
+//   bounded:  N = 300 ~ 0.02 s, N = 3000 ~ 0.4 s, N = 10000 ~ 2.3 s (before
+//             #177, N = 300 took 85 to 150 s); seeds on a common sphere or
+//             circle stay slow (see the header comment);
+//   periodic: N = 400 ~ 0.13 s, N = 1600 ~ 1.3 s, N = 3000 ~ 4 s (before
+//             #175, N = 1600 took 826 s).
+// The grain-size iteration repeats the tessellation up to 1000 times, so use
+// the Voro++ backend (roughly linear, 8000 periodic grains in 0.2 s) for more
 // seeds. The constructor argument `allow_slow_backend` lifts the cap for a
 // caller who has no Voro++ and accepts the wait.
 [[nodiscard]] constexpr std::size_t
-voronoi_in_house_max_seeds(bool periodic) noexcept {
-  return periodic ? 3000 : 300;
+voronoi_in_house_max_seeds(bool /*periodic*/) noexcept {
+  return 3000;
 }
 
 // Thrown by build() when progress_options::cancel returned true.
@@ -220,7 +228,8 @@ public:
           " seeds exceed the limit of " +
           std::to_string(voronoi_in_house_max_seeds(periodic)) +
           (periodic ? " (periodic)" : " (bounded)") +
-          " for the in-house backend (its cost grows steeply). Use the Voro++ "
+          " for the in-house backend (its cost grows faster than the seed "
+          "count). Use the Voro++ "
           "backend (" +
           (voro_pp_available()
                ? std::string{"this build has it: backend voro_pp or auto"}
@@ -394,14 +403,93 @@ private:
                 (wj - weight(i)) / (T{2} * len)};
   }
 
-  // Periodic cell of seed i: planes against the 3x3x3 images, pruned to
-  // those that cut the cell (see header comment). No box planes: the 6
-  // own-image planes already confine the cell to [Pi - L/2, Pi + L/2] per
-  // axis.
+  // A plane that may bound cell i: the bisector towards a seed (or a
+  // periodic image) at squared distance dist2 from P_i. `start` marks the
+  // planes of the starting polytope, which need no clipping.
+  struct candidate_plane {
+    half_space h;
+    T dist2;
+    bool start;
+  };
+
+  // The planes that cut cell i, for build_cell_from (#175, #177). The cell
+  // is cut out of a starting polytope one plane at a time, nearest seeds
+  // first: a convex polytope clipped by a plane costs O(V), against O(H^3)
+  // for the vertex enumeration of build_cell_from. A plane cannot cut the
+  // polytope when it lies farther from P_i than the polytope's farthest
+  // vertex R. The plane towards a seed at distance d lies
+  // d / 2 - (w_j - w_i) / (2 d) from P_i (power diagram), at least
+  // d / 2 - e / (2 d) with e = max(0, max_j w_j - w_i), so no seed beyond
+  // reach = r + sqrt(r^2 + e) (r = R plus slack) can, and the candidates
+  // are taken in order of distance until the next one is beyond reach.
+  // In an elongated periodic box the nearest images all lie across the
+  // short edges; taking a fixed number of them left the cell bounded only
+  // by the own images along the long edge, and nearly all 27 N planes went
+  // to build_cell_from (1348 s for 64 seeds in 1 x 4 x 0.25).
+  //
+  // The clipped polytope only selects the planes: the cell is built from
+  // every plane that comes within a margin of it, in the order of `cands`,
+  // so the result is the one build_cell_from gives with all planes within
+  // R, up to roundoff (the planes left out hold no vertex). Returns the
+  // empty placeholder when nothing of the cell is left.
+  [[nodiscard]] std::unique_ptr<shape_base<T>>
+  build_clipped_cell(std::size_t i, detail::clip_polytope<T> cell,
+                     std::vector<candidate_plane> const& cands) const {
+    auto const& Pi = _seeds[i];
+    T weight_excess{0};
+    for (std::size_t j = 0; j < _seeds.size(); ++j)
+      weight_excess = std::max(weight_excess, weight(j) - weight(i));
+    const T tol = geometric_tol();
+    // Planes within this of the polytope are kept, so that the polytope's
+    // roundoff and build_cell_from's tolerance cannot lose one.
+    const T margin = T{1024} * tol + T{1e-6} * scale();
+    auto from_seed = [&](half_space const& h) {
+      return h.D - (h.A * Pi[0] + h.B * Pi[1] + h.C * Pi[2]);
+    };
+    std::vector<std::size_t> idx(cands.size());
+    std::iota(idx.begin(), idx.end(), std::size_t{0});
+    auto closer = [&](std::size_t a, std::size_t b) {
+      return cands[a].dist2 < cands[b].dist2;
+    };
+    T R = cell.radius(Pi);
+    for (std::size_t k = 0, sorted = 0; k < idx.size(); ++k) {
+      if (k == sorted) {
+        // Sort the next chunk, twice as large as the sorted part.
+        const std::size_t end = std::min(idx.size(), std::max<std::size_t>(32, 2 * sorted));
+        std::partial_sort(idx.begin() + static_cast<std::ptrdiff_t>(sorted),
+                          idx.begin() + static_cast<std::ptrdiff_t>(end), idx.end(), closer);
+        sorted = end;
+      }
+      auto const& c = cands[idx[k]];
+      const T r = R + margin;
+      const T reach = r + std::sqrt(r * r + weight_excess);
+      if (c.dist2 > reach * reach) break;
+      if (c.start) continue;   // a face of the starting polytope
+      if (from_seed(c.h) > R + margin) continue;
+      if (cell.clip(c.h.A, c.h.B, c.h.C, c.h.D, tol)) R = cell.radius(Pi);
+      if (cell.empty()) break;
+    }
+    if (cell.empty()) {
+      // An empty power cell: a seed whose weight is far below its
+      // neighbours' (weighted builds; empty_cell_indices reports it). Also
+      // a cell thinner than 2 tol, which has no volume either. The same
+      // placeholder build_cell_from returns when no vertex is left.
+      return std::make_unique<voronoi_cell<T>>();
+    }
+    std::vector<half_space> hs;
+    for (auto const& c : cands) {
+      if (from_seed(c.h) > R + margin) continue;
+      if (cell.max_excess(c.h.A, c.h.B, c.h.C, c.h.D) >= -margin) hs.push_back(c.h);
+    }
+    return build_cell_from(hs, &Pi, R + margin);
+  }
+
+  // Periodic cell of seed i: planes against the 3x3x3 images. No box
+  // planes: the 6 own-image planes confine the cell to [Pi - L/2, Pi + L/2]
+  // per axis, which is the starting polytope.
   [[nodiscard]] std::unique_ptr<shape_base<T>>
   build_periodic_cell(std::size_t i) const {
-    struct image { half_space h; T dist2; bool own_axis; };
-    std::vector<image> imgs;
+    std::vector<candidate_plane> imgs;
     imgs.reserve(27 * _seeds.size());
     auto const& Pi = _seeds[i];
     for (std::size_t j = 0; j < _seeds.size(); ++j) {
@@ -413,84 +501,39 @@ private:
             const seed_type Pj{_seeds[j][0] + sx * _Lx, _seeds[j][1] + sy * _Ly,
                                _seeds[j][2] + sz * _Lz};
             const T dx = Pj[0] - Pi[0], dy = Pj[1] - Pi[1], dz = Pj[2] - Pi[2];
-            imgs.push_back({bisector(i, Pj, weight(j)),
-                            dx * dx + dy * dy + dz * dz,
+            imgs.push_back({bisector(i, Pj, weight(j)), dx * dx + dy * dy + dz * dz,
                             j == i && nz_shift == 1});
           }
     }
-    // Which planes cut the cell (#175). The cell is cut out of the box
-    // P_i +- L/2 (what the own axis images leave) one plane at a time,
-    // nearest images first: a convex polytope clipped by a plane costs
-    // O(V), against O(H^3) for the vertex enumeration of
-    // build_cell_from. An image cannot cut the polytope when its plane
-    // lies farther from P_i than the polytope's farthest vertex R. The
-    // plane of an image at seed distance d lies d / 2 - (w_j - w_i) / (2 d)
-    // from P_i (power diagram), at least d / 2 - e / (2 d) with
-    // e = max(0, max_j w_j - w_i), so no image beyond
-    // reach = r + sqrt(r^2 + e) (r = R plus slack) can, and the images are
-    // taken in order of distance until the next one is beyond reach. In an
-    // elongated box the nearest images all lie across the short edges;
-    // taking a fixed number of them left the cell bounded only by the own
-    // images along the long edge, and nearly all 27 N planes went to
-    // build_cell_from (1348 s for 64 seeds in 1 x 4 x 0.25).
-    //
-    // The clipped polytope only selects the planes: build_cell_from builds
-    // the cell from every plane that comes within a margin of it, in the
-    // order of `imgs`, so the result is the one it gives with all planes
-    // within R, up to roundoff (the planes left out hold no vertex).
-    T weight_excess{0};
-    for (std::size_t j = 0; j < _seeds.size(); ++j)
-      weight_excess = std::max(weight_excess, weight(j) - weight(i));
-    const T tol = geometric_tol();
-    // Planes within this of the polytope are kept, so that the polytope's
-    // roundoff and build_cell_from's tolerance cannot lose one.
-    const T margin = T{1024} * tol + T{1e-6} * scale();
-    detail::clip_polytope<T> cell{Pi, {_Lx, _Ly, _Lz}};
-    std::vector<std::size_t> idx(imgs.size());
-    std::iota(idx.begin(), idx.end(), std::size_t{0});
-    auto closer = [&](std::size_t a, std::size_t b) {
-      return imgs[a].dist2 < imgs[b].dist2;
-    };
-    T R = cell.radius(Pi);
-    for (std::size_t k = 0, sorted = 0; k < idx.size(); ++k) {
-      if (k == sorted) {
-        // Sort the next chunk, twice as large as the sorted part.
-        const std::size_t end = std::min(idx.size(), std::max<std::size_t>(32, 2 * sorted));
-        std::partial_sort(idx.begin() + static_cast<std::ptrdiff_t>(sorted),
-                          idx.begin() + static_cast<std::ptrdiff_t>(end), idx.end(), closer);
-        sorted = end;
-      }
-      auto const& im = imgs[idx[k]];
-      const T r = R + margin;
-      const T reach = r + std::sqrt(r * r + weight_excess);
-      if (im.dist2 > reach * reach) break;
-      if (im.own_axis) continue;   // the starting box
-      const T dist = im.h.D - (im.h.A * Pi[0] + im.h.B * Pi[1] + im.h.C * Pi[2]);
-      if (dist > R + margin) continue;
-      if (cell.clip(im.h.A, im.h.B, im.h.C, im.h.D, tol)) R = cell.radius(Pi);
-      if (cell.empty()) break;
+    return build_clipped_cell(i, detail::clip_polytope<T>{Pi, {_Lx, _Ly, _Lz}}, imgs);
+  }
+
+  // Bounded cell of seed i (#177): the box, clipped by the bisectors. The
+  // planes go to build_cell_from in the order of half_spaces_for (box
+  // faces, then the bisectors by seed index), so the cell is the one the
+  // full enumeration gives.
+  [[nodiscard]] std::unique_ptr<shape_base<T>>
+  build_bounded_cell(std::size_t i) const {
+    const auto hs = half_spaces_for(i);
+    auto const& Pi = _seeds[i];
+    std::vector<candidate_plane> cands;
+    cands.reserve(hs.size());
+    for (std::size_t k = 0; k < 6; ++k) cands.push_back({hs[k], T{0}, true});
+    for (std::size_t j = 0, k = 6; j < _seeds.size(); ++j) {
+      if (j == i) continue;
+      const T dx = _seeds[j][0] - Pi[0], dy = _seeds[j][1] - Pi[1],
+              dz = _seeds[j][2] - Pi[2];
+      cands.push_back({hs[k++], dx * dx + dy * dy + dz * dz, false});
     }
-    if (cell.empty()) {
-      // An empty power cell: a seed whose weight is far below its
-      // neighbours' (weighted builds; empty_cell_indices reports it). Also
-      // a cell thinner than 2 tol, which has no volume either. The same
-      // placeholder build_cell_from returns when no vertex is left.
-      return std::make_unique<voronoi_cell<T>>();
-    }
-    std::vector<half_space> hs;
-    for (auto const& im : imgs) {
-      const T dist = im.h.D - (im.h.A * Pi[0] + im.h.B * Pi[1] + im.h.C * Pi[2]);
-      if (dist > R + margin) continue;
-      if (cell.max_excess(im.h.A, im.h.B, im.h.C, im.h.D) >= -margin) hs.push_back(im.h);
-    }
-    return build_cell_from(hs, &Pi, R + margin);
+    const seed_type centre{_Lx / T{2}, _Ly / T{2}, _Lz / T{2}};
+    return build_clipped_cell(i, detail::clip_polytope<T>{centre, {_Lx, _Ly, _Lz}}, cands);
   }
 
   // Build cell i: enumerate vertices, group by face, order CCW,
   // wrap in a voronoi_cell.
   [[nodiscard]] std::unique_ptr<shape_base<T>> build_cell(std::size_t i) const {
     if (_periodic) return build_periodic_cell(i);
-    return build_cell_from(half_spaces_for(i));
+    return build_bounded_cell(i);
   }
 
   // `centre`, `radius`: when given, the cell is known to lie within
