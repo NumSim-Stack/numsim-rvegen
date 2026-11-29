@@ -79,6 +79,28 @@ def spheres(n, fill, generator="periodic", post=()):
     }
 
 
+def spheres_two_sizes(n, fill, ratio, generator="periodic"):
+    """Two sphere sizes, `ratio` apart in radius, about n spheres: the
+    generator proposes from the two entries in turn, so the large ones fill
+    early and every later lookup meets both sizes (the grid's mixed-size
+    case)."""
+    r = (fill / (4.0 / 3.0 * math.pi * n)) ** (1.0 / 3.0)
+    sphere = {"type": "sphere_input", "pos_x_dist": "pos", "pos_y_dist": "pos",
+              "pos_z_dist": "pos"}
+    return {
+        "domain_box": [1.0, 1.0, 1.0],
+        "seed": 1,
+        "distributions": {"pos": _uniform(0.0, 1.0),
+                          "small": {"type": "constant", "value": r},
+                          "large": {"type": "constant", "value": ratio * r}},
+        "shapes": [dict(sphere, radius_dist="large"),
+                   dict(sphere, radius_dist="small")],
+        "generator": _generator(generator),
+        "termination": {"type": "volume_fraction", "target_fraction": fill},
+        "postprocess": [],
+    }
+
+
 def mixed_2d(n, fill=0.25):
     """Circles, rectangles and rotated ellipses, about n in all."""
     s = math.sqrt(fill / n)  # side of the square one inclusion has to itself
@@ -217,6 +239,33 @@ def meshes(n, subdivisions, fill=0.10):
     return config, {"sphere.ply": icosphere_ply(subdivisions)}
 
 
+def meshes_and_spheres(n, fill=0.25, ratio=8.0):
+    """Triangulated spheres `ratio` times larger than about n small
+    spheres, proposed in turn: the grid must not make a large candidate run
+    the expensive mesh-mesh test before a cheap test against a small sphere
+    has rejected it."""
+    r = (fill / (4.0 / 3.0 * math.pi * n)) ** (1.0 / 3.0)
+    config = {
+        "domain_box": [1.0, 1.0, 1.0],
+        "seed": 1,
+        "distributions": {"pos": _uniform(0.0, 1.0),
+                          "unit": _uniform(0.0, 1.0),
+                          "small": {"type": "constant", "value": r},
+                          "scale": {"type": "constant", "value": ratio * r}},
+        "shapes": [{"type": "mesh_inclusion_input", "mesh_path": "sphere.ply",
+                    "position_x_dist": "pos", "position_y_dist": "pos",
+                    "position_z_dist": "pos", "orientation": "uniform",
+                    "orientation_dist": "unit", "scale_dist": "scale"},
+                   {"type": "sphere_input", "pos_x_dist": "pos",
+                    "pos_y_dist": "pos", "pos_z_dist": "pos",
+                    "radius_dist": "small"}],
+        "generator": {"type": "only_inside", "max_attempts": ATTEMPTS},
+        "termination": {"type": "volume_fraction", "target_fraction": fill},
+        "postprocess": [],
+    }
+    return config, {"sphere.ply": icosphere_ply(2)}
+
+
 def voronoi(dim, n):
     generator = {"type": f"voronoi_{dim}d", "n_seeds": n, "seed": 1,
                  "periodic": True}
@@ -264,6 +313,9 @@ def cases():
     for n in (10_000, 100_000):
         add(f"mixed_3d_{n}", "spheres + boxes, 15 %", n, "attempts",
             mixed_3d(n))
+    for n in (10_000, 100_000):
+        add(f"spheres_1_10_{n}", "spheres of two sizes 1:10, periodic, 30 %",
+            n, "attempts", spheres_two_sizes(n, 0.30, 10.0))
     # Dense packings: relaxation sweeps, not attempts; no scaling check (the
     # number of sweeps is a property of the filling, not of the size).
     for n in (1_000, 10_000, 100_000):
@@ -279,6 +331,10 @@ def cases():
         config, files = meshes(n, 5)
         add(f"mesh_inclusions_{n}", "mesh inclusions, 20 480 triangles each",
             n, "attempts", config, files=files)
+    for n in (10_000, 50_000):
+        config, files = meshes_and_spheres(n)
+        add(f"meshes_spheres_{n}", "meshes 8x the radius of spheres, 25 %", n,
+            "attempts", config, files=files)
 
     # ---- tessellations and weaves -------------------------------------------
     for n in (1_000, 10_000, 100_000):
