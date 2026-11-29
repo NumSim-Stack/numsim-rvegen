@@ -658,6 +658,38 @@ void test_close_seeds_near_a_circle() {
   }
 }
 
+// #195: an open cell that lost no volume is kept. The edges of a lattice
+// jittered by 1e-11 are about the merge tolerance long, so its cells are
+// open; gmsh_geo merges them. The polytopes of the same cells close, but
+// have faces that the neighbours lack, and the writer rejects them.
+void test_open_lattice_cells_are_kept() {
+  for (const unsigned seed : {1u, 2u, 3u}) {
+    std::mt19937 eng{seed};
+    auto u = [&] { return 2.0 * static_cast<double>(eng()) / 4294967296.0 - 1.0; };
+    std::vector<std::array<double, 3>> s;
+    for (int k = 0; k < 8; ++k) {
+      const double x = 0.25 + 0.5 * (k & 1) + 0.5e-11 * u();
+      const double y = 0.25 + 0.25 * (k & 2) + 0.5e-11 * u();
+      s.push_back({x, y, 0.25 + 0.125 * (k & 4) + 0.5e-11 * u()});
+    }
+    rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, 1.0, s};
+    const auto cells = gen.build();
+    double total = 0;
+    for (auto const& cell : cells) total += cell->volume();
+    REQUIRE(std::abs(total - 1.0) < 1e-9);
+    std::string error;
+    try {
+      rvegen::gmsh_geo_writer<double> writer{};
+      std::ostringstream out;
+      writer.write(out, cells, {1.0, 1.0, 1.0});
+    } catch (std::exception const& e) {
+      error = e.what();
+    }
+    if (!error.empty()) std::cout << error << "\n";
+    REQUIRE(error.empty());
+  }
+}
+
 void test_face_loops_closed() {
   using loops = std::vector<std::vector<std::size_t>>;
   using rvegen::detail::face_loops_closed;
@@ -1096,6 +1128,7 @@ int main() {
   test_clip_by_nearly_the_same_plane();
   test_seeds_hardly_off_a_sphere();
   test_close_seeds_near_a_circle();
+  test_open_lattice_cells_are_kept();
   test_face_loops_closed();
   test_gmsh_clips_periodic_polygons();
   test_periodic_wraps_without_bbox();

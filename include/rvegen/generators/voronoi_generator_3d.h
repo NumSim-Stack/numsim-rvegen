@@ -578,14 +578,14 @@ private:
   // The cell as the clipped polytope itself, for a cell that misses a vertex
   // of nearly singular triples (#195, see build_cell_from), and (#191) for
   // one whose planes crowd near a point without meeting in one: seeds near,
-  // not on, a common sphere or circle. There the vertices are distinct but closer than the
-  // selection margin, and finding them among triples of planes cost O(H^3)
-  // per cell (300 seeds 1e-9 off a sphere: 2 min). The polytope was cut by
-  // every plane that reaches the cell and satisfies each within tol, the
-  // tolerance of the triple path too. Its vertices closer than tol are
-  // merged (the triple path adds the error bound of its solves to tol; these
-  // vertices are not solved from triples), and faces left with fewer than
-  // three vertices are dropped.
+  // not on, a common sphere or circle. There the vertices are distinct but
+  // closer than the selection margin, and finding them among triples of
+  // planes cost O(H^3) per cell (300 seeds 1e-9 off a sphere: 2 min). The
+  // polytope was cut by every plane that reaches the cell and satisfies each
+  // within tol, the tolerance of the triple path too. Its vertices closer
+  // than tol are merged (the triple path adds the error bound of its solves
+  // to tol; these vertices are not solved from triples), and faces left with
+  // fewer than three vertices are dropped.
   [[nodiscard]] static std::unique_ptr<voronoi_cell<T>>
   cell_from_polytope(detail::clip_polytope<T> const& poly, T tol) {
     auto const& pv = poly.vertices();
