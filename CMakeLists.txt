@@ -348,6 +348,7 @@ if(RVEGEN_COMPILED)
     src/pipeline.cpp
     src/register_basic_types.cpp
     src/register_generators.cpp
+    src/register_inputs.cpp
     src/register_post_processes.cpp
   )
   target_link_libraries(rvegen_compiled PUBLIC rvegen_lib)
@@ -476,7 +477,9 @@ target_link_libraries(rvegen_pipeline_test PRIVATE
 add_test(NAME pipeline_test COMMAND rvegen_pipeline_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
-add_executable(rvegen_extra_types_smoke tests/extra_types_smoke.cpp)
+add_executable(rvegen_extra_types_smoke tests/extra_types_smoke.cpp
+    tests/extra_types_smoke_1.cpp tests/extra_types_smoke_2.cpp
+    tests/extra_types_smoke_3.cpp tests/extra_types_smoke_4.cpp)
 target_link_libraries(rvegen_extra_types_smoke PRIVATE
     ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json

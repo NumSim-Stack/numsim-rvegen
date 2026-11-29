@@ -151,6 +151,7 @@
 #include <utility>
 #include <vector>
 
+#include "../domain.h"
 #include "cancel_poll.h"
 
 #include "../shapes/polyline_tube.h"

@@ -22,7 +22,19 @@
 #include <random>
 #include <vector>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/distributions/bingham_distribution.h"
+#include "rvegen/distributions/normal_distribution.h"
+#include "rvegen/distributions/oriented_uniform_distribution.h"
+#include "rvegen/distributions/portable_random.h"
+#include "rvegen/distributions/uniform_real_distribution.h"
+#include "rvegen/distributions/uniform_rotation.h"
+#include "rvegen/generators/cluster_seeds.h"
+#include "rvegen/generators/grain_size_control.h"
+#include "rvegen/generators/only_inside_generator.h"
+#include "rvegen/generators/voronoi_generator_3d.h"
+#include "rvegen/inputs/circle_input.h"
+#include "rvegen/shapes/circle.h"
+#include "rvegen/termination/number_of_inclusions.h"
 
 namespace {
 

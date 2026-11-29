@@ -34,7 +34,15 @@
 
 #include <nlohmann/json.hpp>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/domain.h"
+#include "rvegen/generators/cancel_poll.h"
+#include "rvegen/phase/phase.h"
+#include "rvegen/pipeline_types.h"
+#include "rvegen/postprocess/voxel_grid.h"
+#include "rvegen/shapes/circle.h"
+#include "rvegen/shapes/polyline_tube.h"
+#include "rvegen/shapes/shape_base.h"
+#include "rvegen/shapes/sphere.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/postprocess/statistics_post_process.h"
 #include "rvegen/statistics/microstructure_stats.h"

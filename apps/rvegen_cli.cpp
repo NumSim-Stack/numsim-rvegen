@@ -39,7 +39,9 @@
 #include <nlohmann/json.hpp>
 
 #include "rvegen/ensemble.h"
+#include "rvegen/io/stream_position.h"
 #include "rvegen/pipeline.h"
+#include "rvegen/registry/registry_types.h"
 
 namespace {
 

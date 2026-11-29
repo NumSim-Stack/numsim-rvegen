@@ -31,7 +31,19 @@
 
 #include <nlohmann/json.hpp>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/domain.h"
+#include "rvegen/generators/cancel_poll.h"
+#include "rvegen/generators/generation_report.h"
+#include "rvegen/intersection/collision_dispatcher.h"
+#include "rvegen/pipeline_types.h"
+#include "rvegen/shapes/circle.h"
+#include "rvegen/shapes/convex_polygon.h"
+#include "rvegen/shapes/ellipse.h"
+#include "rvegen/shapes/periodic_wraps.h"
+#include "rvegen/shapes/polyline_tube.h"
+#include "rvegen/shapes/rectangle.h"
+#include "rvegen/shapes/shape_base.h"
+#include "rvegen/shapes/sphere.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/postprocess/geometry_summary_writer.h"
 #include "rvegen/statistics/geometry_summary.h"

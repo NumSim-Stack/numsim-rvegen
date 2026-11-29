@@ -1,6 +1,9 @@
 #pragma once
 
+#include <memory>
 #include <optional>
+#include <string>
+#include <unordered_map>
 
 namespace rvegen {
 
@@ -46,5 +49,14 @@ public:
     return std::nullopt;
   }
 };
+
+// Name → distribution lookup table used by JSON-driven input construction.
+// The orchestrator builds this map first (one shared_ptr per registered
+// distribution), then constructs inputs that look up their dependencies by
+// name. shared_ptr is the owning side; inputs hold raw references whose
+// stability depends on the map outliving the input.
+template <typename T = double>
+using distribution_map_t =
+    std::unordered_map<std::string, std::shared_ptr<distribution_base<T>>>;
 
 } // namespace rvegen

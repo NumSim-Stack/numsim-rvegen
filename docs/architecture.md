@@ -123,13 +123,16 @@ pipeline used to compile the whole library again: about 70 s and 2.7 GB
 with GCC 14 at `-O2`.
 
 With `RVEGEN_COMPILED=ON` (the default), the build compiles that part
-once, into the static library `rvegen_compiled` (`src/`, four translation
+once, into the static library `rvegen_compiled` (`src/`, five translation
 units). Whatever links it gets `RVEGEN_COMPILED` defined. The headers then
 only declare:
 - the pipeline entry points (`register_all_types`, `build_post_processes`,
   `generate`, `check_config`, `run_post_processes`, `run_pipeline`);
-- the `register_all_*()` aggregators, for their default template
-  arguments (`double`, `std::mt19937`).
+- the `register_all_*()` aggregators of the six type registries
+  (distributions, direction distributions, terminations, generators,
+  inputs, post-processes), for their default template arguments
+  (`double`, `std::mt19937`). `register_all_collision_pairs()` and
+  `register_all_meshes()` stay inline.
 
 The tests, the CLI and the Python module link it. Everything else (shapes,
 generators, statistics used directly) stays in the headers. The
@@ -137,7 +140,8 @@ aggregators exist for the default arguments only: `register_all_inputs<float>()`
 or another engine fails to link in compiled mode and needs
 `RVEGEN_COMPILED=OFF`.
 
-Clean build of all tests and the CLI, same machine, GCC 14 Release, `make -j4`:
+When compiled mode came in (#133): clean build of all tests and the CLI,
+same machine, GCC 14 Release, `make -j4`:
 
 | | header-only | compiled |
 |---|---:|---:|
@@ -145,9 +149,27 @@ Clean build of all tests and the CLI, same machine, GCC 14 Release, `make -j4`:
 | compile time, summed over files | 2308 s | 1172 s |
 | largest memory of one file | 2.68 GB | 1.82 GB |
 
-What a file costs now is mostly parsing `rvegen.h` (about 1.0 GB, spread
-over its 100 headers). Files that include only what they use get below
-that.
+Parsing `rvegen.h` alone costs about 1.0 GB, so files include only what
+they use (#188). Two light headers make that possible:
+- `pipeline_types.h`: the options, the result and the exceptions of the
+  pipeline, and in compiled mode the declarations of its entry points.
+  In compiled mode `pipeline.h` is only this header (about 0.34 GB), so a
+  file that runs pipelines includes the headers of the types it uses
+  besides, or `rvegen.h`.
+- `registry/registry_types.h`: the registry aliases
+  (`generator_registry_t`, ...) without the registered types.
+
+Measured on the same machine, one build after the other (GCC 14 Release,
+`make -j6`):
+
+| | before #188 | after |
+|---|---:|---:|
+| wall time | 272 s | 271 s |
+| compile time, summed over files | 1464 s | 1477 s |
+| largest memory of one file | 2.27 GB | 1.33 GB |
+| files above 1.34 GB | 22 | 0 |
+
+Every public header compiles on its own, in both modes.
 
 The installed package (`find_package(rvegen)`, target `rvegen::rvegen`)
 stays header-only, so consumers build as before. `rvegen_compiled` is

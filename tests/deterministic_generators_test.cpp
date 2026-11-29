@@ -15,7 +15,20 @@
 
 #include <nlohmann/json.hpp>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/distributions/constant_distribution.h"
+#include "rvegen/distributions/direction_distribution_base.h"
+#include "rvegen/generators/deterministic_generator.h"
+#include "rvegen/generators/grain_size_control.h"
+#include "rvegen/generators/rve_generator_base.h"
+#include "rvegen/generators/voronoi_generator_3d.h"
+#include "rvegen/inputs/circle_input.h"
+#include "rvegen/inputs/polyline_tube_oriented_registered.h"
+#include "rvegen/postprocess/voxel_grid.h"
+#include "rvegen/postprocess/voxel_writer.h"
+#include "rvegen/pipeline.h"
+#include "rvegen/registry/build.h"
+#include "rvegen/registry/registry_types.h"
+#include "rvegen/termination/number_of_inclusions.h"
 
 namespace {
 
@@ -497,10 +510,9 @@ void test_cancel_during_build() {
 } // namespace
 
 int main() {
-  rvegen::register_all_distributions<>();
-  rvegen::register_all_direction_distributions<>();
-  rvegen::register_all_generators<>();
-  rvegen::register_all_inputs<>();
+  // Every built-in type (compiled once in compiled mode, #188); the tests
+  // only look types up.
+  rvegen::register_all_types();
   test_registered();
   test_weave();
   test_tow_weave();

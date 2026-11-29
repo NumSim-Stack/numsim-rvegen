@@ -31,7 +31,18 @@
 
 #include <nlohmann/json.hpp>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/distributions/constant_distribution.h"
+#include "rvegen/distributions/uniform_real_distribution.h"
+#include "rvegen/generators/periodic_generator.h"
+#include "rvegen/inputs/circle_input.h"
+#include "rvegen/inputs/sphere_input.h"
+#include "rvegen/intersection/aabb_overlap.h"
+#include "rvegen/registry/build.h"
+#include "rvegen/registry/register_post_processes.h"
+#include "rvegen/shapes/periodic_wraps.h"
+#include "rvegen/shapes/shape_base.h"
+#include "rvegen/statistics/two_point_fft.h"
+#include "rvegen/termination/number_of_inclusions.h"
 #include "rvegen/postprocess/statistics_post_process.h"
 #include "rvegen/postprocess/voxel_grid.h"
 #include "rvegen/postprocess/voxel_writer.h"

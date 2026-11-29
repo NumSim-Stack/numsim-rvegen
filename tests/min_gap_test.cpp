@@ -30,8 +30,21 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rvegen/domain.h"
+#include "rvegen/generators/placement_gap.h"
+#include "rvegen/intersection/collision_details.h"
+#include "rvegen/intersection/collision_dispatcher.h"
 #include "rvegen/pipeline.h"
-#include "rvegen/rvegen.h"
+#include "rvegen/registry/register_collisions.h"
+#include "rvegen/shapes/box.h"
+#include "rvegen/shapes/circle.h"
+#include "rvegen/shapes/ellipse.h"
+#include "rvegen/shapes/mesh_inclusion.h"
+#include "rvegen/shapes/periodic_wraps.h"
+#include "rvegen/shapes/polyline_tube.h"
+#include "rvegen/shapes/rectangle.h"
+#include "rvegen/shapes/shape_base.h"
+#include "rvegen/shapes/sphere.h"
 
 namespace {
 

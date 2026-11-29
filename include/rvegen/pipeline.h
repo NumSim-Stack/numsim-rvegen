@@ -19,6 +19,14 @@
 // CLI prints ("rvegen: generated N shapes", ...) go through
 // `pipeline_options::info` / `warn` so embedders stay silent by default.
 
+// The options, result and exceptions are in pipeline_types.h. In compiled
+// mode (#133) this header is only that one: the entry points are declared
+// there and compiled once in src/. Include the headers of the types you use
+// besides (or rvegen.h for all of them).
+#include "pipeline_types.h"
+
+#if !defined(RVEGEN_PIPELINE_DECLARATIONS_ONLY)
+
 #include <algorithm>
 #include <any>
 #include <array>
@@ -48,34 +56,16 @@
 #include "json/parameter_visitor_nlohmann.h"
 #include "rvegen.h"
 
-// Compiled mode (#133). Registering every built-in type instantiates every
-// generator, writer and distribution, so each translation unit that runs a
-// pipeline used to compile the whole library again. With RVEGEN_COMPILED
-// defined (the rvegen_compiled target sets it), this header only declares
-// the entry points register_all_types, build_post_processes, generate,
-// check_config, run_post_processes and run_pipeline; src/*.cpp compile
-// them once. Without it, they are defined here, inline, as before. The
-// macros below are internal (see registry/compiled_mode.h for the rules).
-#if defined(RVEGEN_COMPILED) && !defined(RVEGEN_PIPELINE_IMPLEMENTATION)
-#define RVEGEN_PIPELINE_DECLARATIONS_ONLY 1
-#endif
-#if defined(RVEGEN_PIPELINE_IMPLEMENTATION)
-#define RVEGEN_PIPELINE_INLINE
-#else
-#define RVEGEN_PIPELINE_INLINE inline
-#endif
-
 namespace rvegen {
 
 // Idempotent, thread-safe registration of every built-in type in every
 // registry. Cheap to call repeatedly.
-#if defined(RVEGEN_PIPELINE_DECLARATIONS_ONLY)
-void register_all_types();
-#elif defined(RVEGEN_PIPELINE_IMPLEMENTATION)
+#if defined(RVEGEN_PIPELINE_IMPLEMENTATION)
 namespace detail {
 // One translation unit each (src/register_*.cpp), so that no single one
 // instantiates the whole library.
-void register_compiled_basic_types();     // distributions, inputs, ...
+void register_compiled_basic_types();     // distributions, terminations
+void register_compiled_inputs();          // inputs, collision pairs
 void register_compiled_generators();
 void register_compiled_post_processes();
 } // namespace detail
@@ -83,6 +73,7 @@ void register_all_types() {
   static std::once_flag once;
   std::call_once(once, [] {
     detail::register_compiled_basic_types();
+    detail::register_compiled_inputs();
     detail::register_compiled_generators();
     detail::register_compiled_post_processes();
   });
@@ -101,122 +92,6 @@ inline void register_all_types() {
   });
 }
 #endif
-
-// Thrown by generate() when `progress.cancel` reports true after the
-// generator returned: the (partial) result is dropped and no writer runs.
-struct pipeline_cancelled : std::runtime_error {
-  pipeline_cancelled() : std::runtime_error{"rvegen: run cancelled"} {}
-};
-
-struct pipeline_options {
-  // Overrides the config's "seed" key when set (default 42 if neither).
-  std::optional<std::uint64_t> seed;
-  progress_options progress;
-  // Run the config's "postprocess" entries (writers with output paths).
-  bool run_postprocess = true;
-  // Line sinks. `info` gets CLI stdout lines (no trailing newline),
-  // `warn` the stderr warnings. Both default to no-ops.
-  std::function<void(std::string const&)> info = [](std::string const&) {};
-  std::function<void(std::string const&)> warn = [](std::string const&) {};
-  // Detail lines for a verbose run: where the seed came from, which
-  // parameters of a block took their default, how a relative path was
-  // resolved. Default: no-op.
-  std::function<void(std::string const&)> debug = [](std::string const&) {};
-  // File paths in the config. A string parameter of a block whose key ends
-  // in "_path" names a file: "output_path" of a post-process is written,
-  // any other one ("mesh_path") is read.
-  //   * A relative INPUT path is resolved against `input_dir`. The CLI and
-  //     rvegen.run(<file>) pass the directory of the config file, so a
-  //     config and the files it refers to can be moved together and run
-  //     from anywhere.
-  //   * A relative OUTPUT path is resolved against `output_dir`.
-  // An empty directory (the default) means the working directory. Absolute
-  // paths are never changed.
-  std::filesystem::path input_dir;
-  std::filesystem::path output_dir;
-  // Transition aid for callers that used to read every path relative to
-  // the working directory (the CLI, rvegen.run(<file>)): a relative input
-  // that does not exist in `input_dir` but does exist relative to the
-  // working directory is used from there, with a warning. Off by default,
-  // and off whenever the caller named the input directory explicitly: a
-  // stale file in the working directory must not replace a missing input.
-  bool input_cwd_fallback = false;
-  // An unknown top-level config key is an error: "post_process" instead of
-  // "postprocess" would otherwise run the whole generation and write
-  // nothing. false downgrades it to a warning. Keys starting with '_'
-  // ("_comment") are always allowed.
-  bool strict_keys = true;
-  // A generator also returns when it runs out of attempts. By default a
-  // missed termination target is a warning; with strict_targets (or
-  // "strict": true in the config) it is an error: generate() throws
-  // target_not_reached and no post-process runs.
-  bool strict_targets = false;
-  // The collision and mesh dispatchers of the run (context.h). nullptr:
-  // the process-wide defaults. generate(), check_config(),
-  // run_post_processes() and the ensemble use it on the calling thread
-  // while they run; the context must outlive those calls. Statistics or
-  // writers called directly after generate() returns need their own
-  // context_scope to use the same context.
-  rvegen::context<double>* context = nullptr;
-};
-
-// Thrown by generate() when the termination target was missed and the run
-// is strict (pipeline_options::strict_targets, "strict": true).
-struct target_not_reached : std::runtime_error {
-  explicit target_not_reached(generation_report r)
-      : std::runtime_error{r.summary()}, report{std::move(r)} {}
-  generation_report report;
-};
-
-// The generation report as JSON (Python summary, run_summary writer).
-[[nodiscard]] inline nlohmann::json report_to_json(generation_report const& r) {
-  return {{"termination", r.termination},
-          {"has_target", r.has_target},
-          {"target", r.target},
-          {"achieved", r.achieved},
-          {"attempts", r.attempts},
-          {"max_attempts", r.max_attempts},
-          {"min_gap", r.min_gap},
-          {"min_gap_relative", r.min_gap_relative},
-          {"wall_gap", r.wall_gap},
-          {"stop_reason", to_string(r.reason)},
-          {"target_reached", !r.target_missed()}};
-}
-
-// What every entry of "shapes" proposed (generation_report::proposals), for
-// the run info: [{"proposed", "stride", "sizes", "oriented", "axis_sum"}].
-[[nodiscard]] inline nlohmann::json
-proposals_to_json(generation_report const& r) {
-  nlohmann::json out = nlohmann::json::array();
-  for (auto const& p : r.proposals) {
-    out.push_back({{"proposed", p.proposed},
-                   {"stride", p.stride},
-                   {"sizes", p.sizes},
-                   {"oriented", p.oriented},
-                   {"axis_sum", p.axis_sum}});
-  }
-  return out;
-}
-
-struct pipeline_result {
-  using shape_vector = rve_generator_base<double>::shape_vector;
-
-  shape_vector shapes;
-  domain<double> domain_box{};   // default: the unit square
-  std::uint64_t seed{42};
-  std::optional<phase_collection<double>> phases;
-  std::vector<std::string> post_processes_run;   // "type" of each executed step
-  // What the generator achieved against the termination target (#119).
-  generation_report report;
-  // "seed", "report", "config": handed to every post-process
-  // (post_process_base::set_run_info) by run_post_processes().
-  nlohmann::json run_info;
-  // Writers built (and schema-validated) by generate() BEFORE the shapes
-  // are placed, so a bad "postprocess" block fails before any work or any
-  // output file; run_post_processes() executes them.
-  std::vector<std::unique_ptr<post_process_base<double>>> pending_post_processes;
-  bool post_processes_built = false;
-};
 
 namespace detail {
 
@@ -471,20 +346,6 @@ void with_context(std::string const& where, F&& f) {
 // Builds the config's "postprocess" writers into `result` (no output yet).
 // The paths in `config` are used as they are; `opts` only receives the
 // verbose lines.
-#if defined(RVEGEN_PIPELINE_DECLARATIONS_ONLY)
-void build_post_processes(nlohmann::json const& config, pipeline_result& result,
-                          pipeline_options const& opts = {});
-// Steps 1-7b: everything up to (and including) phase assignment.
-[[nodiscard]] pipeline_result generate(nlohmann::json const& config,
-                                       pipeline_options const& opts = {});
-// Validation only: as a run, up to compute(); places no shape.
-void check_config(nlohmann::json const& config, pipeline_options const& opts = {});
-// Step 8: the config's "postprocess" entries.
-void run_post_processes(nlohmann::json const& config, pipeline_result& result,
-                        pipeline_options const& opts = {});
-[[nodiscard]] pipeline_result run_pipeline(nlohmann::json const& config,
-                                           pipeline_options const& opts = {});
-#else
 RVEGEN_PIPELINE_INLINE void build_post_processes(nlohmann::json const& config,
                                  pipeline_result& result,
                                  pipeline_options const& opts = {}) {
@@ -879,6 +740,6 @@ run_pipeline(nlohmann::json const& config, pipeline_options const& opts = {}) {
   return result;
 }
 
-#endif
-
 } // namespace rvegen
+
+#endif // !RVEGEN_PIPELINE_DECLARATIONS_ONLY

@@ -15,6 +15,13 @@
 
 #include "rvegen/ensemble.h"
 #include "rvegen/pipeline.h"
+#include "rvegen/context.h"
+#include "rvegen/intersection/collision_dispatcher.h"
+#include "rvegen/pipeline_types.h"
+#include "rvegen/shapes/polyline_tube.h"
+#include "rvegen/statistics/geometry_summary.h"
+#include "rvegen/visualization/mesh_dispatcher.h"
+#include "rvegen/visualization/mesh_fallback.h"
 
 namespace {
 

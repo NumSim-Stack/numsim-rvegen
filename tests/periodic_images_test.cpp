@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rvegen/pipeline.h"
+#include "rvegen/rvegen.h"
 
 namespace {
 int failures = 0;

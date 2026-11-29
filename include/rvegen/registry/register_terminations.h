@@ -6,6 +6,8 @@
 
 #include <numsim-core/object_registry.h>
 
+#include "registry_types.h"
+
 #include "../termination/number_of_inclusions.h"
 #include "../termination/termination_base.h"
 #include "../termination/until_full.h"
@@ -14,16 +16,7 @@
 
 namespace rvegen {
 
-// Termination registry — CtorArgs are (parameter_handler_t const&,
-// domain<T> const& domain_box). Some terminations (volume_fraction)
-// need the domain to compute the target; others (number_of_inclusions)
-// ignore it but accept it for uniform construction.
-template <typename T = double>
-using termination_registry_t = numsim_core::object_registry<
-    termination_base<T>,
-    parameter_controller_t,
-    parameter_handler_t const,
-    domain<T> const>;
+// termination_registry_t is defined in registry_types.h.
 
 template <typename T = double>
 inline void register_number_of_inclusions() {

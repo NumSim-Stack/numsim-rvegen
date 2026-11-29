@@ -4,8 +4,10 @@
 
 #include <numsim-core/object_registry.h>
 
+#include "registry_types.h"
+
 #include "../inputs/box_input.h"
-#include "../inputs/circle_input.h"  // brings in distribution_map_t
+#include "../inputs/circle_input.h"
 #include "../inputs/ellipse_input.h"
 #include "../inputs/mesh_inclusion_input.h"
 #include "../inputs/polyline_tube_directional_input.h"
@@ -18,18 +20,7 @@
 
 namespace rvegen {
 
-// Input registry — CtorArgs include a distribution_map for resolving the
-// "use distribution X" cross-references encoded in the JSON config.
-//
-// Orchestration order is: register types → build distribution_map (each
-// distribution constructed via its own registry) → walk shapes section,
-// using the map to resolve names.
-template <typename T = double>
-using input_registry_t = numsim_core::object_registry<
-    shape_input_base<T>,
-    parameter_controller_t,
-    parameter_handler_t const,
-    distribution_map_t<T> const>;
+// input_registry_t is defined in registry_types.h.
 
 template <typename T = double>
 inline void register_circle_input() {

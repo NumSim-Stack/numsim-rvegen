@@ -27,7 +27,30 @@
 #include <string>
 #include <vector>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/distributions/constant_distribution.h"
+#include "rvegen/distributions/uniform_real_distribution.h"
+#include "rvegen/generators/periodic_generator.h"
+#include "rvegen/generators/rve_generator_base.h"
+#include "rvegen/generators/voronoi_generator_2d.h"
+#include "rvegen/generators/voronoi_generator_3d.h"
+#include "rvegen/inputs/box_input.h"
+#include "rvegen/inputs/circle_input.h"
+#include "rvegen/inputs/ellipse_input.h"
+#include "rvegen/inputs/sphere_input.h"
+#include "rvegen/intersection/aabb_overlap.h"
+#include "rvegen/metadata/info.h"
+#include "rvegen/phase/phase.h"
+#include "rvegen/postprocess/gmsh_geo_writer.h"
+#include "rvegen/shapes/box.h"
+#include "rvegen/shapes/circle.h"
+#include "rvegen/shapes/convex_polygon.h"
+#include "rvegen/shapes/ellipse.h"
+#include "rvegen/shapes/rectangle.h"
+#include "rvegen/shapes/shape_base.h"
+#include "rvegen/shapes/sphere.h"
+#include "rvegen/shapes/voronoi_cell.h"
+#include "rvegen/termination/number_of_inclusions.h"
+#include "rvegen/termination/volume_fraction.h"
 
 #ifndef RVEGEN_GMSH_EXECUTABLE
 #error "RVEGEN_GMSH_EXECUTABLE must be defined"

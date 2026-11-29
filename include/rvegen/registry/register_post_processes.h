@@ -4,6 +4,8 @@
 
 #include <numsim-core/object_registry.h>
 
+#include "registry_types.h"
+
 #include "../postprocess/gmsh_geo_writer.h"
 #include "../postprocess/post_process_base.h"
 #include "../postprocess/grain_orientation_writer.h"
@@ -19,16 +21,7 @@
 
 namespace rvegen {
 
-// Post-process registry — JSON-driven instantiation of post-processing
-// stages that run after generation. All output writers (gmsh_geo, voxel,
-// vtk_legacy, svg, svg_3d, three_js) are post-processes; each owns its
-// destination via output_path in its schema. A pipeline can run any
-// number of them, in order.
-template <typename T = double>
-using post_process_registry_t = numsim_core::object_registry<
-    post_process_base<T>,
-    parameter_controller_t,
-    parameter_handler_t const>;
+// post_process_registry_t is defined in registry_types.h.
 
 template <typename T = double>
 inline void register_gmsh_geo_writer() {

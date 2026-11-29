@@ -10,7 +10,11 @@
 #include <stdexcept>
 #include <vector>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/generators/voronoi_generator_2d.h"
+#include "rvegen/generators/voronoi_generator_3d.h"
+#include "rvegen/postprocess/gmsh_geo_writer.h"
+#include "rvegen/shapes/convex_polygon.h"
+#include "rvegen/shapes/voronoi_cell.h"
 
 namespace {
 
