@@ -144,7 +144,7 @@ public:
       }
       std::sort(by_angle.begin(), by_angle.end());
       std::vector<std::uint32_t> cap;
-      for (auto const& [angle, id] : by_angle) cap.push_back(id);
+      for (auto const& entry : by_angle) cap.push_back(entry.second);
       faces.push_back(std::move(cap));
     }
     _v = std::move(v);

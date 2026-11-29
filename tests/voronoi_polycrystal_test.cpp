@@ -353,6 +353,48 @@ void check_weighted_empty(rvegen::voronoi_backend backend) {
   REQUIRE(ok.build_checked().size() == 3);
 }
 
+// Many empty power cells (#175 review): a cut-down cell that empties is
+// returned at once as the empty placeholder, not built again from all 27 N
+// planes (that took 12 s per empty cell at 60 seeds).
+void check_weighted_many_empty() {
+  for (int n : {3, 4}) {
+    const std::array<double, 3> L{1.0, 1.0 * n / 3.0, 0.5};
+    seeds3_t seeds;
+    std::vector<double> w;
+    for (int i = 0; i < n; ++i)
+      for (int j = 0; j < n; ++j)
+        for (int k = 0; k < n; ++k) {
+          seeds.push_back({(i + 0.5) / n * L[0], (j + 0.5) / n * L[1], (k + 0.5) / n * L[2]});
+          w.push_back(static_cast<double>((seeds.size() * 7919) % 13) * 1.2e-2);
+        }
+    const auto t0 = std::chrono::steady_clock::now();
+    rvegen::voronoi_generator_3d<double> gen{L[0], L[1], L[2], seeds,
+                                             rvegen::voronoi_backend::in_house, true, w};
+    const auto cells = gen.build();
+    const double secs =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const auto empty = gen.empty_cell_indices(cells);
+    double total = 0;
+    for (auto const& c : cells) total += c->volume();
+    std::cout << "weighted periodic lattice " << n << "^3: " << empty.size()
+              << " empty cells, volume ratio " << total / (L[0] * L[1] * L[2]) << " in "
+              << secs << " s\n";
+    REQUIRE(empty.size() >= 5);
+    REQUIRE(std::abs(total / (L[0] * L[1] * L[2]) - 1.0) < 1e-9);
+#ifdef NDEBUG
+    REQUIRE(secs < 5.0);
+#endif
+#ifdef RVEGEN_WITH_VORO_PP
+    rvegen::voronoi_generator_3d<double> ref{L[0], L[1], L[2], seeds,
+                                             rvegen::voronoi_backend::voro_pp, true, w};
+    const auto expected = ref.build();
+    REQUIRE(expected.size() == cells.size());
+    for (std::size_t i = 0; i < cells.size() && i < expected.size(); ++i)
+      REQUIRE(std::abs(cells[i]->volume() - expected[i]->volume()) < 1e-9);
+#endif
+  }
+}
+
 void check_thin_periodic(rvegen::voronoi_backend backend) {
   const std::array<double, 3> L{1.0, 1.0, 1e-4};
   auto s = make_seeds3(12, L, 21);
@@ -366,6 +408,7 @@ void check_thin_periodic(rvegen::voronoi_backend backend) {
 
 void test_weighted_empty_and_thin_periodic() {
   check_weighted_empty(rvegen::voronoi_backend::in_house);
+  check_weighted_many_empty();
   check_thin_periodic(rvegen::voronoi_backend::in_house);
 #ifdef RVEGEN_WITH_VORO_PP
   check_weighted_empty(rvegen::voronoi_backend::voro_pp);

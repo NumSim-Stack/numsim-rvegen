@@ -395,8 +395,9 @@ private:
   }
 
   // Periodic cell of seed i: planes against the 3x3x3 images, pruned to
-  // those that cut the cell (see header comment). No box planes: the 6 own-image planes
-  // already confine the cell to [Pi - L/2, Pi + L/2] per axis.
+  // those that cut the cell (see header comment). No box planes: the 6
+  // own-image planes already confine the cell to [Pi - L/2, Pi + L/2] per
+  // axis.
   [[nodiscard]] std::unique_ptr<shape_base<T>>
   build_periodic_cell(std::size_t i) const {
     struct image { half_space h; T dist2; bool own_axis; };
@@ -469,13 +470,14 @@ private:
       if (cell.clip(im.h.A, im.h.B, im.h.C, im.h.D, tol)) R = cell.radius(Pi);
       if (cell.empty()) break;
     }
-    std::vector<half_space> hs;
     if (cell.empty()) {
-      // Cannot happen for a seed inside its own cell; fall back to every
-      // plane that can reach the box.
-      for (auto const& im : imgs) hs.push_back(im.h);
-      return build_cell_from(hs, &Pi, cell.initial_radius());
+      // An empty power cell: a seed whose weight is far below its
+      // neighbours' (weighted builds; empty_cell_indices reports it). Also
+      // a cell thinner than 2 tol, which has no volume either. The same
+      // placeholder build_cell_from returns when no vertex is left.
+      return std::make_unique<voronoi_cell<T>>();
     }
+    std::vector<half_space> hs;
     for (auto const& im : imgs) {
       const T dist = im.h.D - (im.h.A * Pi[0] + im.h.B * Pi[1] + im.h.C * Pi[2]);
       if (dist > R + margin) continue;
@@ -491,12 +493,12 @@ private:
     return build_cell_from(half_spaces_for(i));
   }
 
-  [[nodiscard]] std::unique_ptr<shape_base<T>>
   // `centre`, `radius`: when given, the cell is known to lie within
   // `radius` of `centre`, so a pair of planes whose line of intersection
   // passes farther away cannot hold a vertex and its triples are skipped.
   // The candidates that remain, and their order, are the same as without
   // the bound; it only saves the work (#175).
+  [[nodiscard]] std::unique_ptr<shape_base<T>>
   build_cell_from(std::vector<half_space> const& hs,
                   seed_type const* centre = nullptr, T radius = T{0}) const {
     const std::size_t H = hs.size();
@@ -529,7 +531,9 @@ private:
       // + beta n_b with alpha + beta c = d_a, alpha c + beta = d_b.
       const T c = hs[a].A * hs[b].A + hs[a].B * hs[b].B + hs[a].C * hs[b].C;
       const T s2 = T{1} - c * c;
-      if (!(s2 > T{1e-12})) return false;  // nearly parallel: leave it to the solve
+      // Nearly parallel: alpha and beta lose ~eps / s2 of their accuracy,
+      // more than the slack of `reach`; leave the pair to the solve.
+      if (!(s2 > T{1e-8})) return false;
       const T da = from_centre[a], db = from_centre[b];
       const T alpha = (da - c * db) / s2, beta = (db - c * da) / s2;
       const T dist2 = alpha * alpha + beta * beta + T{2} * alpha * beta * c;
