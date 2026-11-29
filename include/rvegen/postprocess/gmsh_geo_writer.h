@@ -117,9 +117,10 @@ namespace rvegen {
 // a high wall are created as translates of those on the low wall, which
 // makes the two partitions identical; each boundary face (curve) on a low
 // wall is then tied to its translate with `Periodic Surface` (`Curve`).
-// The tolerance is 1e-5 of the longest box edge (2e-5, 5e-6 or 4e-5, tried in
-// this order, for a periodic tessellation that does not close at 1e-5), also
-// for a thin box: a box thinner than about 1e-3 of its length is visibly changed by it.
+// The tolerance is 1e-5 of the longest box edge, also for a thin box: a box
+// thinner than about 1e-3 of its length is visibly changed by it. A periodic
+// tessellation that does not close at 1e-5 is tried at 2e-5, 5e-6 and 4e-5
+// (the file then names the tolerance in a comment).
 // Cells that are not a periodic tessellation of the box are rejected.
 // Coordinates are written box-relative with Mesh.ScalingFactor = L like
 // the inclusion path (see step 0), so the merge tolerance and gmsh's own
@@ -610,6 +611,17 @@ private:
             }
         if (!copy) cells[k].push_back(n);
       }
+      // A long chain would move points by much more than the tolerance.
+      for (std::size_t n = 0; n < raw.size(); ++n) {
+        auto const& r = raw[find_root(n)];
+        for (std::size_t a = 0; a < 3; ++a)
+          if (std::abs(raw[n][a] - r[a]) > value_type{10} * tol)
+            throw std::runtime_error{
+                "gmsh_geo_writer: tessellation vertices each closer than " +
+                raw_num(tol) +
+                " to the next form a chain longer than 10 times that; they "
+                "cannot be merged into one point"};
+      }
     }
     // The point id of raw point n.
     std::size_t merged(std::size_t n) {
@@ -957,10 +969,9 @@ private:
               " is not a closed polyhedron after merging features below " +
               raw_num(topo.tol) + " (an edge is not shared by exactly two of "
               "its faces): the seeds form a nearly degenerate configuration "
-              "(a lattice jittered by more than 0 but less than ~1e-5 of "
-              "the cell size, or almost coincident seeds), which the "
-              "Voronoi generator cannot resolve reliably. Separate the "
-              "seeds further or snap them exactly onto the lattice"};
+              "(a slightly jittered lattice, or almost coincident seeds). "
+              "Separate the seeds further or snap them exactly onto the "
+              "lattice"};
         }
       }
     }
@@ -1008,6 +1019,9 @@ private:
     }
 
     write_header(out, false);
+    if (relative_tol != value_type{1e-5})
+      out << "// vertices within " << raw_num(relative_tol)
+          << " of the longest box edge merged (1e-5 does not close the cells)\n";
     for (std::size_t k = 0; k < topo.points.size(); ++k) {
       auto const& p = topo.points[k];
       out << "Point(" << k + 1 << ") = {" << num(p[0]) << ", " << num(p[1])

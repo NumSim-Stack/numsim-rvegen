@@ -1627,6 +1627,23 @@ void test_tessellation_duplicate_seeds_and_holes() {
     catch (std::runtime_error const& e) { msg = e.what(); }
     REQUIRE(msg.find("not a closed polyhedron") != std::string::npos);
   }
+  {  // vertices closer than the tolerance along an arc 30 times as long
+    std::vector<std::array<double, 2>> v{{0.0, 0.0}, {1.0, 0.0}};
+    for (int k = 0; k <= 100; ++k) {
+      const double phi = k * 0.01 * std::acos(0.0);
+      v.push_back({1.0 - 3e-4 * (1.0 - std::cos(phi)),
+                   1.0 - 3e-4 * (1.0 - std::sin(phi))});
+    }
+    v.push_back({0.0, 1.0});
+    shape_vector shapes;
+    shapes.push_back(std::make_unique<rvegen::convex_polygon<double>>(v));
+    rvegen::gmsh_geo_writer<double> w{};
+    w.set_tessellation(true);
+    std::string msg;
+    try { std::ostringstream buf; w.write(buf, shapes, {1.0, 1.0, 0.0}); }
+    catch (std::runtime_error const& e) { msg = e.what(); }
+    REQUIRE(msg.find("form a chain") != std::string::npos);
+  }
   {  // phases would be silently ignored: rejected
     rvegen::voronoi_generator_3d<double> gen{
         1.0, 1.0, 1.0, {{0.25, 0.5, 0.5}, {0.75, 0.5, 0.5}}};
