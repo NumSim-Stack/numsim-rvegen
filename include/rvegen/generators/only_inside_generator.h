@@ -19,14 +19,12 @@ namespace rvegen {
 //
 // Algorithm: round-robin over inputs; for each step, sample a candidate from
 // the next input, compute its bounding box, reject if (a) bounding box is
-// not contained in [0, Lx] × [0, Ly] × [0, Lz] or (b) bounding box overlaps
-// any accepted shape's bounding box. Stops when the termination predicate
+// not contained in [0, Lx] × [0, Ly] × [0, Lz] or (b) it collides with an
+// accepted shape: the grid broad phase (aabb_grid.h) hands out the shapes
+// whose bounding boxes overlap the candidate's, and the collision
+// dispatcher tests each pair exactly (bounding boxes only for a pair of
+// types without a registered test). Stops when the termination predicate
 // fires or after max_attempts iterations (whichever comes first).
-//
-// AABB overlap is a conservative collision check — true intersections are
-// always rejected; some non-intersections are also rejected (false positives
-// reduce achievable packing density). A precise pairwise dispatcher comes in
-// a later phase.
 template <typename T = double>
 class only_inside_generator final : public rve_generator_base<T> {
 public:

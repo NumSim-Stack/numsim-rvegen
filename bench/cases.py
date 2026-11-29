@@ -79,6 +79,28 @@ def spheres(n, fill, generator="periodic", post=()):
     }
 
 
+def spheres_two_sizes(n, fill, ratio, generator="periodic"):
+    """Two sphere sizes, `ratio` apart in radius, about n spheres: the
+    generator proposes from the two entries in turn, so the large ones fill
+    early and every later lookup meets both sizes (the grid's mixed-size
+    case)."""
+    r = (fill / (4.0 / 3.0 * math.pi * n)) ** (1.0 / 3.0)
+    sphere = {"type": "sphere_input", "pos_x_dist": "pos", "pos_y_dist": "pos",
+              "pos_z_dist": "pos"}
+    return {
+        "domain_box": [1.0, 1.0, 1.0],
+        "seed": 1,
+        "distributions": {"pos": _uniform(0.0, 1.0),
+                          "small": {"type": "constant", "value": r},
+                          "large": {"type": "constant", "value": ratio * r}},
+        "shapes": [dict(sphere, radius_dist="large"),
+                   dict(sphere, radius_dist="small")],
+        "generator": _generator(generator),
+        "termination": {"type": "volume_fraction", "target_fraction": fill},
+        "postprocess": [],
+    }
+
+
 def mixed_2d(n, fill=0.25):
     """Circles, rectangles and rotated ellipses, about n in all."""
     s = math.sqrt(fill / n)  # side of the square one inclusion has to itself
@@ -264,6 +286,9 @@ def cases():
     for n in (10_000, 100_000):
         add(f"mixed_3d_{n}", "spheres + boxes, 15 %", n, "attempts",
             mixed_3d(n))
+    for n in (10_000, 100_000):
+        add(f"spheres_1_10_{n}", "spheres of two sizes 1:10, periodic, 30 %",
+            n, "attempts", spheres_two_sizes(n, 0.30, 10.0))
     # Dense packings: relaxation sweeps, not attempts; no scaling check (the
     # number of sweeps is a property of the filling, not of the size).
     for n in (1_000, 10_000, 100_000):
