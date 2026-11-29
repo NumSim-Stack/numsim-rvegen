@@ -77,6 +77,19 @@ public:
     }
   }
 
+  // operator() for callers that may run while another thread's refresh_if
+  // installs entries: the entry is read under the same lock, the
+  // conversion runs outside it.
+  [[nodiscard]] triangle_mesh<T> locked_call(shape_base<T> const& s) {
+    fn_t fn = nullptr;
+    {
+      std::lock_guard<std::mutex> lk{_refresh_mtx};
+      const auto idx = static_cast<std::size_t>(s.shape_id());
+      if (idx < _table.size()) fn = _table[idx];
+    }
+    return fn ? fn(s) : triangle_mesh<T>{};
+  }
+
   // Register a concrete shape's free `to_mesh(Shape const&)` overload.
   // Idempotent — calling twice with the same Shape replaces the entry.
   template <typename Shape>

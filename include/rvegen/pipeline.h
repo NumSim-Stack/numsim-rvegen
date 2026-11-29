@@ -74,11 +74,6 @@ struct pipeline_cancelled : std::runtime_error {
 struct pipeline_options {
   // Overrides the config's "seed" key when set (default 42 if neither).
   std::optional<std::uint64_t> seed;
-  // The collision and mesh dispatchers of the run (context.h). nullptr:
-  // the process-wide defaults. generate(), check_config() and
-  // run_post_processes() use it on the calling thread for their duration;
-  // the context must outlive those calls.
-  rvegen::context<double>* context = nullptr;
   progress_options progress;
   // Run the config's "postprocess" entries (writers with output paths).
   bool run_postprocess = true;
@@ -119,6 +114,13 @@ struct pipeline_options {
   // "strict": true in the config) it is an error: generate() throws
   // target_not_reached and no post-process runs.
   bool strict_targets = false;
+  // The collision and mesh dispatchers of the run (context.h). nullptr:
+  // the process-wide defaults. generate(), check_config(),
+  // run_post_processes() and the ensemble use it on the calling thread
+  // while they run; the context must outlive those calls. Statistics or
+  // writers called directly after generate() returns need their own
+  // context_scope to use the same context.
+  rvegen::context<double>* context = nullptr;
 };
 
 // Thrown by generate() when the termination target was missed and the run

@@ -24,13 +24,19 @@
 //     concurrently, with different registrations.
 //   * context_scope is per thread: it changes nothing for other threads.
 //     A generator or writer must run on the thread that holds the scope
-//     (the library starts no threads of its own).
+//     (the library starts no threads of its own). Scopes end in reverse
+//     order, and the context must outlive them (checked in debug builds).
+//   * The defaults and the per-thread "current" pointers are inline
+//     variables: one per program, but one per shared library when rvegen
+//     is compiled into several with hidden symbols (as instance() was).
 //
 // The type registries (generators, distributions, writers, ...) stay
 // process-wide: numsim-core's object_registry has only instance(). They
 // are filled once with the built-ins (register_all_types) and read-only
 // afterwards, so concurrent runs are safe; a type registered there is
 // visible to every context.
+
+#include <cassert>
 
 #include "intersection/collision_dispatcher.h"
 #include "registry/register_collisions.h"
@@ -87,12 +93,16 @@ public:
   explicit context_scope(context<T>& ctx) noexcept : context_scope{&ctx} {}
   explicit context_scope(context<T>* ctx) noexcept {
     if (!ctx) return;
-    _active = true;
+    _ctx = ctx;
     _collisions = collision_dispatcher<T>::exchange_current(&ctx->collisions());
     _meshes = mesh_dispatcher<T>::exchange_current(&ctx->meshes());
   }
+  // Scopes end in reverse order of their start, and a context outlives
+  // every scope on it.
   ~context_scope() {
-    if (!_active) return;
+    if (!_ctx) return;
+    assert(&collision_dispatcher<T>::current() == &_ctx->collisions() &&
+           "context_scope: scopes on one thread must end in reverse order");
     collision_dispatcher<T>::exchange_current(_collisions);
     mesh_dispatcher<T>::exchange_current(_meshes);
   }
@@ -100,7 +110,7 @@ public:
   context_scope& operator=(context_scope const&) = delete;
 
 private:
-  bool _active{false};
+  context<T>* _ctx{nullptr};
   collision_dispatcher<T>* _collisions{nullptr};
   mesh_dispatcher<T>* _meshes{nullptr};
 };

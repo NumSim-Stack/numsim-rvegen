@@ -327,6 +327,8 @@ measure_realisation(nlohmann::json const& config, std::uint64_t seed, double siz
                     pipeline_options options) {
   options.seed = seed;
   options.run_postprocess = false;
+  // The gap statistics below use the run's context too, not only generate().
+  const context_scope<double> scope{options.context};
   auto result = generate(config, options);
   ensemble_row row;
   row.seed = seed;

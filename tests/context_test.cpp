@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rvegen/ensemble.h"
 #include "rvegen/pipeline.h"
 
 namespace {
@@ -146,7 +147,7 @@ void test_concurrent_runs_match_sequential() {
   bool named = false;
   try {
     (void)fingerprint(spheres_3d(), &empty);
-  } catch (std::invalid_argument const& e) {
+  } catch (std::logic_error const& e) {
     named = std::string{e.what()}.find("no test for this shape type") != std::string::npos;
   }
   REQUIRE(named);
@@ -169,12 +170,45 @@ void test_concurrent_runs_match_sequential() {
   REQUIRE(mismatches == 0);
 }
 
+// The ensemble measures its gaps in the run's context too: in an empty
+// context (bounding-box tests) the gap mean is the one measured there, not
+// the one the exact tests of the global default would give.
+void test_ensemble_gaps_use_the_context() {
+  ctx_t empty{ctx_t::empty};
+  rvegen::ensemble_options e;
+  e.seeds = {7};
+  e.pipeline.context = &empty;
+  const auto rows = rvegen::run_ensemble(mixed_2d(), e);
+  REQUIRE(rows.size() == 1 && rows[0].gap_mean.has_value());
+
+  rvegen::pipeline_options opts;
+  opts.context = &empty;
+  opts.seed = 7;
+  opts.run_postprocess = false;
+  const auto result = rvegen::generate(mixed_2d(), opts);
+  auto gap_mean = [&] {
+    rvegen::geometry_summary_options g;
+    g.nx = g.ny = g.nz = 0;
+    return rvegen::geometry_summary(result.shapes, result.domain_box, nullptr, nullptr, g)
+        ["gap"]["nearest_neighbour"]["mean"].get<double>();
+  };
+  const double global = gap_mean();
+  double in_context = 0;
+  {
+    rvegen::context_scope scope{empty};
+    in_context = gap_mean();
+  }
+  REQUIRE(in_context != global);   // the two dispatchers measure differently
+  if (rows.size() == 1 && rows[0].gap_mean) REQUIRE(*rows[0].gap_mean == in_context);
+}
+
 } // namespace
 
 int main() {
   test_scope_selects_dispatchers();
   test_lazy_meshes_go_to_the_context();
   test_concurrent_runs_match_sequential();
+  test_ensemble_gaps_use_the_context();
   if (failures) {
     std::cerr << failures << " failure(s)\n";
     return EXIT_FAILURE;

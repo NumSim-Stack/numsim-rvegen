@@ -96,15 +96,14 @@ mesh_or_warn(shape_base<T> const& shape, char const* writer_name) {
   // Nobody else populates the default dispatcher in library code; if the
   // host app has no conversion for this shape, install any missing
   // built-ins (host registrations, including overrides of built-ins, are
-  // kept). The check-and-register runs under the dispatcher's lock so
-  // concurrent writers do not race on the table; the lock also orders the
-  // registration before every writer's subsequent read. Only a table that
-  // changed since the last check is touched, so the steady state is
-  // read-only. (Hosts that register their own shapes must still do so
-  // before starting writers.)
+  // kept). The check-and-register and the lookup run under the
+  // dispatcher's lock, so writers sharing a dispatcher do not race on the
+  // table while one of them installs. Only a table that changed since the
+  // last check is touched. (Hosts that register their own shapes must
+  // still do so before starting writers.)
   d.refresh_if([&](mesh_dispatcher<T> const& m) { return !m.handles(shape); },
                [](mesh_dispatcher<T>& m) { register_missing_meshes<T>(m); });
-  auto m = d(shape);
+  auto m = d.locked_call(shape);
   if (m.empty()) warn_unrendered_once(shape, writer_name);
   return m;
 }

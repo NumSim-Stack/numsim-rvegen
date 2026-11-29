@@ -82,6 +82,12 @@ its thread with `rvegen::context_scope scope{ctx};`. Rules:
   different registrations and run at the same time.
 - A scope applies to its own thread only. The library starts no threads
   of its own, so a run stays on the thread that holds the scope.
+- Statistics or writers that are called directly, after `generate()`
+  returns, need their own `context_scope` to use the run's context. The
+  ensemble keeps its scope for its gap statistics.
+- With rvegen compiled into several shared libraries with hidden
+  symbols, each library has its own defaults and its own current context,
+  just as each already had its own `instance()`.
 - `rvegen::context<double>{rvegen::context<double>::empty}` has nothing
   registered. Pairs then fall back to bounding boxes, which
   `dense_periodic` refuses. The writers install the built-in meshes on
