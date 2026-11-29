@@ -53,6 +53,9 @@ public:
   }
   [[nodiscard]] T initial_radius() const noexcept { return _initial_radius; }
 
+  // The vertices (a vertex that lost all its faces may still be listed).
+  [[nodiscard]] std::vector<point> const& vertices() const noexcept { return _v; }
+
   // max over the vertices of a x + b y + c z - d: how far the polytope
   // reaches past the plane (negative: it stays inside by that much).
   [[nodiscard]] T max_excess(T a, T b, T c, T d) const noexcept {

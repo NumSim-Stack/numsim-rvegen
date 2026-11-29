@@ -29,10 +29,11 @@
 // its box by the planes of the nearest seeds (#175, #177), so H is the
 // number of the cell's neighbours, not N + 5, for seeds in general
 // position; collecting and sorting the N candidate planes per cell makes
-// the whole build grow about like N^1.7. Seeds on a common sphere or
-// circle are the exception: every plane passes through the same points,
-// none can be dropped, and a cell costs O(N^4) as before (100 seeds on a
-// sphere ~7 s). The constructor rejects more
+// the whole build grow about like N^1.7. The vertices are found only among
+// the planes through each vertex of the clipped polytope (#185), so seeds
+// on a common sphere or circle, where every plane passes through the same
+// point, cost no more than others (100 on a sphere: 7 s before, 0.004 s
+// now). The constructor rejects more
 // than voronoi_in_house_max_seeds(periodic) seeds (see there for timings)
 // unless it is told to allow the slow backend: switch to Voro++ for larger
 // N.
@@ -122,8 +123,8 @@ enum class voronoi_backend { in_house, voro_pp };
 // tessellation of random seeds in a unit box (only the planes that cut a
 // cell reach the vertex enumeration, #175 and #177):
 //   bounded:  N = 300 ~ 0.02 s, N = 3000 ~ 0.4 s, N = 10000 ~ 2.3 s (before
-//             #177, N = 300 took 85 to 150 s); seeds on a common sphere or
-//             circle stay slow (see the header comment);
+//             #177, N = 300 took 85 to 150 s), seeds on a common sphere
+//             or circle too since #185 (N = 1000 on a sphere ~0.4 s);
 //   periodic: N = 400 ~ 0.13 s, N = 1600 ~ 1.3 s, N = 3000 ~ 4 s (before
 //             #175, N = 1600 took 826 s).
 // The grain-size iteration repeats the tessellation up to 1000 times, so use
@@ -481,7 +482,7 @@ private:
       if (from_seed(c.h) > R + margin) continue;
       if (cell.max_excess(c.h.A, c.h.B, c.h.C, c.h.D) >= -margin) hs.push_back(c.h);
     }
-    return build_cell_from(hs, &Pi, R + margin);
+    return build_cell_from(hs, &Pi, R + margin, &cell.vertices());
   }
 
   // Periodic cell of seed i: planes against the 3x3x3 images. No box
@@ -541,9 +542,20 @@ private:
   // passes farther away cannot hold a vertex and its triples are skipped.
   // The candidates that remain, and their order, are the same as without
   // the bound; it only saves the work (#175).
+  //
+  // `hints`: the vertices of the cell, approximately (the clipped polytope,
+  // #185). A vertex of the cell lies on the planes of its triple, so only
+  // triples of planes that pass near one hint are tried: the same
+  // candidates, in the same order, as all O(H^3) triples, at O(V H) for
+  // the selection. Where many planes meet at one point (seeds on a common
+  // sphere or circle: every bisector passes through the centre or the
+  // axis), the triples of that point alone are O(H^3); there the first
+  // valid triple stands for the vertex, and every plane through it is
+  // added to it.
   [[nodiscard]] std::unique_ptr<shape_base<T>>
   build_cell_from(std::vector<half_space> const& hs,
-                  seed_type const* centre = nullptr, T radius = T{0}) const {
+                  seed_type const* centre = nullptr, T radius = T{0},
+                  std::vector<std::array<T, 3>> const* hints = nullptr) const {
     const std::size_t H = hs.size();
 
     // For each candidate vertex, remember WHICH half-spaces it
@@ -583,41 +595,94 @@ private:
       return dist2 > reach * reach;
     };
 
-    for (std::size_t a = 0; a < H; ++a) {
-      for (std::size_t b = a + 1; b < H; ++b) {
-        if (line_too_far(a, b)) continue;
-        for (std::size_t c = b + 1; c < H; ++c) {
-          Eigen::Matrix3<T> M;
-          M << hs[a].A, hs[a].B, hs[a].C,
-               hs[b].A, hs[b].B, hs[b].C,
-               hs[c].A, hs[c].B, hs[c].C;
-          Eigen::Vector3<T> rhs;
-          rhs << hs[a].D, hs[b].D, hs[c].D;
-          Eigen::PartialPivLU<Eigen::Matrix3<T>> lu{M};
-          // Unit normals → |det| is a dimensionless sine-volume.
-          const T det = std::abs(M.determinant());
-          if (det < T{1e-10}) {
-            continue;   // parallel / coplanar — no unique intersection
-          }
-          const Eigen::Vector3<T> x = lu.solve(rhs);
-          if (centre) {
-            const T ex = x[0] - (*centre)[0], ey = x[1] - (*centre)[1],
-                    ez = x[2] - (*centre)[2];
-            if (ex * ex + ey * ey + ez * ez > reach * reach) continue;
-          }
-          const T err = T{64} * std::numeric_limits<T>::epsilon() *
-                        std::max({_Lx, _Ly, _Lz}) / det;
-          // Feasibility: all half-spaces satisfied within tolerance.
-          bool feasible = true;
-          for (std::size_t k = 0; k < H; ++k) {
-            if (k == a || k == b || k == c) continue;
-            const T lhs = hs[k].A * x[0] + hs[k].B * x[1] + hs[k].C * x[2];
-            if (lhs > hs[k].D + tol) { feasible = false; break; }
-          }
-          if (!feasible) continue;
-          cands.push_back({x, {a, b, c}, err});
+    // Adds the vertex of planes a < b < c when it exists and is feasible.
+    auto try_triple = [&](std::size_t a, std::size_t b, std::size_t c) {
+      Eigen::Matrix3<T> M;
+      M << hs[a].A, hs[a].B, hs[a].C,
+           hs[b].A, hs[b].B, hs[b].C,
+           hs[c].A, hs[c].B, hs[c].C;
+      Eigen::Vector3<T> rhs;
+      rhs << hs[a].D, hs[b].D, hs[c].D;
+      Eigen::PartialPivLU<Eigen::Matrix3<T>> lu{M};
+      // Unit normals → |det| is a dimensionless sine-volume.
+      const T det = std::abs(M.determinant());
+      if (det < T{1e-10}) {
+        return false;   // parallel / coplanar — no unique intersection
+      }
+      const Eigen::Vector3<T> x = lu.solve(rhs);
+      if (centre) {
+        const T ex = x[0] - (*centre)[0], ey = x[1] - (*centre)[1],
+                ez = x[2] - (*centre)[2];
+        if (ex * ex + ey * ey + ez * ez > reach * reach) return false;
+      }
+      const T err = T{64} * std::numeric_limits<T>::epsilon() *
+                    std::max({_Lx, _Ly, _Lz}) / det;
+      // Feasibility: all half-spaces satisfied within tolerance.
+      for (std::size_t k = 0; k < H; ++k) {
+        if (k == a || k == b || k == c) continue;
+        const T lhs = hs[k].A * x[0] + hs[k].B * x[1] + hs[k].C * x[2];
+        if (lhs > hs[k].D + tol) return false;
+      }
+      cands.push_back({x, {a, b, c}, err});
+      return true;
+    };
+
+    // Points where many planes meet, and the planes through them (#185).
+    std::vector<std::vector<std::size_t>> crowded;
+    if (!hints) {
+      for (std::size_t a = 0; a < H; ++a) {
+        for (std::size_t b = a + 1; b < H; ++b) {
+          if (line_too_far(a, b)) continue;
+          for (std::size_t c = b + 1; c < H; ++c) (void)try_triple(a, b, c);
         }
       }
+    } else {
+      // A plane through a vertex of the cell passes within roundoff of the
+      // hint; the margin is the one the plane selection uses.
+      const T near = T{1024} * tol + T{1e-6} * scale();
+      constexpr std::size_t few = 12;   // up to 220 triples at one point
+      std::vector<std::array<std::size_t, 3>> triples;
+      for (auto const& p : *hints) {
+        std::vector<std::size_t> on;
+        for (std::size_t k = 0; k < H; ++k) {
+          const T s = hs[k].A * p[0] + hs[k].B * p[1] + hs[k].C * p[2] - hs[k].D;
+          if (std::abs(s) <= near) on.push_back(k);
+        }
+        if (on.size() < 3) continue;
+        if (on.size() > few) {
+          crowded.push_back(std::move(on));
+          continue;
+        }
+        for (std::size_t a = 0; a < on.size(); ++a)
+          for (std::size_t b = a + 1; b < on.size(); ++b) {
+            if (line_too_far(on[a], on[b])) continue;
+            for (std::size_t c = b + 1; c < on.size(); ++c)
+              triples.push_back({on[a], on[b], on[c]});
+          }
+      }
+      std::sort(triples.begin(), triples.end());
+      triples.erase(std::unique(triples.begin(), triples.end()), triples.end());
+      for (auto const& t : triples) (void)try_triple(t[0], t[1], t[2]);
+      // A crowded point: its first valid triple, in the order above.
+      for (auto const& on : crowded) {
+        bool found = false;
+        for (std::size_t a = 0; a < on.size() && !found; ++a)
+          for (std::size_t b = a + 1; b < on.size() && !found; ++b) {
+            if (line_too_far(on[a], on[b])) continue;
+            for (std::size_t c = b + 1; c < on.size() && !found; ++c)
+              found = try_triple(on[a], on[b], on[c]);
+          }
+      }
+      // The order of the full enumeration: by triple.
+      std::stable_sort(cands.begin(), cands.end(),
+                       [](candidate const& l, candidate const& r) {
+                         return l.on_planes < r.on_planes;
+                       });
+      cands.erase(std::unique(cands.begin(), cands.end(),
+                              [](candidate const& l, candidate const& r) {
+                                return l.on_planes == r.on_planes;
+                              }),
+                  cands.end());
     }
 
     if (cands.empty()) {
@@ -658,6 +723,25 @@ private:
         verts.push_back(c.point);
         vert_planes.emplace_back(c.on_planes.begin(), c.on_planes.end());
         vert_err.push_back(c.err);
+      }
+    }
+
+    // A crowded point stands for all its triples: every plane through it
+    // belongs to its vertex.
+    for (auto const& on : crowded) {
+      for (std::size_t v = 0; v < verts.size(); ++v) {
+        std::vector<std::size_t> add;
+        for (auto k : on) {
+          const T s = hs[k].A * verts[v][0] + hs[k].B * verts[v][1] +
+                      hs[k].C * verts[v][2] - hs[k].D;
+          if (std::abs(s) <= merge_tol + vert_err[v]) add.push_back(k);
+        }
+        // The vertex of this point: on at least three of its planes.
+        if (add.size() < 3) continue;
+        for (auto k : add)
+          if (std::find(vert_planes[v].begin(), vert_planes[v].end(), k) ==
+              vert_planes[v].end())
+            vert_planes[v].push_back(k);
       }
     }
 
