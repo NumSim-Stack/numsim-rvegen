@@ -13,12 +13,12 @@ OUTPUT_DIRECTORY       = @CMAKE_CURRENT_BINARY_DIR@/docs
 
 INPUT                  = @CMAKE_CURRENT_SOURCE_DIR@/include \
                          @CMAKE_CURRENT_SOURCE_DIR@/README.md \
-                         @CMAKE_CURRENT_SOURCE_DIR@/docs/extending.md
+                         @CMAKE_CURRENT_SOURCE_DIR@/docs
 
 USE_MDFILE_AS_MAINPAGE = @CMAKE_CURRENT_SOURCE_DIR@/README.md
 RECURSIVE              = YES
 FILE_PATTERNS          = *.h *.hpp *.md
-EXCLUDE_PATTERNS       = */external/* */build/*
+EXCLUDE_PATTERNS       = */external/* */build/* */docs/issues/*
 
 EXTRACT_ALL            = YES
 EXTRACT_PRIVATE        = NO

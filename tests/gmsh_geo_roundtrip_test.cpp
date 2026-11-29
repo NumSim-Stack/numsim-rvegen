@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -54,8 +55,15 @@ struct mesh {
   // Area (2D, triangles) or volume (3D, tetrahedra) per physical tag;
   // tag 0 for elements without a physical group.
   std::map<int, double> measure_by_tag;
+  // Shortest edge of a triangle or tetrahedron.
+  double shortest_edge{std::numeric_limits<double>::infinity()};
   bool ok{false};
 };
+
+double distance(std::array<double, 3> const& a, std::array<double, 3> const& b) {
+  return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) +
+                   (a[2] - b[2]) * (a[2] - b[2]));
+}
 
 double tri_area(std::array<double, 3> const& a, std::array<double, 3> const& b,
                 std::array<double, 3> const& c) {
@@ -116,6 +124,12 @@ mesh read_msh22(std::string const& path) {
         std::vector<std::size_t> nn;
         std::size_t v;
         while (ls >> v) nn.push_back(v);
+        if ((type == 2 && nn.size() == 3) || (type == 4 && nn.size() == 4)) {
+          for (std::size_t a = 0; a < nn.size(); ++a)
+            for (std::size_t b = a + 1; b < nn.size(); ++b)
+              m.shortest_edge =
+                  std::min(m.shortest_edge, distance(m.nodes[nn[a]], m.nodes[nn[b]]));
+        }
         if (type == 2 && nn.size() == 3) {
           m.measure_by_tag[phys] +=
               tri_area(m.nodes[nn[0]], m.nodes[nn[1]], m.nodes[nn[2]]);
@@ -589,6 +603,96 @@ void test_periodic_sphere_cut_near_pole() {
   check_periodic_nodes(m, box);
   REQUIRE(std::abs(total_measure(m) - 1.0) < 1e-9);
   REQUIRE(measure_of(m, "p") > 0.0);
+}
+
+// Seams next to a cut (#150): OCC puts the seam vertex of a Disk at angle
+// 0 and the poles and seam meridian of a Sphere on z and in the +x half of
+// the xz-plane. A face passing 0.001 to 0.002 from a seam left element
+// edges of that length (0.14 x the smallest mesh size in 2D, 0.08 x in
+// 3D). The writer turns the primitives so the seams stay clear of the
+// cuts; the mesh must keep every edge above 0.2 x the smallest size, and
+// periodic files must still match node for node.
+void check_seams(shape_vector const& shapes, box_t const& box, bool periodic,
+                 double clmax, std::string const& stem) {
+  rvegen::phase_collection<double> phases;
+  phases.add("matrix");
+  phases.add("p");
+  rvegen::gmsh_geo_writer<double> writer{};
+  writer.set_periodic(periodic);
+  writer.set_phases(&phases);
+  writer.set_characteristic_length_min(clmax / 3.0);
+  writer.set_characteristic_length_max(clmax);
+  const cleanup_on_success cleanup{stem};
+  const auto m = write_and_mesh(writer, shapes, box, stem);
+  if (!m.ok) return;
+  check_inside_domain(m, box);
+  if (periodic) check_periodic_nodes(m, box);
+  const double domain = box[0] * box[1] * (box[2] > 0.0 ? box[2] : 1.0);
+  REQUIRE(std::abs(total_measure(m) - domain) < 1e-9 * domain);
+  std::cout << stem << ": shortest edge " << m.shortest_edge / (clmax / 3.0)
+            << " x the smallest mesh size\n";
+  REQUIRE(m.shortest_edge > 0.2 * clmax / 3.0);
+  if (periodic) {
+    // The turned primitives cover what the shapes do: meshed finer, the
+    // inscribed facets lose under 1 % (2D) / 3 % (3D); a piece in the
+    // wrong place would lose or add far more.
+    writer.set_characteristic_length_min(clmax / 8.0);
+    writer.set_characteristic_length_max(clmax / 4.0);
+    const cleanup_on_success fine_cleanup{stem + "_fine"};
+    const auto fine = write_and_mesh(writer, shapes, box, stem + "_fine");
+    if (!fine.ok) return;
+    const double expect = primary_measure(shapes, box, "p");
+    const double got = measure_of(fine, "p");
+    std::cout << stem << ": inclusions meshed " << got / expect << " of their measure\n";
+    REQUIRE(got > (box[2] > 0.0 ? 0.97 : 0.99) * expect && got <= expect * (1.0 + 1e-9));
+  }
+}
+
+void test_seams_clear_of_cuts() {
+  using C = rvegen::circle<double>;
+  using E = rvegen::ellipse<double>;
+  using S = rvegen::sphere<double>;
+  const double half_pi = 1.5707963267948966;
+  for (bool periodic : {true, false}) {
+    const std::string tag = periodic ? "periodic" : "clipped";
+    // 2D: the circle of the report, an ellipse along a face, an upright
+    // ellipse along another; a circle and an ellipse whose default seam
+    // sits on a small cap through a face (it must stay there); with their
+    // images when periodic.
+    auto disks = make_shapes([&] {
+      std::vector<item> v;
+      v.push_back(mk<C>("p", 0.4148859815684145, 0.0014268794719271005, 0.0437));
+      v.push_back(mk<E>("p", 0.7, 0.9988, 0.06, 0.035, 0.0));
+      v.push_back(mk<E>("p", 0.0009, 0.5, 0.07, 0.03, half_pi));
+      v.push_back(mk<C>("p", 1.0 - 0.07 + 0.0015, 0.25, 0.07));
+      v.push_back(mk<E>("p", 1.0 - 0.08 + 0.0015, 0.75, 0.08, 0.03, 0.0));
+      if (periodic) {
+        v.push_back(mk<C>("p", 0.4148859815684145, 1.0014268794719271, 0.0437));
+        v.push_back(mk<E>("p", 0.7, -0.0012, 0.06, 0.035, 0.0));
+        v.push_back(mk<E>("p", 1.0009, 0.5, 0.07, 0.03, half_pi));
+        v.push_back(mk<C>("p", -0.07 + 0.0015, 0.25, 0.07));
+        v.push_back(mk<E>("p", -0.08 + 0.0015, 0.75, 0.08, 0.03, 0.0));
+      }
+      return v;
+    }());
+    check_seams(disks, {1.0, 1.0, 0.0}, periodic, 0.03, "gmsh_rt_seam_2d_" + tag);
+    // 3D: a sphere whose seam meridian runs along a face, one at an edge.
+    auto spheres = make_shapes([&] {
+      std::vector<item> v;
+      v.push_back(mk<S>("p", 0.5, 0.0015, 0.5, 0.12));
+      v.push_back(mk<S>("p", 0.25, 0.6, 0.9987, 0.12));
+      v.push_back(mk<S>("p", 0.75, 0.0021, 0.9984, 0.12));
+      if (periodic) {
+        v.push_back(mk<S>("p", 0.5, 1.0015, 0.5, 0.12));
+        v.push_back(mk<S>("p", 0.25, 0.6, -0.0013, 0.12));
+        v.push_back(mk<S>("p", 0.75, 1.0021, 0.9984, 0.12));
+        v.push_back(mk<S>("p", 0.75, 0.0021, -0.0016, 0.12));
+        v.push_back(mk<S>("p", 0.75, 1.0021, -0.0016, 0.12));
+      }
+      return v;
+    }());
+    check_seams(spheres, {1.0, 1.0, 1.0}, periodic, 0.09, "gmsh_rt_seam_3d_" + tag);
+  }
 }
 
 // An unmatched boundary-cut inclusion with periodic=true must make gmsh
@@ -1538,6 +1642,7 @@ int main() {
   test_first_wins_3d();
   test_first_wins_periodic_order();
   test_periodic_sphere_cut_near_pole();
+  test_seams_clear_of_cuts();
   test_periodic_unmatched_errors();
   test_scale_independence_2d();
   test_scale_independence_3d();
