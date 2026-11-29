@@ -53,7 +53,7 @@ and its own pipeline; threads never share these.
 |-------------------------|---------------------------------------------------------|
 | `std::mt19937` engine   | Per-thread (do not share — `mt19937` is not threadsafe) |
 | Distribution wrappers   | Per-thread (each owns one engine reference)             |
-| Registry singletons     | Read-only after `register_all_*()`; safe to query       |
+| Type registries         | Process-wide ones read-only after `register_all_*()`; those of a context once it is in use |
 | Collision and mesh dispatchers | Per context; register first, then look up from any number of threads |
 | Generator instance      | Per-thread (cheap to construct; no shared state)        |
 | Post-processes          | Per-thread for `run()`; the file stream is the user's   |
@@ -93,11 +93,19 @@ its thread with `rvegen::context_scope scope{ctx};`. Rules:
   `dense_periodic` refuses. The writers install the built-in meshes on
   first use.
 
-The type registries (generators, distributions, inputs, writers) stay
-process-wide. numsim-core's `object_registry` only has `instance()`. They
-are filled once with the built-ins and are read-only afterwards, so
-concurrent runs are safe, but a type registered there is seen by every
-context.
+A context also has registries for types of its own (generators,
+distributions, inputs, terminations, writers):
+
+```cpp
+ctx.types().generators.register_type<my_generator<double>>("mine");
+```
+
+A run looks a `"type"` up in its context (`opts.context`) first, then in
+the process-wide registries. So `"mine"` is known to runs on `ctx` only. A
+context may also replace a built-in type for its runs. The process-wide
+registries are filled once with the built-ins and are read-only afterwards.
+A type registered there is seen by every run. `context_scope` has no effect
+on types.
 
 `tests/concurrency_smoke.cpp` verifies:
 - Same seed across threads → bit-identical shape sequences (determinism).

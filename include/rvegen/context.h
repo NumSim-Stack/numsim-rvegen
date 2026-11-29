@@ -2,12 +2,14 @@
 
 // A context owns the shape dispatchers a run uses: the collision dispatcher
 // (narrow-phase tests in the generators and the statistics) and the mesh
-// dispatcher (shape -> triangle mesh in the 3D writers). Without one,
+// dispatcher (shape -> triangle mesh in the 3D writers), and registries for
+// types of its own (generators, distributions, writers, ...). Without one,
 // everything uses the process-wide defaults, collision_dispatcher<T>::
 // instance() and mesh_dispatcher<T>::instance(), as before.
 //
 //   rvegen::context<double> ctx;                 // built-ins registered
 //   ctx.meshes().register_shape<my_shape<double>>();
+//   ctx.types().generators.register_type<my_generator<double>>("mine");
 //   rvegen::pipeline_options opts;
 //   opts.context = &ctx;                         // this run uses ctx
 //   auto result = rvegen::run_pipeline(config, opts);
@@ -30,17 +32,21 @@
 //     variables: one per program, but one per shared library when rvegen
 //     is compiled into several with hidden symbols (as instance() was).
 //
-// The type registries (generators, distributions, writers, ...) stay
-// process-wide: numsim-core's object_registry has only instance(). They
-// are filled once with the built-ins (register_all_types) and read-only
-// afterwards, so concurrent runs are safe; a type registered there is
-// visible to every context.
+// Types (#187): a run looks a "type" name up in types() of its context
+// first, then in the process-wide registries (object_registry::instance()),
+// which are filled once with the built-ins (register_all_types). So a type
+// registered in a context is known to that context's runs only, and may
+// replace a built-in there. types() starts empty, with and without `empty`.
+// A type registered in an instance() is visible to every run.
+// pipeline_options::context selects the registries; context_scope has no
+// effect on them.
 
 #include <cassert>
 
 #include "intersection/collision_dispatcher.h"
 #include "registry/register_collisions.h"
 #include "registry/register_meshes.h"
+#include "registry/registry_types.h"
 #include "visualization/mesh_dispatcher.h"
 
 namespace rvegen {
@@ -77,10 +83,14 @@ public:
   [[nodiscard]] mesh_dispatcher<T> const& meshes() const noexcept {
     return _meshes;
   }
+  // The types of this context, besides the process-wide ones.
+  [[nodiscard]] type_registries<T>& types() noexcept { return _types; }
+  [[nodiscard]] type_registries<T> const& types() const noexcept { return _types; }
 
 private:
   collision_dispatcher<T> _collisions;
   mesh_dispatcher<T> _meshes;
+  type_registries<T> _types;
 };
 
 // While alive, `ctx` is the context of the calling thread: current() of

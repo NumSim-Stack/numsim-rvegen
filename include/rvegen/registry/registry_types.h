@@ -81,4 +81,17 @@ using post_process_registry_t = numsim_core::object_registry<
     parameter_controller_t,
     parameter_handler_t const>;
 
+// One registry of each kind (std::mt19937 engines, as the pipeline uses),
+// independent of the process-wide instance()s. A context owns one set
+// (context.h, #187).
+template <typename T = double>
+struct type_registries {
+  distribution_registry_t<T> distributions;
+  direction_distribution_registry_t<T> direction_distributions;
+  input_registry_t<T> inputs;
+  generator_registry_t<T> generators;
+  termination_registry_t<T> terminations;
+  post_process_registry_t<T> post_processes;
+};
+
 } // namespace rvegen
