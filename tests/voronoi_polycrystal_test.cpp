@@ -691,6 +691,39 @@ void test_open_lattice_cells_are_kept() {
   }
 }
 
+// #200: in a thin periodic box, cells of seeds near a circle came out closed,
+// but without a vertex (the volumes summed to 1 - 1.0e-8 of the box).
+void test_close_seeds_in_a_thin_box() {
+  constexpr double h = 1e-3;
+  std::mt19937 eng{1};
+  auto u = [&] { return static_cast<double>(eng()) / 4294967296.0; };   // the same everywhere
+  std::vector<std::array<double, 3>> s;
+  for (int i = 0; i < 140; ++i) {
+    const double ph = 6.283185307179586 * u();
+    const double x = 0.5 + 0.4 * std::cos(ph) + 1e-13 * (2 * u() - 1);
+    const double y = 0.5 + 0.4 * std::sin(ph) + 1e-13 * (2 * u() - 1);
+    s.push_back({x, y, h * (0.5 + 1e-13 * (2 * u() - 1))});
+  }
+  rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, h, s,
+                                           rvegen::voronoi_backend::in_house, true};
+  const auto cells = gen.build();
+  double total = 0;
+  for (auto const& cell : cells) {
+    total += cell->volume() / h;
+    auto const* v = dynamic_cast<rvegen::voronoi_cell<double> const*>(cell.get());
+    REQUIRE(v != nullptr && rvegen::detail::face_loops_closed(v->faces()));
+  }
+  REQUIRE(std::abs(total - 1.0) < 1e-9);
+#ifdef RVEGEN_WITH_VORO_PP
+  rvegen::voronoi_generator_3d<double> ref{1.0, 1.0, h, s,
+                                           rvegen::voronoi_backend::voro_pp, true};
+  const auto expected = ref.build();
+  REQUIRE(expected.size() == cells.size());
+  for (std::size_t i = 0; i < cells.size() && i < expected.size(); ++i)
+    REQUIRE(std::abs(cells[i]->volume() - expected[i]->volume()) < 1e-9 * h);
+#endif
+}
+
 void test_face_loops_closed() {
   using loops = std::vector<std::vector<std::size_t>>;
   using rvegen::detail::face_loops_closed;
@@ -1174,6 +1207,7 @@ int main() {
   test_seeds_hardly_off_a_sphere();
   test_close_seeds_near_a_circle();
   test_open_lattice_cells_are_kept();
+  test_close_seeds_in_a_thin_box();
   test_face_loops_closed();
   test_gmsh_clips_periodic_polygons();
   test_periodic_gmsh_geo_of_random_sets();

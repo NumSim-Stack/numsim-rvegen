@@ -661,12 +661,13 @@ private:
   // Triples of nearly coplanar normals (|det| < 1e-10) are not solved: their
   // solution is worthless. With two close seeds on a circle, all triples of a
   // vertex can be like that (two nearly parallel bisectors and planes along
-  // the axis), and the cell comes out without the vertex: open, up to 3e-5
-  // of the box too small (#195). A cell whose face loops do not close is
-  // therefore `polytope` too, when its loops do and its volume is another
-  // one (by more than 1e-11 of the box). An open cell of the same volume only
-  // has edges about the merge tolerance long (lattices jittered by 1e-13 to
-  // 1e-9); it is kept: gmsh_geo merges them anyway.
+  // the axis), and the cell comes out without the vertex: too small, by up to
+  // 3e-5 of the box, and usually open (#195), but not always (#200). A cell
+  // whose volume differs from that of `polytope` by more than 1e-11 of the
+  // box is therefore `polytope` itself, when the loops of that close. Cells
+  // that only have edges about the merge tolerance long (lattices jittered by
+  // 1e-13 to 1e-9) have the same volume and are kept, also when they are
+  // open: gmsh_geo merges them anyway.
   [[nodiscard]] std::unique_ptr<shape_base<T>>
   build_cell_from(std::vector<half_space> const& hs,
                   seed_type const* centre = nullptr, T radius = T{0},
@@ -1012,10 +1013,9 @@ private:
       g[0] = v[0]; g[1] = v[1]; g[2] = v[2];
       gte_verts.push_back(g);
     }
-    const bool open = polytope && !detail::face_loops_closed(faces);
     auto cell = std::make_unique<voronoi_cell<T>>(std::move(gte_verts),
                                                   std::move(faces));
-    if (open) {   // #195
+    if (polytope) {   // #195, #200
       auto whole = cell_from_polytope(*polytope, tol);
       const T same = std::max(T{1e-11}, T{64} * std::numeric_limits<T>::epsilon()) *
                      _Lx * _Ly * _Lz;
