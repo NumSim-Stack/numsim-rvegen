@@ -236,11 +236,20 @@ integral_kind kind_of(typed_t<T> const& p) {
     return integral_kind::may_be_negative;
   }
 }
+// Every integral type the JSON visitor converts (parameter_visitor_nlohmann).
+template <typename... I>
+integral_kind integral_slot_of(base_t const& base) {
+  integral_kind kind = integral_kind::none;
+  (void)((kind == integral_kind::none &&
+          [&] {
+            if (auto const* p = dynamic_cast<typed_t<I> const*>(&base)) kind = kind_of(*p);
+            return kind != integral_kind::none;
+          }()) || ...);
+  return kind;
+}
 integral_kind integral_slot(base_t const& base) {
-  if (auto const* p = dynamic_cast<typed_t<std::size_t> const*>(&base)) return kind_of(*p);
-  if (auto const* p = dynamic_cast<typed_t<std::uint64_t> const*>(&base)) return kind_of(*p);
-  if (auto const* p = dynamic_cast<typed_t<int> const*>(&base)) return kind_of(*p);
-  return integral_kind::none;
+  return integral_slot_of<int, long, long long, std::size_t, std::int32_t, std::int64_t,
+                          std::uint32_t, std::uint64_t>(base);
 }
 
 int rejected = 0;

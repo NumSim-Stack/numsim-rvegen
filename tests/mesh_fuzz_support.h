@@ -11,6 +11,7 @@
 // defect.
 
 #include <array>
+#include <cstddef>
 #include <cmath>
 #include <sstream>
 #include <stdexcept>

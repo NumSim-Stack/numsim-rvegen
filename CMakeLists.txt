@@ -558,9 +558,20 @@ if(RVEGEN_BUILD_FUZZERS)
   add_executable(rvegen_mesh_reader_fuzzer tests/fuzz/mesh_reader_fuzzer.cpp)
   target_link_libraries(rvegen_mesh_reader_fuzzer PRIVATE rvegen_lib)
   target_compile_options(rvegen_mesh_reader_fuzzer PRIVATE
-    -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+    -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer)
   target_link_options(rvegen_mesh_reader_fuzzer PRIVATE
     -fsanitize=fuzzer,address,undefined)
+  # Smoke run so the target does not rot: the seed corpus, then 5000
+  # mutated inputs.
+  add_test(NAME mesh_reader_fuzzer_seeds
+           COMMAND rvegen_mesh_fuzz_test --write-seeds mesh_fuzz_corpus)
+  add_test(NAME mesh_reader_fuzzer_smoke
+           COMMAND rvegen_mesh_reader_fuzzer -runs=5000 -max_len=4096 mesh_fuzz_corpus)
+  set_tests_properties(mesh_reader_fuzzer_seeds mesh_reader_fuzzer_smoke PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR} LABELS "property")
+  set_tests_properties(mesh_reader_fuzzer_smoke PROPERTIES
+    DEPENDS mesh_reader_fuzzer_seeds)
 endif()
 
 # Dense periodic packings (#112): equal discs to 0.65 and equal spheres to

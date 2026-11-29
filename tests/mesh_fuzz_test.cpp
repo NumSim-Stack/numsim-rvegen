@@ -9,7 +9,9 @@
 //   rvegen_mesh_fuzz_test --write-seeds DIR   writes the seeds for the
 //                                             libFuzzer target.
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <exception>

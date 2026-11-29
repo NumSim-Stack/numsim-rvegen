@@ -5,13 +5,16 @@
 // back must be the same, in the same order, bit for bit: a neighbour the
 // grid does not hand out shows as a shape accepted in one run only.
 
+#include <algorithm>
 #include <array>
+#include <limits>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "property_test_support.h"
+#include "rvegen/intersection/aabb_grid.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/rvegen.h"
 
@@ -71,12 +74,21 @@ struct placed {
   bool operator==(placed const&) const = default;
 };
 
+// Sets the test hook for one run and clears it again, also on a throw.
+struct exhaustive_search {
+  explicit exhaustive_search(bool on) { rvegen::testing::exhaustive_neighbour_search = on; }
+  ~exhaustive_search() { rvegen::testing::exhaustive_neighbour_search = false; }
+  exhaustive_search(exhaustive_search const&) = delete;
+  exhaustive_search& operator=(exhaustive_search const&) = delete;
+};
+
 std::vector<placed> run(json const& cfg, bool exhaustive) {
-  rvegen::testing::exhaustive_neighbour_search = exhaustive;
   rvegen::pipeline_options quiet;
   quiet.warn = [](std::string const&) {};
-  const auto result = rvegen::run_pipeline(cfg, quiet);
-  rvegen::testing::exhaustive_neighbour_search = false;
+  const auto result = [&] {
+    const exhaustive_search hook{exhaustive};
+    return rvegen::run_pipeline(cfg, quiet);
+  }();
   std::vector<placed> out;
   for (auto const& s : result.shapes)
     out.push_back({s->get_middle_point(), s->measure(), s->is_primary()});
@@ -116,10 +128,103 @@ void test_generators() {
             << " shapes, the same with and without the grid\n";
 }
 
+// The grid itself against a loop over every stored box: the indices a
+// query visits must be exactly those whose box overlaps it (inclusive, so
+// boxes that only touch count). Small boxes, then ever larger ones (the
+// grid coarsens and rebuilds), boxes on exact multiples of a cell (they
+// touch), boxes with non-finite or huge coordinates (kept outside the
+// grid), and queries of every size.
+void test_grid_against_loop() {
+  using box = std::array<std::array<double, 3>, 2>;
+  property_test::random r{4242};
+  std::size_t queries = 0, hits = 0;
+  const std::size_t rounds = property_test::iterations(20);
+  for (std::size_t round = 0; round < rounds; ++round) {
+    rvegen::aabb_grid<double> grid;
+    std::vector<box> boxes;
+    auto add = [&](box const& b) {
+      boxes.push_back(b);
+      grid.insert(b[0], b[1]);
+    };
+    auto random_box = [&](double size) {
+      box b;
+      for (std::size_t k = 0; k < 3; ++k) {
+        b[0][k] = r.in(-1.0, 1.0);
+        b[1][k] = b[0][k] + r.unit() * size;
+      }
+      return b;
+    };
+    auto check = [&](box const& q) {
+      std::vector<std::size_t> want, got;
+      for (std::size_t i = 0; i < boxes.size(); ++i) {
+        bool overlap = true;
+        for (std::size_t k = 0; k < 3; ++k)
+          overlap = overlap && boxes[i][0][k] <= q[1][k] && boxes[i][1][k] >= q[0][k];
+        if (overlap) want.push_back(i);
+      }
+      (void)grid.any_overlap(q[0], q[1], [&](std::size_t i) {
+        got.push_back(i);
+        return false;
+      });
+      std::sort(got.begin(), got.end());
+      ++queries;
+      hits += want.size();
+      if (got != want) {
+        std::cerr << "grid round " << round << ", " << boxes.size() << " boxes: query visits "
+                  << got.size() << ", " << want.size() << " overlap\n";
+        ++property_test::failures;
+      }
+      // Stops at the first hit, and only finds what overlaps.
+      if (!want.empty()) {
+        const std::size_t target = want[r.below(want.size())];
+        PT_REQUIRE(grid.any_overlap(q[0], q[1], [&](std::size_t i) { return i == target; }));
+      } else {
+        PT_REQUIRE(!grid.any_overlap(q[0], q[1], [](std::size_t) { return true; }));
+      }
+    };
+    for (int i = 0; i < 200; ++i) {
+      add(random_box(0.01));
+      if (i % 10 == 0) check(random_box(r.unit() < 0.5 ? 0.02 : 0.5));
+    }
+    // Larger and larger: each forces coarser cells and a rebuild.
+    for (double size : {0.05, 0.3, 1.5, 4.0}) {
+      add(random_box(size));
+      for (int k = 0; k < 5; ++k) check(random_box(r.unit() * size));
+    }
+    // Touching: faces on exact multiples of 0.25.
+    for (int i = 0; i < 20; ++i) {
+      const double x = 0.25 * static_cast<double>(r.below(8)) - 1.0;
+      add({{{x, 0.0, 0.0}, {x + 0.25, 0.25, 0.25}}});
+      check({{{x + 0.25, 0.1, 0.1}, {x + 0.5, 0.2, 0.2}}});
+      check({{{x - 0.25, 0.25, 0.25}, {x, 0.5, 0.5}}});
+    }
+    // Outside the grid: non-finite and huge coordinates.
+    const double inf = std::numeric_limits<double>::infinity();
+    // Small queries go through the cells and must still see the boxes
+    // kept outside them (before the huge box below rebuilds the grid,
+    // which would file them again).
+    add({{{-inf, 0.0, 0.0}, {0.0, 0.1, 0.1}}});
+    add({{{0.0, 0.0, 0.0}, {std::numeric_limits<double>::quiet_NaN(), 0.1, 0.1}}});
+    check({{{-0.5, 0.02, 0.02}, {-0.4, 0.05, 0.05}}});
+    check({{{-0.01, 0.09, 0.09}, {0.0, 0.1, 0.1}}});
+    add({{{1e300, 1e300, 1e300}, {2e300, 2e300, 2e300}}});
+    for (int k = 0; k < 20; ++k) check(random_box(r.unit()));
+    check({{{1.5e300, 1.5e300, 1.5e300}, {1.6e300, 1.6e300, 1.6e300}}});
+    check({{{-1e9, -0.05, -0.05}, {-1e8, 0.05, 0.05}}});
+    check({{{-0.5, 0.02, 0.02}, {-0.4, 0.05, 0.05}}});
+    // A query covering very many cells, and one around everything.
+    check({{{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}}});
+    check({{{-inf, -inf, -inf}, {inf, inf, inf}}});
+  }
+  std::cout << "grid: " << queries << " queries against a loop, " << hits << " boxes found\n";
+  PT_REQUIRE(hits > 1000);
+}
+
 } // namespace
 
 int main() {
   rvegen::register_all_types();
+  test_grid_against_loop();
   test_generators();
   return property_test::finish("broad_phase_reference_test");
 }

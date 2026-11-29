@@ -9,7 +9,11 @@
 // Where Voro++ is built in, it must place every point in the same cell as
 // the built-in backend and give the same volumes.
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <cmath>
 #include <iostream>
 #include <string>

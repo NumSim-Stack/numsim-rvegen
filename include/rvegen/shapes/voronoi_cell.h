@@ -75,6 +75,10 @@ public:
 
   voronoi_cell() = default;
 
+  // Each face lists its vertices in cyclic order around the face (either
+  // direction; the constructor makes them outward). An unordered or
+  // self-crossing list gives a wrong or vanishing face normal, and a face
+  // whose normal vanishes is dropped. Both backends deliver cyclic faces.
   voronoi_cell(std::vector<vector_type> vertices,
                std::vector<face_type> faces)
       : _vertices{std::move(vertices)}, _faces{std::move(faces)} {
@@ -210,7 +214,7 @@ public:
 private:
   struct face_plane {
     vector_type normal;
-    T offset;   // normal · v[0] for any face vertex v[0]
+    T offset;   // normal · (mean of the face vertices)
   };
 
   // Builds outward-pointing normals for every face. The face polygon
@@ -264,13 +268,18 @@ private:
       const T mag = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
       if (!(mag > sin_eps * perimeter * perimeter)) continue;  // collinear
       n /= mag;
+      // The plane passes through the mean of the face's vertices, so the
+      // rounding of one vertex does not decide where it lies.
+      vector_type mean = vector_type::Zero();
+      for (auto idx : face) mean += _vertices[idx];
+      mean /= static_cast<T>(face.size());
       // Flip outward if the centroid is on the positive side. When we
       // flip, the stored face vertex list must also be reversed so the
       // winding matches the outward normal — otherwise downstream
       // mesh emission (`to_mesh(voronoi_cell)`) honours the raw
       // winding and emits inward-facing triangles for those faces,
       // even though `is_inside` would still be correct.
-      const T offset0 = n[0] * a[0] + n[1] * a[1] + n[2] * a[2];
+      const T offset0 = n[0] * mean[0] + n[1] * mean[1] + n[2] * mean[2];
       const T centroid_side = n[0] * _centroid[0] + n[1] * _centroid[1] +
                                n[2] * _centroid[2] - offset0;
       if (centroid_side > T{0}) {

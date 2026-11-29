@@ -6,6 +6,7 @@
 // CI budget). Every test draws from the generator below, seeded in the
 // source: a failure prints the case number and is the same everywhere.
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
