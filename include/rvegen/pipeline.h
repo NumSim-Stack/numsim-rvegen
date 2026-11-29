@@ -54,7 +54,8 @@
 // defined (the rvegen_compiled target sets it), this header only declares
 // the entry points register_all_types, build_post_processes, generate,
 // check_config, run_post_processes and run_pipeline; src/*.cpp compile
-// them once. Without it, they are defined here, inline, as before.
+// them once. Without it, they are defined here, inline, as before. The
+// macros below are internal (see registry/compiled_mode.h for the rules).
 #if defined(RVEGEN_COMPILED) && !defined(RVEGEN_PIPELINE_IMPLEMENTATION)
 #define RVEGEN_PIPELINE_DECLARATIONS_ONLY 1
 #endif

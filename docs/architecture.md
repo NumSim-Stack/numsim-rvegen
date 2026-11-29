@@ -132,7 +132,10 @@ only declare:
   arguments (`double`, `std::mt19937`).
 
 The tests, the CLI and the Python module link it. Everything else (shapes,
-generators, statistics used directly) stays in the headers.
+generators, statistics used directly) stays in the headers. The
+aggregators exist for the default arguments only: `register_all_inputs<float>()`
+or another engine fails to link in compiled mode and needs
+`RVEGEN_COMPILED=OFF`.
 
 Clean build of all tests and the CLI, same machine, GCC 14 Release, `make -j4`:
 

@@ -1,6 +1,7 @@
 // Part of register_all_types() in compiled mode (#133), and the
 // register_all_*() aggregators of these registries for their default
 // template arguments.
+// Before any include: the first include fixes the mode (#pragma once).
 #define RVEGEN_REGISTRY_IMPLEMENTATION
 #include "rvegen/registry/register_collisions.h"
 #include "rvegen/registry/register_direction_distributions.h"
