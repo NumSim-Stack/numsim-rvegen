@@ -200,14 +200,28 @@ void test_circles_against_independent_calculation() {
       diameters.push_back(2.0 * discs[i].r);
       area += std::numbers::pi * discs[i].r * discs[i].r;
       double best = std::numeric_limits<double>::infinity();
-      for (std::size_t j = 0; j < discs.size(); ++j) {
-        if (j == i) continue;
-        if (discs[i].inclusion != 0 && discs[i].inclusion == discs[j].inclusion)
-          continue;   // its own periodic copy
-        const double d = std::hypot(discs[i].x - discs[j].x,
-                                    discs[i].y - discs[j].y) -
-                         discs[i].r - discs[j].r;
-        best = std::min(best, std::max(0.0, d));
+      if (generator == "periodic") {
+        // On the torus (#173): every other inclusion and its 8 images.
+        for (std::size_t j = 0; j < discs.size(); ++j) {
+          if (j == i || !discs[j].primary) continue;
+          for (int sx = -1; sx <= 1; ++sx)
+            for (int sy = -1; sy <= 1; ++sy) {
+              const double d = std::hypot(discs[i].x - discs[j].x - sx,
+                                          discs[i].y - discs[j].y - sy) -
+                               discs[i].r - discs[j].r;
+              best = std::min(best, std::max(0.0, d));
+            }
+        }
+      } else {
+        for (std::size_t j = 0; j < discs.size(); ++j) {
+          if (j == i) continue;
+          if (discs[i].inclusion != 0 && discs[i].inclusion == discs[j].inclusion)
+            continue;   // its own periodic copy
+          const double d = std::hypot(discs[i].x - discs[j].x,
+                                      discs[i].y - discs[j].y) -
+                           discs[i].r - discs[j].r;
+          best = std::min(best, std::max(0.0, d));
+        }
       }
       nearest.push_back(best);
     }
@@ -259,6 +273,7 @@ void test_circles_against_independent_calculation() {
 
     // Gaps: for circles the distance of the centres less the radii.
     auto const& gap = s["gap"];
+    REQUIRE(gap["periodic"] == (generator == "periodic"));
     REQUIRE(gap["exact"] == true);
     REQUIRE(gap["nearest_neighbour"]["count"] == n);
     REQUIRE(near(gap["minimum"],
@@ -755,6 +770,74 @@ void test_writer() {
 
 } // namespace
 
+// #173: in a periodic run, a neighbour through a face that lies just inside
+// the opposite face has no copy in the output; the gaps must still see it.
+// Against a direct search over all pairs and all 3^d images, for discs in
+// boxes of edge 1, 2 and 4 and for spheres; the gaps inside the box alone
+// (periodic: false) come out larger, by less in larger boxes.
+void test_gaps_on_the_torus() {
+  for (int dimension : {2, 3}) {
+    for (double edge : {1.0, 2.0, 4.0}) {
+      if (dimension == 3 && edge > 2.0) continue;
+      json config = circles_config(0.25, 0.04, 0.06, "periodic");
+      config["domain_box"] = {edge, edge, dimension == 3 ? edge : 0.0};
+      if (dimension == 3) {
+        config["distributions"]["radius"] = {{"type", "uniform_real"}, {"a", 0.08}, {"b", 0.12}};
+        config["shapes"] = json::array({{{"type", "sphere_input"}, {"pos_x_dist", "any"},
+                                         {"pos_y_dist", "any"}, {"pos_z_dist", "any"},
+                                         {"radius_dist", "radius"}}});
+        config["termination"]["target_fraction"] = 0.2;
+      }
+      config["distributions"]["any"]["b"] = edge;
+      const auto result = rvegen::run_pipeline(config, quiet());
+      const auto info = run_info_of(result, config);
+      const auto s = rvegen::geometry_summary(result.shapes, result.domain_box, nullptr, &info);
+      rvegen::geometry_summary_options inside;
+      inside.periodic = false;
+      const auto b = rvegen::geometry_summary(result.shapes, result.domain_box, nullptr, &info,
+                                              inside);
+      REQUIRE(s["gap"]["periodic"] == true && b["gap"]["periodic"] == false);
+      struct ball { std::array<double, 3> c; double r; };
+      std::vector<ball> balls;
+      for (auto const& shape : result.shapes) {
+        if (!shape->is_primary()) continue;
+        const double r = dimension == 3
+                             ? dynamic_cast<rvegen::sphere<double> const&>(*shape).radius
+                             : dynamic_cast<rvegen::circle<double> const&>(*shape).radius;
+        balls.push_back({shape->get_middle_point(), r});
+      }
+      double sum = 0.0;
+      for (std::size_t i = 0; i < balls.size(); ++i) {
+        double best = std::numeric_limits<double>::infinity();
+        for (std::size_t j = 0; j < balls.size(); ++j) {
+          if (j == i) continue;
+          for (int sx = -1; sx <= 1; ++sx)
+            for (int sy = -1; sy <= 1; ++sy)
+              for (int sz = -1; sz <= 1; ++sz) {
+                if (dimension == 2 && sz != 0) continue;
+                const double dx = balls[i].c[0] - balls[j].c[0] - sx * edge;
+                const double dy = balls[i].c[1] - balls[j].c[1] - sy * edge;
+                const double dz = balls[i].c[2] - balls[j].c[2] - sz * edge;
+                best = std::min(best, std::max(0.0, std::sqrt(dx * dx + dy * dy + dz * dz) -
+                                                        balls[i].r - balls[j].r));
+              }
+        }
+        sum += best;
+      }
+      const double torus = sum / static_cast<double>(balls.size());
+      const double got = s["gap"]["nearest_neighbour"]["mean"].get<double>();
+      const double in_box = b["gap"]["nearest_neighbour"]["mean"].get<double>();
+      std::cout << dimension << "D, edge " << edge << ", " << balls.size()
+                << " inclusions: mean gap on the torus " << torus << ", summary " << got
+                << ", inside the box " << in_box << "\n";
+      REQUIRE(balls.size() > 20);
+      REQUIRE(std::abs(got - torus) < 1e-7);
+      REQUIRE(s["gap"]["nearest_neighbour"]["count"] == balls.size());
+      REQUIRE(in_box > torus);
+    }
+  }
+}
+
 int main() {
   test_sample_statistics();
   test_proposals_are_thinned();
@@ -766,6 +849,7 @@ int main() {
   test_grains();
   test_surface_gap();
   test_gap_details();
+  test_gaps_on_the_torus();
   test_every_example();
   test_writer();
   if (failures != 0) {
