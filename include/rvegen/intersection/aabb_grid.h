@@ -13,13 +13,17 @@
 //
 // Levels (mixed sizes): level L has cells of size base * 2^L, where base is
 // the largest extent of the first box with a positive extent. A box goes to
-// the lowest level whose cell is at least twice its largest extent (a box
-// of extent 0: base, or 1 before there is a base), so it covers one or two
-// cells per axis there, and a query looks at every level. With one cell
-// size for all boxes, the cells had to fit the largest box: one inclusion
-// ten times larger than the rest put ~200 small ones in every cell, and a
-// query had to compare them all (spheres 1:30 in size: ~2500 per query,
-// against ~7 with levels).
+// the finest existing level whose cell is 1 to 4 times its largest extent,
+// else to a new level, the lowest whose cell is at least twice that extent
+// (a box of extent 0: base; before there is a base, a level of cell 1, which
+// is not a power-of-two multiple of the base and is kept as it is). A box
+// covers one or two cells per axis of its level, and a query looks at every
+// level: one per size class in use, a few for the size distributions of an
+// RVE, at most ~40 for sizes spread over twelve decades. With one cell size
+// for all boxes, the cells had to fit the largest box: one inclusion ten
+// times larger than the rest put ~200 small ones in every cell, and a query
+// had to compare them all (spheres 1:30 in size: ~2500 per query, against
+// ~7 with levels).
 //
 // Visit order does not change the answer, only how soon it comes: levels
 // are visited finest first and the cells of a level from the query's
@@ -28,9 +32,15 @@
 // tested its exact predicate against ~40 small shapes whose boxes overlap
 // its box but which lie outside it, before reaching one that collides.
 //
-// Boxes with non-finite or absurd coordinates go to a list that every query
-// scans, and a query covering too many cells of a level scans that level's
-// boxes instead, so correctness never depends on the cell size.
+// Per level, a query walks the cells it covers or scans the level's boxes,
+// whichever is fewer: a large candidate against a sparse fine level, or one
+// covering thousands of fine cells, does not look up mostly empty cells.
+// Boxes with non-finite or absurd coordinates (or an extent beyond the
+// largest double) go to a list that every query scans, so correctness never
+// depends on the cell size.
+//
+// Not thread-safe, also for queries: any_overlap marks visited boxes in a
+// member array, so it must not be called again from inside its predicate.
 //
 // Cells are keyed by a hash of the integer cell coordinates; a hash
 // collision merges two cells, which only adds candidates (every candidate
@@ -41,7 +51,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -69,6 +78,10 @@ public:
       return;
     }
     const double e = max_extent(lo, hi);
+    if (!std::isfinite(e)) {       // e.g. -1e308 to 1e308: the extent overflows
+      _unindexed.push_back(idx);
+      return;
+    }
     if (!(_base > 0.0) && e > 0.0) _base = e;
     const double c = cell_for(e);
     cell_range r;
@@ -114,8 +127,8 @@ public:
     for (auto& lev : _levels) {
       cell_range r;
       if (!query_finite || !cell_range_of(lo, hi, lev.cell, r) ||
-          !(cell_count(r) <= max_cells_per_query)) {
-        // A query far larger than this level's cells: its boxes directly.
+          !(cell_count(r) <= static_cast<double>(lev.members.size()))) {
+        // Fewer boxes on this level than cells to look up: scan the boxes.
         for (index_type i : lev.members) {
           if (visit(i)) return true;
         }
@@ -137,26 +150,43 @@ public:
         }
         return false;
       };
+      // Shell d is the surface of the cube [c - d, c + d]^3, clipped to r:
+      // its two z faces, then the two y faces and the two x faces without
+      // the cells already visited. The work is the number of cells visited,
+      // also for an elongated range (a fibre's box: 4096 x 1 x 1 cells).
+      auto in = [&](int k, std::int64_t v) {
+        return v >= r.lo[k] && v <= r.hi[k];
+      };
       for (std::int64_t d = 0; d <= D; ++d) {
-        // Shell d: the cells at distance d in x or y (every z within d),
-        // and the two z layers at distance d over the cells inside in x, y.
-        const std::int64_t x0 = std::max(r.lo[0], c[0] - d);
-        const std::int64_t x1 = std::min(r.hi[0], c[0] + d);
-        const std::int64_t y0 = std::max(r.lo[1], c[1] - d);
-        const std::int64_t y1 = std::min(r.hi[1], c[1] + d);
-        const std::int64_t z0 = std::max(r.lo[2], c[2] - d);
-        const std::int64_t z1 = std::min(r.hi[2], c[2] + d);
-        for (std::int64_t x = x0; x <= x1; ++x) {
-          for (std::int64_t y = y0; y <= y1; ++y) {
-            if (std::max(std::abs(x - c[0]), std::abs(y - c[1])) == d) {
-              for (std::int64_t z = z0; z <= z1; ++z) {
-                if (cell(x, y, z)) return true;
-              }
-            } else {
-              if (c[2] - d >= z0 && cell(x, y, c[2] - d)) return true;
-              if (c[2] + d <= z1 && cell(x, y, c[2] + d)) return true;
-            }
-          }
+        if (d == 0) {
+          if (cell(c[0], c[1], c[2])) return true;
+          continue;
+        }
+        std::int64_t a[3], b[3];   // clipped [c - d, c + d]
+        std::int64_t ai[3], bi[3]; // clipped (c - d, c + d)
+        for (int k = 0; k < 3; ++k) {
+          a[k] = std::max(r.lo[k], c[k] - d);
+          b[k] = std::min(r.hi[k], c[k] + d);
+          ai[k] = std::max(r.lo[k], c[k] - d + 1);
+          bi[k] = std::min(r.hi[k], c[k] + d - 1);
+        }
+        for (const std::int64_t z : {c[2] - d, c[2] + d}) {
+          if (!in(2, z)) continue;
+          for (std::int64_t x = a[0]; x <= b[0]; ++x)
+            for (std::int64_t y = a[1]; y <= b[1]; ++y)
+              if (cell(x, y, z)) return true;
+        }
+        for (const std::int64_t y : {c[1] - d, c[1] + d}) {
+          if (!in(1, y)) continue;
+          for (std::int64_t x = a[0]; x <= b[0]; ++x)
+            for (std::int64_t z = ai[2]; z <= bi[2]; ++z)
+              if (cell(x, y, z)) return true;
+        }
+        for (const std::int64_t x : {c[0] - d, c[0] + d}) {
+          if (!in(0, x)) continue;
+          for (std::int64_t y = ai[1]; y <= bi[1]; ++y)
+            for (std::int64_t z = ai[2]; z <= bi[2]; ++z)
+              if (cell(x, y, z)) return true;
         }
       }
     }
@@ -168,16 +198,14 @@ public:
 private:
   struct box_t { std::array<T, 3> lo, hi; };
   struct cell_range { std::int64_t lo[3], hi[3]; };
-  // Each level keeps its cell size: a box of extent 0 stored before the
-  // first sized box (cell 1) stays where it was put.
+  // Each level keeps its cell size: a level made before the first sized box
+  // (cell 1) stays as it is, and boxes of extent 0.25 to 1 may reuse it.
   struct level_t {
     double cell;
     std::unordered_map<std::uint64_t, std::vector<index_type>> cells;
     std::vector<index_type> members;
   };
 
-  // A query covering more cells of a level than this scans its boxes.
-  static constexpr double max_cells_per_query = 4096.0;
   // Coordinates beyond this (in cell units) are not indexed.
   static constexpr double max_cell_coord = 1e15;
 
@@ -198,16 +226,21 @@ private:
     return m;
   }
 
-  // The lowest level whose cell is at least twice `e` (level 0 before the
-  // first box with a positive extent, and for boxes of extent 0). Twice:
+  // For a new level: the lowest level whose cell is at least twice `e`
+  // (level 0 before the first box with a positive extent, and for boxes of
+  // extent 0); cell_for reuses an existing level first. Twice:
   // a box then covers one or two cells per axis (1.5 on average, about 3.4
   // cells in 3D) instead of almost always two (8 cells), which halved the
   // time of a pack of equal spheres.
   [[nodiscard]] int level_for(double e) const noexcept {
     if (!(_base > 0.0) || !(e > 0.0)) return 0;
     // Logarithms and half cells: neither e / _base nor 2 e may overflow.
-    // Doubles span less than 2^-2100 to 2^2100.
+    // Both are finite and positive here (insert), so l is not NaN; doubles
+    // span less than 2^-2100 to 2^2100, so the clamp only bounds the cast.
+    // At the clamp, ldexp may give 0 or inf: cell_range_of then rejects
+    // the coordinates and the box is not indexed.
     const double l = std::ceil(std::log2(e) - std::log2(_base) + 1.0);
+    if (!(l == l)) return 0;
     int L = static_cast<int>(std::clamp(l, -2100.0, 2100.0));
     while (L < 2100 && cell_size(L) / 2 < e) ++L;   // log2 rounding
     while (L > -2100 && cell_size(L - 1) / 2 >= e) --L;

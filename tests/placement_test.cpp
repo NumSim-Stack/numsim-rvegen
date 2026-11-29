@@ -163,34 +163,49 @@ void test_grid_matches_brute_force() {
 }
 
 // Mixed sizes: the grid keeps one level per size class (cells base * 2^L).
-// Boxes from 1e-3 to 2 in extent, zero-extent boxes before the first sized
-// one (level of cell 1), and queries from far smaller to far larger than the
-// fine cells (more than 4096 cells there: that level is scanned instead).
-// Every query must visit exactly the overlapping boxes, each once.
-void test_grid_mixed_sizes_matches_brute_force() {
+// Boxes from 1e-3 to 2 in extent, some elongated (a fibre's box: one axis
+// 100 times the others), zero-extent boxes before the first sized one (a
+// level of cell 1), and queries from far smaller to far larger than the
+// fine cells, elongated ones, and ones with infinite or NaN coordinates.
+// Every query must visit exactly the overlapping boxes, each once. For
+// double and float.
+template <typename R>
+void grid_mixed_sizes_matches_brute_force() {
   std::mt19937 rng{11};
-  std::uniform_real_distribution<D> pos{-2.0, 2.0};
-  std::uniform_real_distribution<D> expo{-3.0, std::log10(2.0)};
-  aabb_grid<D> grid;
-  std::vector<std::pair<std::array<D, 3>, std::array<D, 3>>> boxes;
-  auto add = [&](std::array<D, 3> lo, std::array<D, 3> hi) {
+  std::uniform_real_distribution<R> pos{R(-2), R(2)};
+  std::uniform_real_distribution<R> expo{R(-3), R(std::log10(2.0))};
+  const R inf = std::numeric_limits<R>::infinity();
+  const R nan = std::numeric_limits<R>::quiet_NaN();
+  aabb_grid<R> grid;
+  std::vector<std::pair<std::array<R, 3>, std::array<R, 3>>> boxes;
+  auto add = [&](std::array<R, 3> lo, std::array<R, 3> hi) {
     boxes.push_back({lo, hi});
     grid.insert(lo, hi);
   };
-  add({0.5, 0.5, 0.5}, {0.5, 0.5, 0.5});        // points first: no base yet
-  add({-1.0, 0.25, 0.0}, {-1.0, 0.25, 0.0});
+  auto shape = [&](int i, R e) {   // extents along x, y, z
+    switch (i % 4) {
+      case 1: return std::array<R, 3>{e, e / 100, e / 100};
+      case 2: return std::array<R, 3>{e / 100, e / 100, e};
+      default: return std::array<R, 3>{e, e / 2, e / 4};
+    }
+  };
+  add({R(0.5), R(0.5), R(0.5)}, {R(0.5), R(0.5), R(0.5)});   // no base yet
+  add({R(-1), R(0.25), R(0)}, {R(-1), R(0.25), R(0)});
   for (int i = 0; i < 3000; ++i) {
-    const D e = std::pow(D{10}, expo(rng));
-    std::array<D, 3> lo{pos(rng), pos(rng), pos(rng)};
-    std::array<D, 3> hi{lo[0] + e, lo[1] + e * 0.5, lo[2] + e * 0.25};
-    if (i % 500 == 7) hi = lo;                   // points among them
+    const auto x = shape(i, std::pow(R(10), expo(rng)));
+    std::array<R, 3> lo{pos(rng), pos(rng), pos(rng)};
+    std::array<R, 3> hi{lo[0] + x[0], lo[1] + x[1], lo[2] + x[2]};
+    if (i % 500 == 7) hi = lo;                          // points among them
     add(lo, hi);
   }
-  for (int q = 0; q < 400; ++q) {
-    const D e = q % 50 == 3 ? D{6} : std::pow(D{10}, expo(rng));
-    std::array<D, 3> lo{pos(rng), pos(rng), pos(rng)};
-    std::array<D, 3> hi{lo[0] + e, lo[1] + e, lo[2] + e};
-    if (q == 5) { lo = {0.5, 0.5, 0.5}; hi = lo; }   // touches the first point
+  for (int q = 0; q < 600; ++q) {
+    const R e = q % 50 == 3 ? R(6) : std::pow(R(10), expo(rng));
+    const auto x = shape(q, e);
+    std::array<R, 3> lo{pos(rng), pos(rng), pos(rng)};
+    std::array<R, 3> hi{lo[0] + x[0], lo[1] + x[1], lo[2] + x[2]};
+    if (q == 5) { lo = {R(0.5), R(0.5), R(0.5)}; hi = lo; }   // first point
+    if (q == 9) { lo = {-inf, R(-1), R(-1)}; hi = {inf, R(1), R(1)}; }  // slab
+    if (q == 11) lo[1] = nan;                                 // matches none
     std::set<std::size_t> expect, got;
     for (std::size_t i = 0; i < boxes.size(); ++i) {
       auto const& [bl, bh] = boxes[i];
@@ -204,7 +219,29 @@ void test_grid_mixed_sizes_matches_brute_force() {
     });
     REQUIRE(got == expect);
     if (q == 5) REQUIRE(expect.count(0) == 1);
+    if (q == 9) REQUIRE(!expect.empty());
+    if (q == 11) REQUIRE(expect.empty());
   }
+}
+
+void test_grid_mixed_sizes_matches_brute_force() {
+  grid_mixed_sizes_matches_brute_force<double>();
+  grid_mixed_sizes_matches_brute_force<float>();
+}
+
+// A finite first box whose extent overflows a double (-1e308 to 1e308) must
+// not become the base of the levels: it is kept unindexed, later boxes are
+// indexed as usual, and both are found.
+void test_grid_overflowing_first_box() {
+  aabb_grid<D> grid;
+  grid.insert(std::array<D, 3>{-1e308, 0, 0}, std::array<D, 3>{1e308, 0, 0});
+  grid.insert(std::array<D, 3>{1, 1, 1}, std::array<D, 3>{1.1, 1.1, 1.1});
+  grid.insert(std::array<D, 3>{0, 0, 0}, std::array<D, 3>{0.01, 0, 0});
+  std::set<std::size_t> got;
+  (void)grid.any_overlap(std::array<D, 3>{0.005, 0, 0},
+                         std::array<D, 3>{1.05, 1.05, 1.05},
+                         [&](std::size_t i) { got.insert(i); return false; });
+  REQUIRE((got == std::set<std::size_t>{0, 1, 2}));
 }
 
 // Reference: the pre-grid linear scan, same candidate stream.
@@ -306,6 +343,7 @@ int main() {
   test_random_counts_shapes_outside_the_box();
   test_grid_matches_brute_force();
   test_grid_mixed_sizes_matches_brute_force();
+  test_grid_overflowing_first_box();
   test_generators_match_reference();
   test_periodic_wraps_still_checked();
   if (failures != 0) {
