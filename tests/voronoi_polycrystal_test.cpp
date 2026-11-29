@@ -1188,6 +1188,55 @@ void test_periodic_gmsh_geo_of_random_sets() {
   }
 }
 
+// #202: faces that nearly lie in the walls cannot be cut alike on both. The
+// error says to translate the seeds, and that helps.
+void test_periodic_gmsh_geo_of_jittered_lattices() {
+  for (const double jitter : {3e-5, 1e-4}) {
+    for (const bool translated : {false, true}) {
+      std::mt19937_64 eng{1};
+      auto u = [&] { return 2.0 * (static_cast<double>(eng() >> 11) * 0x1.0p-53) - 1.0; };
+      std::vector<std::array<double, 3>> s;
+      for (int i = 0; i < 64; ++i) {
+        const double x = 0.125 + 0.25 * (i / 16) + jitter * u();
+        const double y = 0.125 + 0.25 * (i / 4 % 4) + jitter * u();
+        const double z = 0.125 + 0.25 * (i % 4) + jitter * u();
+        const double t = translated ? 0.1 : 0.0;   // the last seeds are near 0.875
+        s.push_back({x + t, y + t, z + t});
+      }
+      rvegen::voronoi_generator_3d<double> gen{
+          1.0, 1.0, 1.0, s, rvegen::voronoi_backend::in_house, true};
+      const auto shapes = rvegen::voronoi_to_shapes(gen);
+      std::ostringstream out;
+      std::string error;
+      try {
+        rvegen::gmsh_geo_writer<double>{"", true}.write(out, shapes, {1.0, 1.0, 1.0});
+      } catch (std::runtime_error const& e) {
+        error = e.what();
+      }
+      if (translated && !error.empty()) std::cout << error << "\n";
+      REQUIRE(error.empty() == translated);
+      REQUIRE(translated || error.find("nearly lies in a wall") != std::string::npos);
+      REQUIRE(translated || error.find("translate all seeds") != std::string::npos);
+    }
+  }
+  // Not for other errors: a bounded tessellation, whose faces are in the walls.
+  std::mt19937_64 eng{1};
+  std::vector<std::array<double, 3>> s(50);
+  for (auto& p : s)
+    for (auto& x : p) x = static_cast<double>(eng() >> 11) * 0x1.0p-53;
+  rvegen::voronoi_generator_3d<double> bounded{1.0, 1.0, 1.0, s};
+  std::string error;
+  try {
+    std::ostringstream out;
+    rvegen::gmsh_geo_writer<double>{"", true}.write(
+        out, rvegen::voronoi_to_shapes(bounded), {1.0, 1.0, 1.0});
+  } catch (std::runtime_error const& e) {
+    error = e.what();
+  }
+  REQUIRE(error.find("not a periodic tessellation") != std::string::npos);
+  REQUIRE(error.find("translate all seeds") == std::string::npos);
+}
+
 } // namespace
 
 int main() {
@@ -1211,6 +1260,7 @@ int main() {
   test_face_loops_closed();
   test_gmsh_clips_periodic_polygons();
   test_periodic_gmsh_geo_of_random_sets();
+  test_periodic_gmsh_geo_of_jittered_lattices();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();
   test_periodic_close_pairs();
