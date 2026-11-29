@@ -15,7 +15,22 @@
 
 #include <nlohmann/json.hpp>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/distributions/constant_distribution.h"
+#include "rvegen/distributions/direction_distribution_base.h"
+#include "rvegen/generators/deterministic_generator.h"
+#include "rvegen/generators/grain_size_control.h"
+#include "rvegen/generators/rve_generator_base.h"
+#include "rvegen/generators/voronoi_generator_3d.h"
+#include "rvegen/inputs/circle_input.h"
+#include "rvegen/inputs/polyline_tube_oriented_registered.h"
+#include "rvegen/postprocess/voxel_grid.h"
+#include "rvegen/postprocess/voxel_writer.h"
+#include "rvegen/registry/build.h"
+#include "rvegen/registry/register_direction_distributions.h"
+#include "rvegen/registry/register_distributions.h"
+#include "rvegen/registry/register_generators.h"
+#include "rvegen/registry/register_inputs.h"
+#include "rvegen/termination/number_of_inclusions.h"
 
 namespace {
 

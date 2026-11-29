@@ -13,7 +13,18 @@
 #include <stdexcept>
 #include <vector>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/generators/rve_generator_base.h"
+#include "rvegen/generators/voronoi_backend_voropp.h"
+#include "rvegen/generators/voronoi_generator_2d.h"
+#include "rvegen/generators/voronoi_generator_3d.h"
+#include "rvegen/generators/voronoi_seed_validation.h"
+#include "rvegen/postprocess/gmsh_geo_writer.h"
+#include "rvegen/postprocess/voxel_grid.h"
+#include "rvegen/shapes/circle.h"
+#include "rvegen/shapes/convex_polygon.h"
+#include "rvegen/shapes/periodic_wraps.h"
+#include "rvegen/shapes/shape_base.h"
+#include "rvegen/shapes/voronoi_cell.h"
 #include "rvegen/generators/grain_size_control.h"
 
 namespace {

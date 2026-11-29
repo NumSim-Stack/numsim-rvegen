@@ -22,7 +22,13 @@
 
 #include <nlohmann/json.hpp>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/distributions/bingham_a2_distribution.h"
+#include "rvegen/distributions/bingham_distribution.h"
+#include "rvegen/distributions/orientation_tensor_fit.h"
+#include "rvegen/distributions/von_mises_a2_distribution.h"
+#include "rvegen/registry/build.h"
+#include "rvegen/registry/register_direction_distributions.h"
+#include "rvegen/registry/register_distributions.h"
 
 namespace {
 

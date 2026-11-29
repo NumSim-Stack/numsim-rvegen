@@ -14,15 +14,6 @@
 
 namespace rvegen {
 
-// Name → distribution lookup table used by JSON-driven input construction.
-// The orchestrator builds this map first (one shared_ptr per registered
-// distribution), then constructs inputs that look up their dependencies by
-// name. shared_ptr is the owning side; inputs hold raw references whose
-// stability depends on the map outliving the input.
-template <typename T = double>
-using distribution_map_t =
-    std::unordered_map<std::string, std::shared_ptr<distribution_base<T>>>;
-
 // Resolve the distribution named by schema key `key`. An unknown name
 // raises an error naming both the key and the missing distribution
 // (a std::out_of_range, as unordered_map::at threw, but with a message).

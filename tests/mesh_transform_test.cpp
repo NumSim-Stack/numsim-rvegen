@@ -18,7 +18,20 @@
 #include <string>
 #include <vector>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/distributions/constant_distribution.h"
+#include "rvegen/distributions/distribution_base.h"
+#include "rvegen/distributions/uniform_rotation.h"
+#include "rvegen/inputs/circle_input.h"
+#include "rvegen/inputs/mesh_inclusion_input.h"
+#include "rvegen/postprocess/voxel_grid.h"
+#include "rvegen/registry/build.h"
+#include "rvegen/registry/register_distributions.h"
+#include "rvegen/registry/register_inputs.h"
+#include "rvegen/registry/register_meshes.h"
+#include "rvegen/shapes/mesh_inclusion.h"
+#include "rvegen/shapes/shape_base.h"
+#include "rvegen/visualization/box_mesh.h"
+#include "rvegen/visualization/mesh_dispatcher.h"
 
 namespace {
 

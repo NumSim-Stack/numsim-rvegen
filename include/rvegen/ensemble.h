@@ -70,6 +70,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "context.h"
 #include "generators/generator_periodicity.h"
 #include "pipeline.h"
 #include "shapes/periodic_wraps.h"

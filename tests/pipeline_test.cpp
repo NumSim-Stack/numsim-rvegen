@@ -18,6 +18,7 @@
 #endif
 
 #include "rvegen/pipeline.h"
+#include "rvegen/rvegen.h"
 #include "rvegen/schema/schema_to_json.h"
 
 namespace {

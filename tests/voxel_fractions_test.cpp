@@ -33,7 +33,21 @@
 
 #include <nlohmann/json.hpp>
 
-#include "rvegen/rvegen.h"
+#include "rvegen/domain.h"
+#include "rvegen/phase/phase.h"
+#include "rvegen/pipeline_types.h"
+#include "rvegen/postprocess/post_process_base.h"
+#include "rvegen/shapes/box.h"
+#include "rvegen/shapes/circle.h"
+#include "rvegen/shapes/convex_polygon.h"
+#include "rvegen/shapes/ellipse.h"
+#include "rvegen/shapes/periodic_wraps.h"
+#include "rvegen/shapes/polyline_tube.h"
+#include "rvegen/shapes/rectangle.h"
+#include "rvegen/shapes/shape_base.h"
+#include "rvegen/shapes/sphere.h"
+#include "rvegen/shapes/voronoi_cell.h"
+#include "rvegen/statistics/microstructure_stats.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/postprocess/voxel_fractions.h"
 #include "rvegen/postprocess/voxel_grid.h"

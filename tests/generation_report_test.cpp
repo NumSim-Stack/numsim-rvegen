@@ -18,6 +18,24 @@
 #endif
 
 #include "rvegen/pipeline.h"
+#include "rvegen/distributions/uniform_real_distribution.h"
+#include "rvegen/domain.h"
+#include "rvegen/generators/generation_report.h"
+#include "rvegen/generators/only_inside_generator.h"
+#include "rvegen/generators/periodic_generator.h"
+#include "rvegen/generators/random_generator.h"
+#include "rvegen/generators/rve_generator_base.h"
+#include "rvegen/inputs/circle_input.h"
+#include "rvegen/inputs/shape_input_base.h"
+#include "rvegen/pipeline_types.h"
+#include "rvegen/postprocess/run_summary_writer.h"
+#include "rvegen/registry/register_generators.h"
+#include "rvegen/shapes/circle.h"
+#include "rvegen/shapes/shape_base.h"
+#include "rvegen/termination/number_of_inclusions.h"
+#include "rvegen/termination/termination_base.h"
+#include "rvegen/termination/until_full.h"
+#include "rvegen/types.h"
 #include "rvegen/version.h"
 
 namespace {

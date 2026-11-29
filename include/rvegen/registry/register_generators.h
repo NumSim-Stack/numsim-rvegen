@@ -4,6 +4,8 @@
 
 #include <numsim-core/object_registry.h>
 
+#include "registry_types.h"
+
 #include "../generators/dense_periodic_generator.h"
 #include "../generators/only_inside_generator.h"
 #include "../generators/periodic_generator.h"
@@ -15,14 +17,7 @@
 
 namespace rvegen {
 
-// Generator registry — placement strategies configured from a
-// parameter_handler. The strategy holds no engine; distributions held by
-// shape_inputs do.
-template <typename T = double>
-using generator_registry_t = numsim_core::object_registry<
-    rve_generator_base<T>,
-    parameter_controller_t,
-    parameter_handler_t const>;
+// generator_registry_t is defined in registry_types.h.
 
 template <typename T = double>
 inline void register_only_inside_generator() {

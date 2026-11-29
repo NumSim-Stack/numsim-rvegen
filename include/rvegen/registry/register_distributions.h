@@ -21,6 +21,8 @@
 
 #include <numsim-core/object_registry.h>
 
+#include "registry_types.h"
+
 #include "../distributions/constant_distribution.h"
 #include "../distributions/distribution_base.h"
 #include "../distributions/normal_distribution.h"
@@ -31,15 +33,7 @@
 
 namespace rvegen {
 
-// One registry singleton per (T, Engine) combination. The CtorArgs match the
-// schema-driven ctor signature on each registered distribution:
-// `(parameter_handler_t const&, Engine&)`.
-template <typename T = double, typename Engine = std::mt19937>
-using distribution_registry_t = numsim_core::object_registry<
-    distribution_base<T>,
-    parameter_controller_t,
-    parameter_handler_t const,
-    Engine>;
+// distribution_registry_t is defined in registry_types.h.
 
 template <typename T = double, typename Engine = std::mt19937>
 inline void register_uniform_real_distribution() {

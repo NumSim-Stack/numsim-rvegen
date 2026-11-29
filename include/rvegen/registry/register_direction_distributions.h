@@ -24,6 +24,8 @@
 
 #include <numsim-core/object_registry.h>
 
+#include "registry_types.h"
+
 #include "../distributions/bingham_a2_distribution.h"
 #include "../distributions/bingham_distribution.h"
 #include "../distributions/direction_distribution_base.h"
@@ -31,12 +33,7 @@
 
 namespace rvegen {
 
-template <typename T = double, typename Engine = std::mt19937>
-using direction_distribution_registry_t = numsim_core::object_registry<
-    direction_distribution_base<T>,
-    parameter_controller_t,
-    parameter_handler_t const,
-    Engine>;
+// direction_distribution_registry_t is defined in registry_types.h.
 
 template <typename T = double, typename Engine = std::mt19937>
 inline void register_bingham_distribution() {
