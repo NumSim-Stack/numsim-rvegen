@@ -494,7 +494,7 @@ add_test(NAME concurrency_smoke COMMAND rvegen_concurrency_smoke)
 # Contexts (#134): runs on separate contexts, concurrently.
 add_executable(rvegen_context_test tests/context_test.cpp)
 target_link_libraries(rvegen_context_test PRIVATE
-    rvegen_lib
+    ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
     Threads::Threads
 )
