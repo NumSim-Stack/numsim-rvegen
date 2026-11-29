@@ -227,28 +227,56 @@ public:
   void run(shape_vector const& shapes,
            domain<value_type> const& domain_box) const override {
     validate(domain_box);
-    // Build the page first, so a missing three.js leaves no half file.
-    std::ostringstream page;
-    write(page, shapes, domain_box);
-    std::ofstream out{_output_path, std::ios::binary};
-    if (!out) {
-      throw std::runtime_error{
-          "three_js_writer: cannot open '" + _output_path + "' for writing"};
+    // Find three.js before the file is opened, so a missing one leaves no
+    // file; the page itself is streamed, and a failed write removes it.
+    const auto modules = load_modules();
+    {
+      std::ofstream out{_output_path, std::ios::binary};
+      if (!out) {
+        throw std::runtime_error{
+            "three_js_writer: cannot open '" + _output_path + "' for writing"};
+      }
+      bool ok = false;
+      try {
+        write_page(out, shapes, domain_box, modules);
+        out.close();
+        ok = !out.fail();
+      } catch (...) {
+        out.close();
+        std::error_code ec;
+        std::filesystem::remove(_output_path, ec);
+        throw;
+      }
+      if (ok) return;
     }
-    out << page.str();
-    if (!out) throw std::runtime_error{"three_js_writer: writing '" + _output_path + "' failed"};
+    std::error_code ec;
+    std::filesystem::remove(_output_path, ec);
+    throw std::runtime_error{"three_js_writer: writing '" + _output_path + "' failed"};
   }
 
   void write(std::ostream& out,
              shape_vector const& shapes,
              domain<value_type> const& domain_box) const {
-    using namespace three_js_detail;
-    const auto Lx = domain_box[0];
-    const auto Ly = domain_box[1];
-    const auto Lz = domain_box[2];
+    write_page(out, shapes, domain_box, load_modules());
+  }
 
-    std::pair<std::string, std::string> modules;
-    if (_source == source::embed) modules = embedded_modules(_three_js_dir);
+private:
+  // three.js and its orbit controls as base64, for "embed"; empty for "cdn".
+  [[nodiscard]] std::pair<std::string, std::string> load_modules() const {
+    if (_source != source::embed) return {};
+    return three_js_detail::embedded_modules(_three_js_dir);
+  }
+
+  void write_page(std::ostream& out, shape_vector const& shapes,
+                  domain<value_type> const& domain_box,
+                  std::pair<std::string, std::string> const& modules) const {
+    using namespace three_js_detail;
+    // Non-finite extents (which the domain type does not let through) would
+    // be `inf` / `nan` in the script: write 0 instead.
+    auto finite = [](value_type v) { return std::isfinite(v) ? v : value_type{0}; };
+    const auto Lx = finite(domain_box[0]);
+    const auto Ly = finite(domain_box[1]);
+    const auto Lz = finite(domain_box[2]);
 
     // Frame the domain's bounding sphere with a perspective camera.
     constexpr double fov_deg = 45.0;
@@ -284,15 +312,21 @@ public:
       phase_index.emplace(name, static_cast<unsigned>(phase_names.size()));
       phase_names.push_back(std::move(name));
     }
-    constexpr unsigned palette_size = 10;
+    // Colour indices: 0-9 the ten palette colours, 10-254 further hues
+    // (phases beyond the tenth; the page spreads them around the colour
+    // wheel), 255 grey for shapes without a phase in a run with phases.
+    constexpr unsigned palette_size = 10, no_phase = 255;
+    if (phase_names.size() > no_phase)
+      std::cerr << "rvegen: three_js_writer: " << phase_names.size()
+                << " phases; colours repeat after the first " << no_phase << "\n";
     auto colour_of = [&](shape_base<value_type> const& s, std::size_t idx) -> unsigned {
       if (phase_names.empty()) return static_cast<unsigned>(idx % palette_size);
       auto it = phase_index.find(s.phase_name());
-      // Shapes without a phase in a run with phases: the last colour.
-      return it == phase_index.end() ? palette_size - 1 : it->second % palette_size;
+      return it == phase_index.end() ? no_phase : it->second % no_phase;
     };
 
     instances spheres, boxes, disks, rects;
+    std::size_t present = 0;
     std::map<unsigned, merged_mesh> meshes;
     std::size_t triangles = 0, meshed = 0;
 
@@ -300,6 +334,7 @@ public:
     for (auto const& shape : shapes) {
       auto const* raw = shape.get();
       if (raw == nullptr) { ++idx; continue; }
+      ++present;
       const unsigned c = colour_of(*raw, idx);
 
       if (auto const* s = dynamic_cast<sphere<value_type> const*>(raw); s) {
@@ -335,6 +370,8 @@ public:
         auto const mesh = mesh_or_warn(*raw, "three_js_writer");
         if (!mesh.empty()) {
           auto& m = meshes[c];
+          if (mesh.verts.size() > std::size_t{0xffffffffu} - m.verts)
+            throw std::runtime_error{"three_js_writer: more than 2^32 mesh vertices of one colour"};
           for (auto const& v : mesh.verts)
             for (int k = 0; k < 3; ++k) m.pos.f32(double(v[k]));
           for (auto const& t : mesh.tris)
@@ -394,8 +431,9 @@ window.addEventListener('load', () => {
   s.className = 'error';
   s.textContent = )" << (_source == source::embed
              ? R"('the embedded three.js failed to start (see the browser console).')"
-             : R"('three.js could not be loaded from unpkg.com: this page needs network access. ' +
-                  'Write it with "three_js": "embed" to view it offline.')")
+             : R"('three.js could not be loaded from unpkg.com: this page needs network access ' +
+                  '(write it with "three_js": "embed" to view it offline), or the page script ' +
+                  'failed (see the browser console).')")
         << R"(;
   document.body.dataset.rvegen = 'no-three';
 });
@@ -420,6 +458,9 @@ window.addEventListener('load', () => {
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 window.rvegenViewer = { THREE };
+// three.js has loaded; anything that fails from here on (no WebGL, ...) is
+// reported in the page instead of leaving it at "loading".
+try {
 
 const domain = [)" << Lx << ", " << Ly << ", " << Lz << R"(];
 // Camera framing derived from the domain size (see three_js_writer.h).
@@ -434,9 +475,14 @@ const view = {
   minDistance: )" << min_distance << R"(,
   maxDim: )" << max_dim << R"(
 };
-// Tableau 10.
+// Tableau 10, then hues around the colour wheel; 255: no phase.
 const palette = [0x1f77b4, 0xff7f0e, 0x2ca02c, 0xd62728, 0x9467bd,
                  0x8c564b, 0xe377c2, 0x7f7f7f, 0xbcbd22, 0x17becf];
+function colourOf(i) {
+  if (i === 255) return 0xb0b0b0;
+  if (i < palette.length) return palette[i];
+  return new THREE.Color().setHSL(((i - palette.length) * 0.618034) % 1, 0.55, 0.5).getHex();
+}
 const phases = [)";
     for (std::size_t k = 0; k < phase_names.size(); ++k) {
       out << (k ? ", " : "") << '"';
@@ -507,10 +553,12 @@ controls.update();
 // Lighting — directional + ambient for solid shading.
 scene.add(new THREE.AmbientLight(0xffffff, 0.55));
 const key = new THREE.DirectionalLight(0xffffff, 0.85);
-key.position.set(Lx*1.5, Ly*2.0, Lz*1.5);
+// A 2D domain (Lz = 0) is lit from above its plane as well.
+const lz = Lz > 0 ? Lz : view.maxDim;
+key.position.set(Lx*1.5, Ly*2.0, lz*1.5);
 scene.add(key);
 const fill = new THREE.DirectionalLight(0xffffff, 0.35);
-fill.position.set(-Lx*0.5, Ly*0.8, -Lz*0.5);
+fill.position.set(-Lx*0.5, Ly*0.8, Lz > 0 ? -lz*0.5 : lz*0.8);
 scene.add(fill);
 
 // Domain box — wireframe only (the "transparent matrix").
@@ -548,7 +596,7 @@ function instanced(set, geom, stride, side, place) {
   for (let i = 0; i < set.count; ++i) {
     place(v, i * stride, p, q, s, z);
     mesh.setMatrixAt(i, m.compose(p, q, s));
-    mesh.setColorAt(i, col.setHex(palette[c[i] % palette.length]));
+    mesh.setColorAt(i, col.setHex(colourOf(c[i])));
   }
   mesh.instanceMatrix.needsUpdate = true;
   mesh.instanceColor.needsUpdate = true;
@@ -573,8 +621,7 @@ for (const g of meshes) {
   geom.setAttribute('position', new THREE.BufferAttribute(f32(g.pos), 3));
   geom.setIndex(new THREE.BufferAttribute(u32(g.idx), 1));
   geom.computeVertexNormals();
-  scene.add(new THREE.Mesh(geom, material(palette[g.colour % palette.length], THREE.DoubleSide)));
-  ++drawn;
+  scene.add(new THREE.Mesh(geom, material(colourOf(g.colour), THREE.DoubleSide)));
 }
 
 {
@@ -583,11 +630,11 @@ for (const g of meshes) {
     const row = document.createElement('div');
     const sw = document.createElement('span');
     sw.className = 'swatch';
-    sw.style.background = '#' + palette[i % palette.length].toString(16).padStart(6, '0');
+    sw.style.background = '#' + colourOf(i % 255).toString(16).padStart(6, '0');
     row.append(sw, name);
     legend.append(row);
   });
-  document.getElementById('status').textContent = ')" << shapes.size() << R"( shapes';
+  document.getElementById('status').textContent = ')" << present << R"( shapes';
 }
 
 window.addEventListener('resize', () => {
@@ -602,14 +649,22 @@ window.addEventListener('resize', () => {
   renderer.render(scene, camera);
 })();
 renderer.render(scene, camera);
-document.body.dataset.rvegen = 'rendered ' + drawn;
+// Shapes drawn: the instances and the shapes merged into meshes.
+document.body.dataset.rvegen = 'rendered ' + (drawn + (meshes.length ? meshed : 0));
+
+} catch (e) {
+  const s = document.getElementById('status');
+  s.className = 'error';
+  s.textContent = 'the viewer failed: ' + e.message;
+  document.body.dataset.rvegen = 'error';
+  console.error(e);
+}
 </script>
 </body>
 </html>
 )";
   }
 
-private:
   std::string _output_path{};
   source _source{source::cdn};
   std::string _three_js_dir{};

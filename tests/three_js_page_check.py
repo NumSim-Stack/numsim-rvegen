@@ -6,10 +6,13 @@ meshes) as three.js pages, opens them in headless Chrome/Chromium with
 every host name unresolvable, and checks:
 
   * a page written with "three_js": "embed" renders: the page script marks
-    <body data-rvegen="rendered N"> with N > 0, and its screenshot is not
-    an empty scene (many colours, background well under 95 %);
+    <body data-rvegen="rendered N"> with N the number of shapes the page
+    holds, and its screenshot is not an empty scene (many colours,
+    background well under 95 %);
   * a page written with the default "cdn" says that it needs network
-    access instead of showing an empty scene (<body data-rvegen="no-three">).
+    access instead of showing an empty scene (<body data-rvegen="no-three">);
+  * with WebGL switched off, the embedded page reports that the viewer
+    failed (<body data-rvegen="error">).
 
 Exits 0 with a "skip" line when no browser is found.
 """
@@ -51,17 +54,22 @@ def chrome(browser: str, page: Path, *extra: str, timeout: int = 180) -> str:
         return p.stdout
 
 
-def body_state(browser: str, page: Path) -> str:
-    dom = chrome(browser, page, "--dump-dom")
+def body_state(browser: str, page: Path, *extra: str) -> str:
+    dom = chrome(browser, page, "--dump-dom", *extra)
     m = re.search(r'<body[^>]*data-rvegen="([^"]*)"', dom)
     return m.group(1) if m else ""
 
 
-def blank_reason(png: Path) -> str | None:
+def have_pil() -> bool:
     try:
-        from PIL import Image
+        import PIL  # noqa: F401
     except ImportError:
-        return None  # the DOM check above still ran
+        return False
+    return True
+
+
+def blank_reason(png: Path) -> str | None:
+    from PIL import Image
     with Image.open(png) as im:
         rgb = im.convert("RGB")
         colours = rgb.getcolors(rgb.size[0] * rgb.size[1]) or []
@@ -107,20 +115,33 @@ def main() -> int:
         embed = work / f"{example}-embed.html"
         if "unpkg.com/three" in embed.read_text():
             errors.append(f"{example}: the embedded page still loads three.js from unpkg.com")
+        # What the page holds: the instances and the shapes merged into meshes.
+        text = embed.read_text()
+        expected = sum(int(c) for c in re.findall(r"^const \w+ = \{ count: (\d+),", text, re.M))
+        if m := re.search(r"^const meshed = (\d+);", text, re.M):
+            expected += int(m.group(1))
         state = body_state(browser, embed)
         m = re.fullmatch(r"rendered (\d+)", state)
-        if not m or int(m.group(1)) == 0:
-            errors.append(f"{example}: the embedded page did not render offline (state '{state}')")
+        if not m or int(m.group(1)) == 0 or int(m.group(1)) != expected:
+            errors.append(f"{example}: the embedded page did not render its {expected} shapes "
+                          f"offline (state '{state}')")
         png = work / f"{example}-embed.png"
         chrome(browser, embed, f"--screenshot={png}")
         if not png.is_file():
             errors.append(f"{example}: no screenshot")
+        elif not have_pil():
+            print("three_js_page_check: screenshot not checked (no PIL)")
         elif reason := blank_reason(png):
             errors.append(f"{example}: the embedded page's screenshot is an empty scene ({reason})")
 
         state = body_state(browser, work / f"{example}-cdn.html")
         if state != "no-three":
             errors.append(f"{example}: offline, the cdn page does not say it needs the network "
+                          f"(state '{state}')")
+        # Without WebGL the page says that the viewer failed.
+        state = body_state(browser, embed, "--disable-3d-apis")
+        if state != "error":
+            errors.append(f"{example}: without WebGL the page does not report the failure "
                           f"(state '{state}')")
         print(f"three_js_page_check: {example} checked")
 

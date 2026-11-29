@@ -436,9 +436,9 @@ void test_instances_round_trip() {
     REQUIRE(std::abs(sp[k] - want[k]) < 1e-7);
   REQUIRE((unbase64(js_field(txt, "spheres", "colour")) == std::vector<unsigned char>{0, 1, 0}));
   // The phase names are a JS string list, escaped; a shape without a
-  // phase in a run with phases gets the last colour.
+  // phase in a run with phases gets grey (255).
   REQUIRE(txt.find(R"(const phases = ["fibre", "pore \"\u003cb>\""];)") != std::string::npos);
-  REQUIRE((unbase64(js_field(txt, "disks", "colour")) == std::vector<unsigned char>{9, 9}));
+  REQUIRE((unbase64(js_field(txt, "disks", "colour")) == std::vector<unsigned char>{255, 255}));
   const auto dk = floats_of(unbase64(js_field(txt, "disks", "data")));
   REQUIRE(dk.size() == 10);
   if (dk.size() == 10) {
@@ -452,6 +452,20 @@ void test_instances_round_trip() {
   REQUIRE(txt.find("const meshes = [\n];") != std::string::npos);   // nothing meshed
   REQUIRE(txt.find("unpkg.com/three@0.160.0") != std::string::npos);
   REQUIRE(txt.find("needs network access") != std::string::npos);  // offline message
+  REQUIRE(txt.find("the viewer failed") != std::string::npos);      // later errors
+  // Phases beyond the tenth get colours of their own.
+  shapes_t many;
+  for (int k = 0; k < 12; ++k) {
+    many.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.01));
+    many.back()->set_phase_name("p" + std::to_string(k));
+  }
+  many.emplace_back(nullptr);   // skipped, not counted
+  std::ostringstream os2;
+  rvegen::three_js_writer<double>{}.write(os2, many, {1, 1, 1});
+  std::vector<unsigned char> want_c;
+  for (unsigned char k = 0; k < 12; ++k) want_c.push_back(k);
+  REQUIRE(unbase64(js_field(os2.str(), "spheres", "colour")) == want_c);
+  REQUIRE(os2.str().find("'12 shapes'") != std::string::npos);
 }
 
 // #132: 100000 spheres stay under 10 MB, with three.js inlined too.

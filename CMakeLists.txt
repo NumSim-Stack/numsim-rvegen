@@ -122,7 +122,7 @@ target_include_directories(rvegen_lib INTERFACE
 # the vendored copy in the sources, then the installed one.
 target_compile_definitions(rvegen_lib INTERFACE
     $<BUILD_INTERFACE:RVEGEN_THREE_JS_DIRS="${CMAKE_CURRENT_SOURCE_DIR}/external/three|${CMAKE_INSTALL_FULL_DATADIR}/rvegen/three">
-    $<INSTALL_INTERFACE:RVEGEN_THREE_JS_DIRS="${CMAKE_INSTALL_FULL_DATADIR}/rvegen/three">
+    $<INSTALL_INTERFACE:RVEGEN_THREE_JS_DIRS="$<INSTALL_PREFIX>/${CMAKE_INSTALL_DATADIR}/rvegen/three">
 )
 target_link_libraries(rvegen_lib INTERFACE
     Eigen3::Eigen
