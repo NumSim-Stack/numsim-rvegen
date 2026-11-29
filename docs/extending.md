@@ -26,7 +26,7 @@ pipeline has to change for a new type.
 Distributions live in `register_distributions.h` and follow the same pattern.
 
 A distribution, or anything else that draws random numbers, must give the
-same values on every platform (see "Reproducibility" in the README):
+same values on every platform (see [Reproducibility](reproducibility.md)):
 
 - draw through `distributions/portable_random.h` (`canonical`,
   `portable_uniform_real`, `portable_normal`, `portable_uniform_int`), never
