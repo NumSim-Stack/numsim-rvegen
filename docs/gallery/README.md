@@ -91,6 +91,14 @@ versions mesh differently, so the element counts in their titles change.
 
 <img src="dense_spheres_svg3d-svg_3d.png" alt="dense_spheres_svg3d: SVG" width="440">
 
+## ensemble_discs
+
+[`ensemble_discs.json`](../../examples/ensemble_discs.json) · 2D 1×1 · circle_input · generator `periodic` · 28 shapes
+
+> For `rvegen ensemble` (README, 'Ensembles and the RVE size'): discs with a spread of sizes, 25 per unit square, about 10 % area. A fixed number of inclusions, so the area fraction varies from run to run through the disc sizes (less than in a window cut from a larger piece, where the count varies too: see the README).
+
+<img src="ensemble_discs-svg.png" alt="ensemble_discs: SVG" width="440">
+
 ## fe_rve_workflow
 
 [`fe_rve_workflow.json`](../../examples/fe_rve_workflow.json) · 2D 1×1 · circle_input · generator `periodic` · 34 shapes

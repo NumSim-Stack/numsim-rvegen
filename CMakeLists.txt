@@ -539,6 +539,46 @@ add_executable(rvegen_gmsh_seam_test tests/gmsh_seam_test.cpp)
 target_link_libraries(rvegen_gmsh_seam_test PRIVATE rvegen_lib)
 add_test(NAME gmsh_seam_test COMMAND rvegen_gmsh_seam_test)
 
+# Property, differential and fuzz tests (#131). Iteration counts are the
+# CI budget; RVEGEN_TEST_SCALE=<n> in the environment multiplies them.
+foreach(_property_test
+    broad_phase_reference_test
+    collision_sampling_test
+    mesh_fuzz_test
+    voronoi_point_location_test)
+  add_executable(rvegen_${_property_test} tests/${_property_test}.cpp)
+  target_link_libraries(rvegen_${_property_test} PRIVATE rvegen_lib)
+  add_test(NAME ${_property_test} COMMAND rvegen_${_property_test})
+  set_tests_properties(${_property_test} PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR} LABELS "property")
+endforeach()
+
+# libFuzzer target for the mesh readers (clang only): -DRVEGEN_BUILD_FUZZERS=ON.
+# tests/fuzz/mesh_reader_fuzzer.cpp says how to run it.
+option(RVEGEN_BUILD_FUZZERS "Build the libFuzzer mesh reader target (clang)" OFF)
+if(RVEGEN_BUILD_FUZZERS)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "RVEGEN_BUILD_FUZZERS needs clang (libFuzzer), not ${CMAKE_CXX_COMPILER_ID}")
+  endif()
+  add_executable(rvegen_mesh_reader_fuzzer tests/fuzz/mesh_reader_fuzzer.cpp)
+  target_link_libraries(rvegen_mesh_reader_fuzzer PRIVATE rvegen_lib)
+  target_compile_options(rvegen_mesh_reader_fuzzer PRIVATE
+    -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer)
+  target_link_options(rvegen_mesh_reader_fuzzer PRIVATE
+    -fsanitize=fuzzer,address,undefined)
+  # Smoke run so the target does not rot: the seed corpus, then 5000
+  # mutated inputs.
+  add_test(NAME mesh_reader_fuzzer_seeds
+           COMMAND rvegen_mesh_fuzz_test --write-seeds mesh_fuzz_corpus)
+  add_test(NAME mesh_reader_fuzzer_smoke
+           COMMAND rvegen_mesh_reader_fuzzer -runs=5000 -max_len=4096 mesh_fuzz_corpus)
+  set_tests_properties(mesh_reader_fuzzer_seeds mesh_reader_fuzzer_smoke PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR} LABELS "property")
+  set_tests_properties(mesh_reader_fuzzer_smoke PROPERTIES
+    DEPENDS mesh_reader_fuzzer_seeds)
+endif()
+
 # Ellipse against ellipse (#172): parallel and equal ellipses, the affine
 # test against a search along the outlines, aligned ellipses through the
 # pipeline.
@@ -586,6 +626,15 @@ target_compile_definitions(rvegen_geometry_summary_test PRIVATE
 add_test(NAME geometry_summary_test COMMAND rvegen_geometry_summary_test)
 set_tests_properties(geometry_summary_test PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
+# Ensemble and RVE-size study (#116): scaling a config with the box, the
+# rows against pipeline runs made in the test, the 1 / V fall of the
+# variance of the fraction, the CSV.
+add_executable(rvegen_ensemble_test tests/ensemble_test.cpp)
+target_link_libraries(rvegen_ensemble_test PRIVATE rvegen_lib)
+target_compile_definitions(rvegen_ensemble_test PRIVATE
+    RVEGEN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
+add_test(NAME ensemble_test COMMAND rvegen_ensemble_test)
 
 # The domain type (#122): dimension and extent validation in one place,
 # and the load-time check that a config's shapes have the box's dimension.
@@ -1160,6 +1209,16 @@ if(Python3_Interpreter_FOUND)
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/readme_types_check.py
             --rvegen $<TARGET_FILE:rvegen>
             --readme ${CMAKE_CURRENT_SOURCE_DIR}/README.md)
+
+  # `rvegen ensemble` and scripts/plot_ensemble.py (#116): the table the
+  # command writes, its usage errors, and the integral-range fit.
+  add_test(NAME ensemble_cli_check
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/ensemble_cli_check.py
+            --rvegen $<TARGET_FILE:rvegen>
+            --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples
+            --work ${CMAKE_CURRENT_BINARY_DIR}/ensemble_cli_check)
+  set_tests_properties(ensemble_cli_check PROPERTIES TIMEOUT 600 LABELS "cli")
 
   # Gallery smoke: render every example into a scratch directory. Needs
   # numpy + matplotlib; Inkscape / Chrome / gmsh are optional and skipped

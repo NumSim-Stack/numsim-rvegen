@@ -1,0 +1,17 @@
+{
+  "_comment": "For `rvegen ensemble` (README, 'Ensembles and the RVE size'): discs with a spread of sizes, 25 per unit square, about 10 % area. A fixed number of inclusions, so the area fraction varies from run to run through the disc sizes (less than in a window cut from a larger piece, where the count varies too: see the README).",
+  "domain_box": [1.0, 1.0],
+  "seed": 1,
+  "distributions": {
+    "any": {"type": "uniform_real", "a": 0.0, "b": 1.0},
+    "radius": {"type": "uniform_real", "a": 0.02, "b": 0.05}
+  },
+  "shapes": [
+    {"type": "circle_input", "pos_x_dist": "any", "pos_y_dist": "any", "radius_dist": "radius"}
+  ],
+  "generator": {"type": "periodic", "max_attempts": 100000},
+  "termination": {"type": "number_of_inclusions", "target": 25},
+  "postprocess": [
+    {"type": "svg", "canvas_width": 600.0, "output_path": "ensemble_discs.svg"}
+  ]
+}
