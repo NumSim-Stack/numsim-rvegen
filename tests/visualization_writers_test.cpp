@@ -3,8 +3,14 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
 #include <iostream>
 #include <memory>
 #include <numbers>
@@ -143,13 +149,13 @@ void test_2d_writer_message_for_3d_shape_and_large_output_warning() {
 
   // Large-output warning: once per run, only above the threshold.
   shapes_t many;
-  for (int i = 0; i < 20001; ++i)
+  for (int i = 0; i < 500001; ++i)
     many.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.001));
   std::ostringstream e3, js;
   old = std::cerr.rdbuf(e3.rdbuf());
   rvegen::three_js_writer<double>{}.write(js, many, {1, 1, 1});
   std::cerr.rdbuf(old);
-  REQUIRE(count_of(e3.str(), "three_js_writer: 20001 shapes") == 1);
+  REQUIRE(count_of(e3.str(), "three_js_writer: 500001 shapes") == 1);
   shapes_t few;
   few.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.1));
   std::ostringstream e4, js2;
@@ -238,7 +244,7 @@ void test_tube_rendered_via_dispatcher() {
   rvegen::three_js_writer<double>{}.write(js, shapes, {1, 1, 1});
   rvegen::svg_3d_writer<double>{600, ""}.write(svg, shapes, {1, 1, 1});
   std::cerr.rdbuf(old);
-  REQUIRE(js.str().find("kind: 'mesh'") != std::string::npos);
+  REQUIRE(js.str().find("{ colour: ") != std::string::npos);
   REQUIRE(svg.str().find("<polygon") != std::string::npos);
   REQUIRE(cerr_buf.str().empty());   // rendered, nothing warned
 }
@@ -328,7 +334,7 @@ void test_custom_registration_keeps_builtins() {
       std::vector<std::array<double, 3>>{{0.1, 0.5, 0.5}, {0.9, 0.5, 0.5}}, 0.05));
   std::ostringstream js;
   rvegen::three_js_writer<double>{}.write(js, shapes, {1, 1, 1});
-  REQUIRE(js.str().find("kind: 'mesh'") != std::string::npos);
+  REQUIRE(js.str().find("{ colour: ") != std::string::npos);
   d.clear();
 }
 
@@ -362,16 +368,172 @@ void test_concurrent_writers_auto_register() {
             0.05));
         std::ostringstream js;
         rvegen::three_js_writer<double>{}.write(js, s, {1, 1, 1});
-        if (js.str().find("kind: 'mesh'") == std::string::npos) ++bad;
+        if (js.str().find("{ colour: ") == std::string::npos) ++bad;
       }
     });
   }
   for (auto& t : th) t.join();
   REQUIRE(bad == 0);
 }
+
+// The base64 payload of `const <name> = { count: N, data: '...', colour: '...' }`.
+std::string js_field(std::string const& txt, std::string const& name, std::string const& field) {
+  const auto at = txt.find("const " + name + " = {");
+  const auto p = txt.find(field + ": '", at) + field.size() + 3;
+  return txt.substr(p, txt.find('\'', p) - p);
+}
+std::vector<unsigned char> unbase64(std::string const& b) {
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    return c == '+' ? 62 : c == '/' ? 63 : -1;
+  };
+  std::vector<unsigned char> out;
+  unsigned w = 0;
+  int bits = 0;
+  for (char c : b) {
+    const int v = val(c);
+    if (v < 0) break;
+    w = (w << 6) | static_cast<unsigned>(v);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back(static_cast<unsigned char>(w >> bits));
+    }
+  }
+  return out;
+}
+std::vector<float> floats_of(std::vector<unsigned char> const& b) {
+  std::vector<float> f;
+  for (std::size_t i = 0; i + 3 < b.size(); i += 4)
+    f.push_back(std::bit_cast<float>(std::uint32_t{b[i]} | std::uint32_t{b[i + 1]} << 8 |
+                                     std::uint32_t{b[i + 2]} << 16 |
+                                     std::uint32_t{b[i + 3]} << 24));
+  return f;
+}
+
+// #132: instances round-trip through base64 float32, phases colour them.
+void test_instances_round_trip() {
+  shapes_t shapes;
+  shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(0.25, 0.5, 0.75, 0.1));
+  shapes.back()->set_phase_name("fibre");
+  shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(0.7, 0.2, 0.3, 0.05));
+  shapes.back()->set_phase_name("pore \"<b>\"");
+  shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(0.1, 0.1, 0.1, 0.02));
+  shapes.back()->set_phase_name("fibre");
+  shapes.emplace_back(std::make_unique<rvegen::ellipse<double>>(0.5, 0.5, 0.2, 0.1, 0.5));
+  shapes.emplace_back(std::make_unique<rvegen::circle<double>>(0.3, 0.6, 0.05));
+  shapes.emplace_back(std::make_unique<rvegen::rectangle<double>>(0.5, 0.4, 0.2, 0.1));
+  shapes.emplace_back(std::make_unique<rvegen::box<double>>(0.5, 0.5, 0.5, 0.2, 0.1, 0.3));
+  std::ostringstream os;
+  rvegen::three_js_writer<double>{}.write(os, shapes, {1, 1, 1});
+  const auto txt = os.str();
+  const auto sp = floats_of(unbase64(js_field(txt, "spheres", "data")));
+  REQUIRE(sp.size() == 12);
+  const std::vector<double> want{0.25, 0.5, 0.75, 0.1, 0.7, 0.2, 0.3, 0.05, 0.1, 0.1, 0.1, 0.02};
+  for (std::size_t k = 0; k < sp.size() && k < want.size(); ++k)
+    REQUIRE(std::abs(sp[k] - want[k]) < 1e-7);
+  REQUIRE((unbase64(js_field(txt, "spheres", "colour")) == std::vector<unsigned char>{0, 1, 0}));
+  // The phase names are a JS string list, escaped; a shape without a
+  // phase in a run with phases gets grey (255).
+  REQUIRE(txt.find(R"(const phases = ["fibre", "pore \"\u003cb>\""];)") != std::string::npos);
+  REQUIRE((unbase64(js_field(txt, "disks", "colour")) == std::vector<unsigned char>{255, 255}));
+  const auto dk = floats_of(unbase64(js_field(txt, "disks", "data")));
+  REQUIRE(dk.size() == 10);
+  if (dk.size() == 10) {
+    REQUIRE(std::abs(dk[2] - 0.2f) < 1e-7 && std::abs(dk[3] - 0.1f) < 1e-7);
+    REQUIRE(std::abs(dk[4] - 0.5f) < 1e-6);                     // ellipse angle
+    REQUIRE(dk[7] == dk[8] && std::abs(dk[7] - 0.05f) < 1e-7);  // circle: a = b = r
+  }
+  const auto rc = floats_of(unbase64(js_field(txt, "rects", "data")));
+  REQUIRE(rc.size() == 4 && std::abs(rc[2] - 0.2f) < 1e-7 && std::abs(rc[3] - 0.1f) < 1e-7);
+  REQUIRE(floats_of(unbase64(js_field(txt, "boxes", "data"))).size() == 6);
+  REQUIRE(txt.find("const meshes = [\n];") != std::string::npos);   // nothing meshed
+  REQUIRE(txt.find("unpkg.com/three@0.160.0") != std::string::npos);
+  REQUIRE(txt.find("needs network access") != std::string::npos);  // offline message
+  REQUIRE(txt.find("the viewer failed") != std::string::npos);      // later errors
+  // Phases beyond the tenth get colours of their own.
+  shapes_t many;
+  for (int k = 0; k < 12; ++k) {
+    many.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.01));
+    many.back()->set_phase_name("p" + std::to_string(k));
+  }
+  many.emplace_back(nullptr);   // skipped, not counted
+  std::ostringstream os2;
+  rvegen::three_js_writer<double>{}.write(os2, many, {1, 1, 1});
+  std::vector<unsigned char> want_c;
+  for (unsigned char k = 0; k < 12; ++k) want_c.push_back(k);
+  REQUIRE(unbase64(js_field(os2.str(), "spheres", "colour")) == want_c);
+  REQUIRE(os2.str().find("'12 shapes'") != std::string::npos);
+}
+
+// #132: 100000 spheres stay under 10 MB, with three.js inlined too.
+void test_large_rve_size() {
+  shapes_t shapes;
+  for (int i = 0; i < 100000; ++i)
+    shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(
+        (i % 50) / 50.0, (i / 50 % 50) / 50.0, (i / 2500) / 40.0, 0.008));
+  std::ostringstream cdn, embed, err;
+  auto* old = std::cerr.rdbuf(err.rdbuf());
+  rvegen::three_js_writer<double>{}.write(cdn, shapes, {1, 1, 1});
+  rvegen::three_js_writer<double>{"", rvegen::three_js_writer<double>::source::embed}.write(
+      embed, shapes, {1, 1, 1});
+  std::cerr.rdbuf(old);
+  std::cout << "100000 spheres: " << cdn.str().size() / 1024 << " KB, embedded "
+            << embed.str().size() / 1024 << " KB\n";
+  REQUIRE(cdn.str().size() < 4u * 1024 * 1024);
+  REQUIRE(embed.str().size() < 10u * 1024 * 1024);
+  REQUIRE(err.str().empty());
+  const auto e = embed.str();
+  REQUIRE(e.find("unpkg.com/three") == std::string::npos);
+  REQUIRE(count_of(e, "data:text/javascript;base64,") == 2);
+}
+
+// #132: "embed" without three.js is an error that names the setting, and
+// run() then leaves no file behind.
+void test_embed_needs_three_js() {
+  namespace fs = std::filesystem;
+  const auto dir = fs::temp_directory_path() / "rvegen_three_js_test";
+  fs::create_directories(dir);
+  const auto page = dir / "page.html";
+  fs::remove(page);
+  shapes_t shapes;
+  shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.1));
+  using writer = rvegen::three_js_writer<double>;
+  bool threw = false;
+  try {
+    writer{page.string(), writer::source::embed, (dir / "nowhere").string()}.run(shapes,
+                                                                                 {1, 1, 1});
+  } catch (std::runtime_error const& e) {
+    threw = std::string{e.what()}.find("three_js_dir") != std::string::npos;
+  }
+  REQUIRE(threw && !fs::exists(page));
+  // A directory with the two files is used as given.
+  std::ofstream{dir / "three.module.min.js"} << "export const REVISION = 'test';";
+  std::ofstream{dir / "OrbitControls.js"} << "export class OrbitControls {}";
+  writer{page.string(), writer::source::embed, dir.string()}.run(shapes, {1, 1, 1});
+  std::ifstream in{page};
+  std::stringstream all;
+  all << in.rdbuf();
+  // base64 of "export const REVISION = 'test';"
+  REQUIRE(all.str().find("ZXhwb3J0IGNvbnN0IFJFVklTSU9OID0gJ3Rlc3QnOw==") != std::string::npos);
+  bool bad_name = false;
+  try {
+    (void)writer::source_from_name("local");
+  } catch (std::runtime_error const&) {
+    bad_name = true;
+  }
+  REQUIRE(bad_name);
+  fs::remove_all(dir);
+}
+
 } // namespace
 
 int main() {
+  test_instances_round_trip();
+  test_large_rve_size();
+  test_embed_needs_three_js();
   test_degenerate_domain_and_thin_zoom();
   test_custom_registration_keeps_builtins();
   test_warning_uses_readable_type_name();
