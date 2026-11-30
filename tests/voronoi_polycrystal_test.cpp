@@ -659,6 +659,34 @@ void test_close_seeds_near_a_circle() {
   }
 }
 
+// #207: two close seeds of many on a circle. Their bisector rejects nearly
+// every triple of the points on the axis that does not hold it: the search
+// for a valid triple took up to 4.5e8 of them (1000 random seeds: 78 s).
+void test_close_pair_on_a_circle() {
+  std::mt19937 eng{2};
+  std::vector<std::array<double, 3>> s;
+  double ph = 0;
+  for (int i = 0; i < 500; ++i) {
+    ph = i == 499 ? ph + 1e-7 : 6.283185307179586 * (static_cast<double>(eng()) / 4294967296.0);
+    s.push_back({0.5 + 0.4 * std::cos(ph), 0.5 + 0.4 * std::sin(ph), 0.5});
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, 1.0, s,
+                                           rvegen::voronoi_backend::in_house, true};
+  const auto cells = gen.build();
+  const double secs =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  double total = 0;
+  for (auto const& cell : cells) total += cell->volume();
+  std::cout << "close pair on a circle: volume ratio - 1 " << total - 1.0 << " in " << secs
+            << " s\n";
+  REQUIRE(cells.size() == s.size());
+  REQUIRE(std::abs(total - 1.0) < 1e-10);
+#ifdef NDEBUG
+  REQUIRE(secs < 10.0);   // 1.6 s in Release, 19 s before
+#endif
+}
+
 // #195: an open cell that lost no volume is kept. The edges of a lattice
 // jittered by 1e-11 are about the merge tolerance long, so its cells are
 // open; gmsh_geo merges them. The polytopes of the same cells close, but
@@ -1255,6 +1283,7 @@ int main() {
   test_clip_by_nearly_the_same_plane();
   test_seeds_hardly_off_a_sphere();
   test_close_seeds_near_a_circle();
+  test_close_pair_on_a_circle();
   test_open_lattice_cells_are_kept();
   test_close_seeds_in_a_thin_box();
   test_face_loops_closed();

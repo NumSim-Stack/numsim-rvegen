@@ -870,13 +870,50 @@ private:
           full = true;
           break;
         }
-        bool found = false;
-        for (std::size_t a = 0; a < on.size() && !found; ++a)
-          for (std::size_t b = a + 1; b < on.size() && !found; ++b) {
-            if (line_too_far(on[a], on[b])) continue;
-            for (std::size_t c = b + 1; c < on.size() && !found; ++c)
-              found = try_triple(on[a], on[b], on[c]);
+        // Most are found within a few triples. But with two seeds so close
+        // that their bisector is off by more than tol, that plane rejects
+        // nearly every triple without it, and the first valid one came after
+        // up to 4.5e8 (1000 seeds on a circle, periodic: 78 of 84 s, #207). So
+        // after `limit` triples, those with the plane that rejected last are
+        // tried, and only then all the rest.
+        auto first_of = [&](std::size_t budget) {
+          for (std::size_t a = 0; a < on.size(); ++a)
+            for (std::size_t b = a + 1; b < on.size(); ++b) {
+              if (line_too_far(on[a], on[b])) continue;
+              for (std::size_t c = b + 1; c < on.size(); ++c) {
+                if (budget-- == 0) return false;
+                if (try_triple(on[a], on[b], on[c])) return true;
+              }
+            }
+          return false;
+        };
+        auto first_with = [&](std::size_t v) {
+          for (auto a : on) {
+            if (a == v || line_too_far(std::min(a, v), std::max(a, v))) continue;
+            for (auto b : on) {
+              if (b <= a || b == v) continue;
+              std::array<std::size_t, 3> q{a, b, v};
+              std::sort(q.begin(), q.end());
+              if (try_triple(q[0], q[1], q[2])) return true;
+            }
           }
+          return false;
+        };
+        constexpr std::size_t limit = 200000;   // ~0.02 s
+        last_violator = H;
+        bool found = first_of(limit);
+        std::vector<std::size_t> tried;
+        const std::size_t n = on.size();
+        const bool more = n * (n - 1) / 2 * (n - 2) / 3 > limit;
+        while (!found && more && tried.size() < 4) {
+          const std::size_t v = last_violator;
+          if (!std::binary_search(on.begin(), on.end(), v) ||
+              std::find(tried.begin(), tried.end(), v) != tried.end())
+            break;
+          tried.push_back(v);
+          found = first_with(v);
+        }
+        if (!found && more) found = first_of(std::numeric_limits<std::size_t>::max());
         if (found) crowded.push_back({on, cands.back().point, cands.back().err});
       }
       if (full && polytope) return cell_from_polytope(*polytope, tol);
