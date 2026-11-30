@@ -35,8 +35,8 @@ int failures = 0;
   } while (0)
 
 void test_create_uniform_real_from_json() {
-  // Once-per-process registration. Idempotent: register_type overwrites by
-  // key, so calling twice is fine for tests.
+  // Once-per-process registration. Registering the same type again does
+  // nothing, so calling twice is fine for tests.
   rvegen::register_all_distributions<>();
 
   auto& registry = rvegen::distribution_registry_t<>::instance();

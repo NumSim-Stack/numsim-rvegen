@@ -24,45 +24,43 @@ namespace rvegen {
 
 template <typename T = double>
 inline void register_circle_input() {
-  input_registry_t<T>::instance()
-      .template register_type<circle_input<T>>("circle_input");
+  register_type<circle_input<T>>(
+      input_registry_t<T>::instance(), "circle_input");
 }
 
 template <typename T = double>
 inline void register_sphere_input() {
-  input_registry_t<T>::instance()
-      .template register_type<sphere_input<T>>("sphere_input");
+  register_type<sphere_input<T>>(
+      input_registry_t<T>::instance(), "sphere_input");
 }
 
 template <typename T = double>
 inline void register_rectangle_input() {
-  input_registry_t<T>::instance()
-      .template register_type<rectangle_input<T>>("rectangle_input");
+  register_type<rectangle_input<T>>(
+      input_registry_t<T>::instance(), "rectangle_input");
 }
 
 template <typename T = double>
 inline void register_box_input() {
-  input_registry_t<T>::instance()
-      .template register_type<box_input<T>>("box_input");
+  register_type<box_input<T>>(input_registry_t<T>::instance(), "box_input");
 }
 
 template <typename T = double>
 inline void register_ellipse_input() {
-  input_registry_t<T>::instance()
-      .template register_type<ellipse_input<T>>("ellipse_input");
+  register_type<ellipse_input<T>>(
+      input_registry_t<T>::instance(), "ellipse_input");
 }
 
 template <typename T = double>
 inline void register_polyline_tube_input() {
-  input_registry_t<T>::instance()
-      .template register_type<polyline_tube_input<T>>("polyline_tube_input");
+  register_type<polyline_tube_input<T>>(
+      input_registry_t<T>::instance(), "polyline_tube_input");
 }
 
 template <typename T = double>
 inline void register_polyline_tube_directional_input() {
-  input_registry_t<T>::instance()
-      .template register_type<polyline_tube_directional_input<T>>(
-          "polyline_tube_directional_input");
+  register_type<polyline_tube_directional_input<T>>(
+      input_registry_t<T>::instance(), "polyline_tube_directional_input");
 }
 
 // Direction distributions are passed through the scalar map as
@@ -70,15 +68,14 @@ inline void register_polyline_tube_directional_input() {
 // inputs/polyline_tube_oriented_registered.h).
 template <typename T = double>
 inline void register_polyline_tube_oriented_input() {
-  input_registry_t<T>::instance()
-      .template register_type<polyline_tube_oriented_registered_input<T>>(
-          "polyline_tube_oriented_input");
+  register_type<polyline_tube_oriented_registered_input<T>>(
+      input_registry_t<T>::instance(), "polyline_tube_oriented_input");
 }
 
 template <typename T = double>
 inline void register_mesh_inclusion_input() {
-  input_registry_t<T>::instance()
-      .template register_type<mesh_inclusion_input<T>>("mesh_inclusion_input");
+  register_type<mesh_inclusion_input<T>>(
+      input_registry_t<T>::instance(), "mesh_inclusion_input");
 }
 
 template <typename T = double>

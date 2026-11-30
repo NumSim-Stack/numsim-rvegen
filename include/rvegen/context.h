@@ -10,7 +10,7 @@
 //
 //   rvegen::context<double> ctx;                 // built-ins registered
 //   ctx.meshes().register_shape<my_shape<double>>();
-//   ctx.types().generators.register_type<my_generator<double>>("mine");
+//   rvegen::register_type<my_generator<double>>(ctx.types().generators, "mine");
 //   rvegen::pipeline_options opts;
 //   opts.context = &ctx;                         // this run uses ctx
 //   auto result = rvegen::run_pipeline(config, opts);
