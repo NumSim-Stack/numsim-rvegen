@@ -9,6 +9,7 @@
 #include <memory>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <ostream>
 #include <sstream>
@@ -695,6 +696,36 @@ private:
     }
   }
 
+  // The loops that close `faces` (wound outwards) in the wall p[k] == wall:
+  // the edges in the wall that only one face has, reversed. Nothing when they
+  // do not form simple loops.
+  static std::optional<std::vector<ring3>>
+  open_loops(std::vector<ring3> const& faces, std::size_t k, value_type wall) {
+    using point = std::array<value_type, 3>;
+    std::set<std::pair<point, point>> edges;
+    for (auto const& r : faces)
+      for (std::size_t i = 0; i < r.size(); ++i) {
+        auto const& p = r[i];
+        auto const& q = r[(i + 1) % r.size()];
+        if (p[k] == wall && q[k] == wall && !edges.emplace(p, q).second) return {};
+      }
+    std::map<point, point> next;
+    for (auto const& [p, q] : edges)
+      if (!edges.contains({q, p}) && !next.emplace(q, p).second) return {};
+    std::vector<ring3> loops;
+    while (!next.empty()) {
+      ring3 loop;
+      const point first = next.begin()->first;
+      for (auto it = next.begin(); it != next.end(); it = next.find(loop.back())) {
+        loop.push_back(it->second);
+        next.erase(it);
+      }
+      if (loop.back() != first || loop.size() < 3) return {};
+      loops.push_back(std::move(loop));
+    }
+    return loops;
+  }
+
   // The part of a convex cell (faces wound outwards; 2D: one ring) inside
   // the box. Vertices within tol of a wall are put on it first, so a cell
   // that leaves the box by less than tol is not cut at all and its copy on
@@ -770,7 +801,20 @@ private:
             return std::atan2(p[v] - cv, p[u] - cu) < std::atan2(q[v] - cv, q[u] - cu);
           });
           if (!below) std::reverse(cap.begin(), cap.end());
-          kept.push_back(std::move(cap));
+          // The angles do not order points on a line, or nearly so (#206):
+          // what closes the faces counts.
+          std::vector<ring3> caps{std::move(cap)};
+          if (auto loops = open_loops(kept, k, wall)) {
+            bool same = loops->size() == 1 && loops->front().size() == caps[0].size();
+            if (same) {
+              auto turned = loops->front();
+              auto const at = std::find(turned.begin(), turned.end(), caps[0].front());
+              std::rotate(turned.begin(), at, turned.end());
+              same = turned == caps[0];
+            }
+            if (!same) caps = std::move(*loops);
+          }
+          for (auto& c : caps) kept.push_back(std::move(c));
         }
         faces = std::move(kept);
         if (faces.empty()) return {};
@@ -834,13 +878,10 @@ private:
     return {};
   }
 
-  // Slivers about tol wide, which the box cuts off a cell at one of its walls
-  // or (mostly) its edges, do not always survive putting points on the walls
-  // and merging (#206; 5 of 7000 sets of 300 random grains):
-  //   - a sliver becomes flat in one wall, where its neighbours' faces take
-  //     its place, while the opposite wall keeps its own face (seed 8),
-  //   - a sliver collapses (seeds 3874, 4313),
-  //   - a piece is open at such a place (seeds 2235, 6890).
+  // A sliver about tol wide that the box cuts off at one of its edges can
+  // become flat in a wall when its points are put there. Its neighbours' faces
+  // then take its place in that wall, while the opposite one keeps the face of
+  // the sliver's cell (#206: 2 of the sets 1 to 7000 of 300 random grains).
   // A periodic tessellation that does not close is tried again with other
   // tolerances, under the same checks; if none fits, the error of the first
   // one is reported.
@@ -989,6 +1030,29 @@ private:
                                    std::to_string(i)};
         }
       }
+    }
+
+    // A sliver that the box cut off and that collapsed in the merge has no
+    // volume left (#206), as long as its grain has other pieces: a grain of
+    // which nothing is left is an error (below). The checks below also find a
+    // hole.
+    if (periodic && is_3d) {
+      std::map<std::size_t, bool> has_volume;
+      for (std::size_t i = 0; i < pieces.size(); ++i)
+        has_volume[grain_of[i]] = has_volume[grain_of[i]] || cells[i].size() >= 4;
+      std::size_t left = 0;
+      for (std::size_t i = 0; i < pieces.size(); ++i) {
+        if (cells[i].size() < 4 && has_volume[grain_of[i]]) continue;
+        if (left != i) {
+          pieces[left] = std::move(pieces[i]);
+          cells[left] = std::move(cells[i]);
+          grain_of[left] = grain_of[i];
+        }
+        ++left;
+      }
+      pieces.resize(left);
+      cells.resize(left);
+      grain_of.resize(left);
     }
 
     // Every cell must be a closed polyhedron / polygon after merging: at
