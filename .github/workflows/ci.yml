@@ -74,15 +74,15 @@ jobs:
             cxx_flags: ""
             full: false
             timeout: 30
-            # The oldest numsim-core rvegen accepts (1.4.0); the other jobs
-            # use 1.5.0, which refuses a taken type name (#205).
-            core: 06aa52aa1d8b316fa9978704c4f2024c50a311e9
             # Runs the full test suite. Needs numsim-core at or after
             # v1.3.0 (lazy ids, NumSim-Stack/numsim-core#30): before it,
             # static_indexing copied an unordered inline static that clang
             # initialised first, so shape types shared id 0. The
             # dispatchers refuse duplicate ids (shape_id_claims.h) and
             # shape_id_unique_test checks them, so an older pin fails here.
+            # The pin of this job is the oldest numsim-core that rvegen
+            # accepts, 1.4.0; the other jobs use 1.5.0 (#205).
+            core: 06aa52aa1d8b316fa9978704c4f2024c50a311e9
 
           # Cross-platform reproducibility (#130): the golden tests against
           # LLVM's standard library (same hashes as on every other leg), and
@@ -130,7 +130,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: NumSim-Stack/numsim-core
-          ref: ${{ matrix.core || '055fce46fb54dcf39288d3e855546b08b021afea' }}  # 1.5.0
+          # 1.5.0, unless the matrix entry names another commit.
+          ref: ${{ matrix.core || '055fce46fb54dcf39288d3e855546b08b021afea' }}
           # Not `numsim-core`: that is the sibling path rvegen falls back to,
           # so a missing installed package would go unnoticed.
           path: numsim-core-src
