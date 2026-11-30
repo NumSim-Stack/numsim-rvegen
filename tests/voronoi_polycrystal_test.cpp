@@ -1252,22 +1252,33 @@ int surfaces_sharing_two_lines(std::string const& text) {
 }
 
 // #210: a small face that disappeared in the merge left a short edge, and gmsh
-// could not mesh these sets (2009, 2096, 3491). An edge is left, of 3.4e-4,
-// more than the writer contracts, in 4313.
+// could not mesh 2009, 2096 and 3491. In 167 the edge is almost as long as
+// those that are contracted. In 649 (not periodic) one end of it is on a wall,
+// the other one 7e-6 from it: no point may be left next to a wall.
 void test_short_edges_are_contracted() {
 #ifdef RVEGEN_WITH_VORO_PP
-  for (const unsigned seed : {2009u, 2096u, 3491u}) {
+  for (const unsigned seed : {167u, 649u, 2009u, 2096u, 3491u}) {
+    const bool periodic = seed != 649;
     std::mt19937_64 eng{seed};
     std::vector<std::array<double, 3>> s(300);
     for (auto& p : s)
       for (auto& x : p) x = static_cast<double>(eng() >> 11) * 0x1.0p-53;
     rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, 1.0, s,
-                                             rvegen::voronoi_backend::voro_pp, true};
+                                             rvegen::voronoi_backend::voro_pp, periodic};
     std::ostringstream out;
-    rvegen::gmsh_geo_writer<double>{"", true}.write(out, rvegen::voronoi_to_shapes(gen),
-                                                    {1.0, 1.0, 1.0});
-    REQUIRE(out.str().find("Volume(1) =") != std::string::npos);
+    rvegen::gmsh_geo_writer<double>{"", periodic}.write(out, rvegen::voronoi_to_shapes(gen),
+                                                        {1.0, 1.0, 1.0});
+    REQUIRE(out.str().find("\nVolume(300) =") != std::string::npos);
     REQUIRE(surfaces_sharing_two_lines(out.str()) == 0);
+    std::istringstream in{out.str()};
+    for (std::string l; std::getline(in, l);) {
+      if (l.rfind("Point(", 0) != 0) continue;
+      std::istringstream list{l.substr(l.find('{') + 1)};
+      for (std::string x; std::getline(list, x, ',');) {
+        const double d = std::min(std::abs(std::stod(x)), std::abs(std::stod(x) - 1.0));
+        REQUIRE(d < 1e-12 || d > 1e-5);
+      }
+    }
   }
 #endif
 }
