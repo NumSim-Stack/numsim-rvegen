@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <any>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -58,8 +59,23 @@
 
 namespace rvegen {
 
+namespace detail {
+// f() once, unless it throws. Not std::call_once: where pthread_once does not
+// support exceptions (under ThreadSanitizer, for one), the call after the one
+// that threw would hang.
+template <typename F>
+void run_once(std::mutex& mutex, std::atomic<bool>& done, F&& f) {
+  if (done.load(std::memory_order_acquire)) return;
+  const std::lock_guard lock{mutex};
+  if (done.load(std::memory_order_relaxed)) return;
+  f();
+  done.store(true, std::memory_order_release);
+}
+} // namespace detail
+
 // Idempotent, thread-safe registration of every built-in type in every
-// registry. Cheap to call repeatedly.
+// registry. Cheap to call repeatedly. Throws, on every call, while a built-in
+// name belongs to another type (register_type in registry_types.h).
 #if defined(RVEGEN_PIPELINE_IMPLEMENTATION)
 namespace detail {
 // One translation unit each (src/register_*.cpp), so that no single one
@@ -70,8 +86,9 @@ void register_compiled_generators();
 void register_compiled_post_processes();
 } // namespace detail
 void register_all_types() {
-  static std::once_flag once;
-  std::call_once(once, [] {
+  static std::mutex mutex;
+  static std::atomic<bool> done{false};
+  detail::run_once(mutex, done, [] {
     detail::register_compiled_basic_types();
     detail::register_compiled_inputs();
     detail::register_compiled_generators();
@@ -80,8 +97,9 @@ void register_all_types() {
 }
 #else
 inline void register_all_types() {
-  static std::once_flag once;
-  std::call_once(once, [] {
+  static std::mutex mutex;
+  static std::atomic<bool> done{false};
+  detail::run_once(mutex, done, [] {
     register_all_distributions<>();
     register_all_direction_distributions<>();
     register_all_terminations<>();

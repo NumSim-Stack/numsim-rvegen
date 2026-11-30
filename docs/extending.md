@@ -75,7 +75,7 @@ fails on a new `box[2] > 0` test.
    `this->tag(*shape)` (see `inputs/circle_input.h`).
 3. **Register the input** in `registry/register_inputs.h`: add a function like
    `register_circle_input()`
-   (`input_registry_t<T>::instance().template register_type<my_input<T>>("my_input")`)
+   (`register_type<my_input<T>>(input_registry_t<T>::instance(), "my_input")`)
    and call it from `register_all_inputs()`.
 4. **Collisions** (optional): pairs registered in
    `registry/register_collisions.h` (`register_pair<A, B>()`) get the precise
@@ -102,7 +102,16 @@ fails on a new `box[2] > 0` test.
    `ctx.collisions().register_pair<A, B>()` and
    `ctx.meshes().register_shape<my_shape<T>>()`. See
    [Contexts](architecture.md#contexts). The same goes for the types of a
-   config: `ctx.types().inputs.register_type<my_input<double>>("my_input")`.
+   config:
+   `rvegen::register_type<my_input<double>>(ctx.types().inputs, "my_input")`.
+
+   `register_type` throws when the name already belongs to another type. A
+   context starts without types, so a built-in name is free there, and the
+   context's type is used instead of the built-in. To replace a built-in for
+   every run, call `register_all_types()` first and then
+   `replace_type<my_input<double>>("circle_input")` on the `instance()`; check
+   its result, it returns false for an unknown name. `replace_type` needs
+   numsim-core 1.5. With 1.4, `register_type` itself replaces.
 6. **Tests.** Add the shape to `tests/extra_types_smoke.cpp` and its id to the
    uniqueness set in `tests/shape_id_unique_test.cpp`. The dispatchers claim
    each `static_indexing` id at registration (`shapes/shape_id_claims.h`) and
@@ -117,7 +126,7 @@ implement `compute(inputs, termination, domain_box, progress_options const&)`,
 returning the accepted shapes. Provide a constructor from
 `parameter_handler_t const&` and a static `parameters()` (see
 `generators/random_generator.h`). Register it in `registry/register_generators.h`
-with `generator_registry_t<T>::instance().template register_type<...>("name")`
+with `register_type<...>(generator_registry_t<T>::instance(), "name")`
 and add the call to `register_all_generators()`.
 
 Call `clear_report()` first in `compute()`, and before every `return` call

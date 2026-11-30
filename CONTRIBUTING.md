@@ -49,11 +49,13 @@ breaking changes there don't cascade into every rvegen PR. To bump:
    ```bash
    gh api repos/NumSim-Stack/numsim-core/commits/main --jq '.sha'
    ```
-2. Update the `ref:` line in the **Checkout numsim-core (pinned)** step of
-   `.github/workflows/ci.yml`. The pin must stay at or after numsim-core
+2. Update the `ref:` in both **Checkout numsim-core (pinned)** steps of
+   `.github/workflows/ci.yml` (in the first one it is the default inside the
+   expression). The pin must stay at or after numsim-core
    1.4.0 (`06aa52a`): CI builds and installs numsim-core, and rvegen finds
    it with `find_package(numsim-core 1.4 CONFIG)`. Update
-   `.github/workflows/wheels.yml` too.
+   `.github/workflows/wheels.yml` too. The clang-19 libstdc++ job (`core:` in
+   the matrix) stays on the oldest supported version, 1.4.0.
 3. Push the change on a feature branch and confirm the workflow stays
    green (gcc Release, gcc Debug with ASan/UBSan, clang, install-smoke, Python pytest).
 4. Merge.

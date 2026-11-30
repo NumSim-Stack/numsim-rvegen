@@ -37,17 +37,16 @@ namespace rvegen {
 
 template <typename T = double, typename Engine = std::mt19937>
 inline void register_bingham_distribution() {
-  direction_distribution_registry_t<T, Engine>::instance()
-      .template register_type<bingham_distribution<T, Engine>>("bingham");
+  register_type<bingham_distribution<T, Engine>>(
+      direction_distribution_registry_t<T, Engine>::instance(), "bingham");
 }
 
 // Watson / axisymmetric Bingham parameterised by the 3D orientation
 // tensor A2 (#6).
 template <typename T = double, typename Engine = std::mt19937>
 inline void register_bingham_a2_distribution() {
-  direction_distribution_registry_t<T, Engine>::instance()
-      .template register_type<bingham_a2_distribution<T, Engine>>(
-          "bingham_a2");
+  register_type<bingham_a2_distribution<T, Engine>>(
+      direction_distribution_registry_t<T, Engine>::instance(), "bingham_a2");
 }
 
 template <typename T = double, typename Engine = std::mt19937>

@@ -6,6 +6,8 @@
 // register_*.h headers include this one and register the built-ins.
 
 #include <random>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 
 #include <numsim-core/object_registry.h>
@@ -84,6 +86,18 @@ using post_process_registry_t = numsim_core::object_registry<
 
 static_assert(std::is_default_constructible_v<termination_registry_t<double>>,
               "rvegen needs numsim-core 1.4 or newer");
+
+// Registers Derived under `key`. Throws std::logic_error when the key already
+// names another type, which stays registered; registering the same type again
+// does nothing (#205). numsim-core 1.4 cannot tell: there the new type
+// replaces the old one. To replace a type on purpose, use the registry's
+// replace_type (numsim-core 1.5).
+template <typename Derived, typename Registry>
+void register_type(Registry& registry, std::string const& key) {
+  if (!registry.template register_type<Derived>(key))
+    throw std::logic_error("rvegen: the type name '" + key +
+                           "' is already registered for another type");
+}
 
 // One registry of each kind (std::mt19937 engines, as the pipeline uses),
 // independent of the process-wide instance()s. A context owns one set
