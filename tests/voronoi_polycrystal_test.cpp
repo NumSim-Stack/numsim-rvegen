@@ -1180,9 +1180,9 @@ void test_voxel_ids_grains_wraps_and_plain_shapes() {
 // #197: in some random periodic polycrystals (0.6 % at 300 grains, 4 % at
 // 2000), vertices are about the merge tolerance of gmsh_geo apart.
 // Neighbouring cells merged them differently and the writer refused the set.
-// #206: in seeds 8 and 2235, a sliver at an edge of the box is flat in one
-// wall only; they are written with another tolerance. In 3874 and 4313 a
-// sliver collapses, and in 6890 the angles order the points of a cut wrongly.
+// #206: in seeds 8, 2235 and 6890, the cells at an edge of the box do not
+// match; they are written with another tolerance. In 3874 and 4313, a sliver
+// at a wall collapses and is left out.
 void test_periodic_gmsh_geo_of_random_sets() {
   struct set { std::size_t n; unsigned seed; bool voro_pp; };
   std::vector<set> sets{{300, 8, false}, {300, 155, false}};
@@ -1214,7 +1214,7 @@ void test_periodic_gmsh_geo_of_random_sets() {
     const std::string text = out.str();
     REQUIRE(text.find("Periodic Surface") != std::string::npos);
     REQUIRE((text.find("1e-5 does not close the cells") != std::string::npos) ==
-            (c.n == 300 && (c.seed == 8 || c.seed == 2235)));
+            (c.n == 300 && (c.seed == 8 || c.seed == 2235 || c.seed == 6890)));
     // Every grain is there.
     std::size_t grains = 0;
     for (std::size_t at = 0; (at = text.find("Physical Volume(\"grain_", at)) != std::string::npos;

@@ -9,7 +9,6 @@
 #include <memory>
 #include <numbers>
 #include <numeric>
-#include <optional>
 #include <set>
 #include <ostream>
 #include <sstream>
@@ -683,6 +682,46 @@ private:
                "true on this writer)")};
   }
 
+  // A line on an edge of the box must not pass another point: the cells there
+  // would have different edges (#206; gmsh crashes on such a file).
+  static void require_matching_box_edges(topology const& topo) {
+    std::map<std::array<value_type, 4>, std::vector<value_type>> on_edge;
+    // The edge of the box through p along `axis`; false if p is not on it.
+    auto edge_of = [&](std::array<value_type, 3> const& p, std::size_t axis,
+                       std::array<value_type, 4>& key) {
+      key = {static_cast<value_type>(axis), value_type{0}, value_type{0}, value_type{0}};
+      for (std::size_t a = 0; a < 3; ++a) {
+        if (a == axis) continue;
+        if (p[a] != value_type{0} && p[a] != topo.extent[a]) return false;
+        key[a + 1] = p[a];
+      }
+      return true;
+    };
+    std::array<value_type, 4> key{}, other{};
+    for (auto const& [ends, id] : topo.line_id)
+      for (auto v : {ends.first, ends.second})
+        for (std::size_t axis = 0; axis < 3; ++axis)
+          if (edge_of(topo.points[v - 1], axis, key))
+            on_edge[key].push_back(topo.points[v - 1][axis]);
+    for (auto& [k, x] : on_edge) std::sort(x.begin(), x.end());
+    for (auto const& [ends, id] : topo.line_id) {
+      auto const& p = topo.points[ends.first - 1];
+      auto const& q = topo.points[ends.second - 1];
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (!edge_of(p, axis, key) || !edge_of(q, axis, other) || key != other) continue;
+        auto const& x = on_edge.at(key);
+        const auto next =
+            std::upper_bound(x.begin(), x.end(), std::min(p[axis], q[axis]));
+        if (next != x.end() && *next < std::max(p[axis], q[axis]))
+          throw std::runtime_error{
+              "gmsh_geo_writer: periodic tessellation: the cells at an edge of "
+              "the box, near (" + raw_num(p[0]) + ", " + raw_num(p[1]) + ", " +
+              raw_num(p[2]) + "), do not have the same points on it; features "
+              "below " + raw_num(topo.tol) + " differ between them"};
+      }
+    }
+  }
+
   using ring3 = std::vector<std::array<value_type, 3>>;
 
   // A coordinate within tol of a wall of the box lies on it.
@@ -694,36 +733,6 @@ private:
       if (std::abs(p[k]) <= tol) p[k] = value_type{0};
       else if (std::abs(p[k] - extent[k]) <= tol) p[k] = extent[k];
     }
-  }
-
-  // The loops that close `faces` (wound outwards) in the wall p[k] == wall:
-  // the edges in the wall that only one face has, reversed. Nothing when they
-  // do not form simple loops.
-  static std::optional<std::vector<ring3>>
-  open_loops(std::vector<ring3> const& faces, std::size_t k, value_type wall) {
-    using point = std::array<value_type, 3>;
-    std::set<std::pair<point, point>> edges;
-    for (auto const& r : faces)
-      for (std::size_t i = 0; i < r.size(); ++i) {
-        auto const& p = r[i];
-        auto const& q = r[(i + 1) % r.size()];
-        if (p[k] == wall && q[k] == wall && !edges.emplace(p, q).second) return {};
-      }
-    std::map<point, point> next;
-    for (auto const& [p, q] : edges)
-      if (!edges.contains({q, p}) && !next.emplace(q, p).second) return {};
-    std::vector<ring3> loops;
-    while (!next.empty()) {
-      ring3 loop;
-      const point first = next.begin()->first;
-      for (auto it = next.begin(); it != next.end(); it = next.find(loop.back())) {
-        loop.push_back(it->second);
-        next.erase(it);
-      }
-      if (loop.back() != first || loop.size() < 3) return {};
-      loops.push_back(std::move(loop));
-    }
-    return loops;
   }
 
   // The part of a convex cell (faces wound outwards; 2D: one ring) inside
@@ -801,20 +810,7 @@ private:
             return std::atan2(p[v] - cv, p[u] - cu) < std::atan2(q[v] - cv, q[u] - cu);
           });
           if (!below) std::reverse(cap.begin(), cap.end());
-          // The angles do not order points on a line, or nearly so (#206):
-          // what closes the faces counts.
-          std::vector<ring3> caps{std::move(cap)};
-          if (auto loops = open_loops(kept, k, wall)) {
-            bool same = loops->size() == 1 && loops->front().size() == caps[0].size();
-            if (same) {
-              auto turned = loops->front();
-              auto const at = std::find(turned.begin(), turned.end(), caps[0].front());
-              std::rotate(turned.begin(), at, turned.end());
-              same = turned == caps[0];
-            }
-            if (!same) caps = std::move(*loops);
-          }
-          for (auto& c : caps) kept.push_back(std::move(c));
+          kept.push_back(std::move(cap));
         }
         faces = std::move(kept);
         if (faces.empty()) return {};
@@ -881,7 +877,9 @@ private:
   // A sliver about tol wide that the box cuts off at one of its edges can
   // become flat in a wall when its points are put there. Its neighbours' faces
   // then take its place in that wall, while the opposite one keeps the face of
-  // the sliver's cell (#206: 2 of the sets 1 to 7000 of 300 random grains).
+  // the sliver's cell; or the points on the edge of the box are not the same
+  // in all cells there (#206: seeds 8, 2235 and 6890 of the sets 1 to 7000 of
+  // 300 random grains).
   // A periodic tessellation that does not close is tried again with other
   // tolerances, under the same checks; if none fits, the error of the first
   // one is reported.
@@ -1133,11 +1131,16 @@ private:
       }
     }
 
+    if (periodic && is_3d) require_matching_box_edges(topo);
+
     write_header(out, false);
     if (relative_tol != value_type{1e-5})
       out << "// vertices within " << raw_num(relative_tol)
           << " of the longest box edge merged (1e-5 does not close the cells)\n";
+    std::vector<char> used(topo.points.size(), 0);   // pieces left out have others
+    for (auto const& [key, id] : topo.line_id) used[key.first - 1] = used[key.second - 1] = 1;
     for (std::size_t k = 0; k < topo.points.size(); ++k) {
+      if (!used[k]) continue;
       auto const& p = topo.points[k];
       out << "Point(" << k + 1 << ") = {" << num(p[0]) << ", " << num(p[1])
           << ", " << num(p[2]) << "};\n";
