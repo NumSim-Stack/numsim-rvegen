@@ -779,46 +779,6 @@ private:
     return !topo.moved.empty();
   }
 
-  // A line on an edge of the box must not pass another point: the cells there
-  // would have different edges (#206; gmsh crashes on such a file).
-  static void require_matching_box_edges(topology const& topo) {
-    std::map<std::array<value_type, 4>, std::vector<value_type>> on_edge;
-    // The edge of the box through p along `axis`; false if p is not on it.
-    auto edge_of = [&](std::array<value_type, 3> const& p, std::size_t axis,
-                       std::array<value_type, 4>& key) {
-      key = {static_cast<value_type>(axis), value_type{0}, value_type{0}, value_type{0}};
-      for (std::size_t a = 0; a < 3; ++a) {
-        if (a == axis) continue;
-        if (p[a] != value_type{0} && p[a] != topo.extent[a]) return false;
-        key[a + 1] = p[a];
-      }
-      return true;
-    };
-    std::array<value_type, 4> key{}, other{};
-    for (auto const& [ends, id] : topo.line_id)
-      for (auto v : {ends.first, ends.second})
-        for (std::size_t axis = 0; axis < 3; ++axis)
-          if (edge_of(topo.points[v - 1], axis, key))
-            on_edge[key].push_back(topo.points[v - 1][axis]);
-    for (auto& [k, x] : on_edge) std::sort(x.begin(), x.end());
-    for (auto const& [ends, id] : topo.line_id) {
-      auto const& p = topo.points[ends.first - 1];
-      auto const& q = topo.points[ends.second - 1];
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        if (!edge_of(p, axis, key) || !edge_of(q, axis, other) || key != other) continue;
-        auto const& x = on_edge.at(key);
-        const auto next =
-            std::upper_bound(x.begin(), x.end(), std::min(p[axis], q[axis]));
-        if (next != x.end() && *next < std::max(p[axis], q[axis]))
-          throw std::runtime_error{
-              "gmsh_geo_writer: periodic tessellation: the cells at an edge of "
-              "the box, near (" + raw_num(p[0]) + ", " + raw_num(p[1]) + ", " +
-              raw_num(p[2]) + "), do not have the same points on it; features "
-              "below " + raw_num(topo.tol) + " differ between them"};
-      }
-    }
-  }
-
   using ring3 = std::vector<std::array<value_type, 3>>;
 
   // A coordinate within tol of a wall of the box lies on it.
@@ -971,12 +931,11 @@ private:
     return {};
   }
 
-  // A sliver about tol wide that the box cuts off at one of its edges can
-  // become flat in a wall when its points are put there. Its neighbours' faces
-  // then take its place in that wall, while the opposite one keeps the face of
-  // the sliver's cell; or the points on the edge of the box are not the same
-  // in all cells there (#206: seeds 8, 2235 and 6890 of the sets 1 to 7000 of
-  // 300 random grains).
+  // A sliver about tol wide that the box cuts off at one of its edges can leave
+  // an open cell, or become flat in a wall when its points are put there: its
+  // neighbours' faces then take its place in that wall, while the opposite one
+  // keeps the face of the sliver's cell (#206: seeds 2235 and 6890, and 8, of
+  // the sets 1 to 7000 of 300 random grains).
   // A periodic tessellation that does not close is tried again with other
   // tolerances, under the same checks; if none fits, the error of the first
   // one is reported.
@@ -1144,12 +1103,12 @@ private:
     // which nothing is left is an error (below). The checks below also find a
     // hole.
     if (periodic && is_3d) {
-      std::map<std::size_t, bool> has_volume;
+      std::set<std::size_t> has_volume;
       for (std::size_t i = 0; i < pieces.size(); ++i)
-        has_volume[grain_of[i]] = has_volume[grain_of[i]] || cells[i].size() >= 4;
+        if (cells[i].size() >= 4) has_volume.insert(grain_of[i]);
       std::size_t left = 0;
       for (std::size_t i = 0; i < pieces.size(); ++i) {
-        if (cells[i].size() < 4 && has_volume[grain_of[i]]) continue;
+        if (cells[i].size() < 4 && has_volume.contains(grain_of[i])) continue;
         if (left != i) {
           pieces[left] = std::move(pieces[i]);
           cells[left] = std::move(cells[i]);
@@ -1239,8 +1198,6 @@ private:
         cell_faces[i].push_back(it->second.id);
       }
     }
-
-    if (periodic && is_3d) require_matching_box_edges(topo);
 
     write_header(out, false);
     if (relative_tol != value_type{1e-5})
