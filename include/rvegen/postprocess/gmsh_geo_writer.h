@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -715,8 +716,9 @@ private:
       unsigned w = 0;
       for (unsigned a = 0; a < 3; ++a) {
         const auto x = topo.raw[r][a];
-        if (topo.periodic ? x == value_type{0} : std::abs(x) <= topo.tol) w |= 1u << a;
-        if (!topo.periodic && std::abs(x - topo.extent[a]) <= topo.tol) w |= 8u << a;
+        const auto eps = value_type{16} * std::numeric_limits<value_type>::epsilon() * topo.extent[a];
+        if (topo.periodic ? x == value_type{0} : std::abs(x) <= eps) w |= 1u << a;
+        if (!topo.periodic && std::abs(x - topo.extent[a]) <= eps) w |= 8u << a;
       }
       return w;
     };
