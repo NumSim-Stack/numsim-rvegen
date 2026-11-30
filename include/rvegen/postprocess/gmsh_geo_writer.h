@@ -700,7 +700,7 @@ private:
 
   // When two vertices of a small triangular face merge, the face disappears
   // and its third edge is left: two faces of a cell then share two edges in a
-  // row, a short and a long one, and in about one of six such files gmsh found
+  // row, a short and a long one, and in some such files gmsh found
   // "overlapping facets" (#210). Contract the short one: one of its points
   // moves onto the other, in all periodic images alike (topology::moved). Only
   // a point that lies on no wall but those of the other one is moved, so that
@@ -765,7 +765,7 @@ private:
               auto e = edges[i], g = edges[j];
               if (length(e.first, e.second) > length(g.first, g.second)) std::swap(e, g);
               if (length(e.first, e.second) > value_type{20} * topo.tol) continue;
-              // `m`: the point that both edges have.
+              // e.second: the point that both edges have.
               if (e.first == g.first || e.first == g.second) std::swap(e.first, e.second);
               if (e.second != g.first && e.second != g.second) continue;
               // Not when this round has moved one of them already.
