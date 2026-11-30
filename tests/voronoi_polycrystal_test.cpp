@@ -1179,13 +1179,16 @@ void test_voxel_ids_grains_wraps_and_plain_shapes() {
 
 // #197: in some random periodic polycrystals (0.6 % at 300 grains, 4 % at
 // 2000), vertices are about the merge tolerance of gmsh_geo apart.
-// Neighbouring cells, or opposite walls (seed 8), merged them differently and
-// the writer refused the set. Seed 8 is written with another tolerance.
+// Neighbouring cells merged them differently and the writer refused the set.
+// #206: slivers at an edge of the box leave an open cell (seeds 2235 and 6890)
+// or walls that do not match (8); those are written with another tolerance. In
+// 3874 and 4313, a sliver at a wall collapses and is left out.
 void test_periodic_gmsh_geo_of_random_sets() {
   struct set { std::size_t n; unsigned seed; bool voro_pp; };
   std::vector<set> sets{{300, 8, false}, {300, 155, false}};
 #ifdef RVEGEN_WITH_VORO_PP
-  for (const unsigned seed : {8u, 33u}) sets.push_back({300, seed, true});
+  for (const unsigned seed : {8u, 33u, 2235u, 3874u, 4313u, 6890u})
+    sets.push_back({300, seed, true});
   for (const unsigned seed : {1u, 32u}) sets.push_back({1000, seed, true});
   for (const unsigned seed : {9u, 26u}) sets.push_back({2000, seed, true});
 #endif
@@ -1211,7 +1214,7 @@ void test_periodic_gmsh_geo_of_random_sets() {
     const std::string text = out.str();
     REQUIRE(text.find("Periodic Surface") != std::string::npos);
     REQUIRE((text.find("1e-5 does not close the cells") != std::string::npos) ==
-            (c.n == 300 && c.seed == 8));
+            (c.n == 300 && (c.seed == 8 || c.seed == 2235 || c.seed == 6890)));
     // Every grain is there.
     std::size_t grains = 0;
     for (std::size_t at = 0; (at = text.find("Physical Volume(\"grain_", at)) != std::string::npos;

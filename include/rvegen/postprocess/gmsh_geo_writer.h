@@ -834,8 +834,11 @@ private:
     return {};
   }
 
-  // A sliver about tol wide next to a wall can merge differently on that wall
-  // and on the opposite one (#197: one of 1000 sets of 300 random grains).
+  // A sliver about tol wide that the box cuts off at one of its edges can leave
+  // an open cell, or become flat in a wall when its points are put there: its
+  // neighbours' faces then take its place in that wall, while the opposite one
+  // keeps the face of the sliver's cell (#206: seeds 2235 and 6890, and 8, of
+  // the sets 1 to 7000 of 300 random grains).
   // A periodic tessellation that does not close is tried again with other
   // tolerances, under the same checks; if none fits, the error of the first
   // one is reported.
@@ -986,6 +989,29 @@ private:
       }
     }
 
+    // A sliver that the box cut off and that collapsed in the merge has no
+    // volume left (#206), as long as its grain has other pieces: a grain of
+    // which nothing is left is an error (below). The checks below also find a
+    // hole.
+    if (periodic && is_3d) {
+      std::set<std::size_t> has_volume;
+      for (std::size_t i = 0; i < pieces.size(); ++i)
+        if (cells[i].size() >= 4) has_volume.insert(grain_of[i]);
+      std::size_t left = 0;
+      for (std::size_t i = 0; i < pieces.size(); ++i) {
+        if (cells[i].size() < 4 && has_volume.contains(grain_of[i])) continue;
+        if (left != i) {
+          pieces[left] = std::move(pieces[i]);
+          cells[left] = std::move(cells[i]);
+          grain_of[left] = grain_of[i];
+        }
+        ++left;
+      }
+      pieces.resize(left);
+      cells.resize(left);
+      grain_of.resize(left);
+    }
+
     // Every cell must be a closed polyhedron / polygon after merging: at
     // least 4 faces (3 edges in 2D) and each edge used exactly twice, once
     // per direction. Otherwise gmsh would receive an open or collapsed
@@ -1068,7 +1094,10 @@ private:
     if (relative_tol != value_type{1e-5})
       out << "// vertices within " << raw_num(relative_tol)
           << " of the longest box edge merged (1e-5 does not close the cells)\n";
+    std::vector<char> used(topo.points.size(), 0);   // pieces left out have others
+    for (auto const& [key, id] : topo.line_id) used[key.first - 1] = used[key.second - 1] = 1;
     for (std::size_t k = 0; k < topo.points.size(); ++k) {
+      if (!used[k]) continue;
       auto const& p = topo.points[k];
       out << "Point(" << k + 1 << ") = {" << num(p[0]) << ", " << num(p[1])
           << ", " << num(p[2]) << "};\n";
