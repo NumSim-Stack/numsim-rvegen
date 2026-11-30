@@ -864,9 +864,9 @@ private:
         // A crowded point: when every plane of the set passes through one
         // point, one valid triple stands for all of them (the first in the
         // order of the full enumeration, with the exception below).
-        // Otherwise (seeds near but
-        // not on a common sphere: several vertices closer than `near`) the
-        // cell is the polytope, or without one built from all triples.
+        // Otherwise (seeds near but not on a common sphere: several vertices
+        // closer than `near`) the cell is the polytope, or without one built
+        // from all triples.
         if (!one_point(on)) {
           full = true;
           break;
