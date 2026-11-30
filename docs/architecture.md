@@ -98,7 +98,7 @@ direction distributions, inputs, generators, terminations,
 post-processes):
 
 ```cpp
-ctx.types().generators.register_type<my_generator<double>>("mine");
+rvegen::register_type<my_generator<double>>(ctx.types().generators, "mine");
 ```
 
 A run looks a `"type"` up in its context (`opts.context`) first, then in
@@ -107,6 +107,12 @@ context may also replace a built-in type for its runs. The process-wide
 registries are filled once with the built-ins and are read-only afterwards.
 A type registered there is seen by every run. `context_scope` has no effect
 on types.
+
+`rvegen::register_type` throws `std::logic_error` when the name belongs to
+another type. `register_all_types()` uses it, so it (and every pipeline run)
+throws if a host registered another type under a built-in name in an
+`instance()` before. With numsim-core 1.4, nothing throws and the later
+registration replaces the earlier one.
 
 `tests/concurrency_smoke.cpp` verifies:
 - Same seed across threads → bit-identical shape sequences (determinism).

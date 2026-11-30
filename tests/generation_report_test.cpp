@@ -288,8 +288,8 @@ private:
 
 void test_unrecorded_and_stale_reports() {
   rvegen::register_all_types();
-  rvegen::generator_registry_t<>::instance()
-      .template register_type<silent_generator<double>>("test_silent");
+  rvegen::register_type<silent_generator<double>>(
+      rvegen::generator_registry_t<>::instance(), "test_silent");
   auto cfg = config("only_inside", {{"type", "number_of_inclusions"}, {"target", 5}}, 10);
   cfg["distributions"]["r"] = {{"type", "uniform_real"}, {"a", 0.01}, {"b", 0.02}};
   cfg["generator"] = {{"type", "test_silent"}, {"count", 3}};

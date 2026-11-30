@@ -20,20 +20,20 @@ namespace rvegen {
 
 template <typename T = double>
 inline void register_number_of_inclusions() {
-  termination_registry_t<T>::instance()
-      .template register_type<number_of_inclusions<T>>("number_of_inclusions");
+  register_type<number_of_inclusions<T>>(
+      termination_registry_t<T>::instance(), "number_of_inclusions");
 }
 
 template <typename T = double>
 inline void register_volume_fraction() {
-  termination_registry_t<T>::instance()
-      .template register_type<volume_fraction<T>>("volume_fraction");
+  register_type<volume_fraction<T>>(
+      termination_registry_t<T>::instance(), "volume_fraction");
 }
 
 template <typename T = double>
 inline void register_until_full() {
-  termination_registry_t<T>::instance()
-      .template register_type<until_full<T>>("until_full");
+  register_type<until_full<T>>(
+      termination_registry_t<T>::instance(), "until_full");
 }
 
 template <typename T = double>
