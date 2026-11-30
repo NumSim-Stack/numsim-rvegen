@@ -1224,6 +1224,54 @@ void test_periodic_gmsh_geo_of_random_sets() {
   }
 }
 
+// How often two surfaces of one volume of a .geo file share two lines in a row
+// (#210: gmsh found "overlapping facets" in some such files).
+int surfaces_sharing_two_lines(std::string const& text) {
+  std::map<int, std::vector<int>> lines_of, volumes;
+  std::istringstream in{text};
+  for (std::string l; std::getline(in, l);) {
+    const bool loop = l.rfind("Curve Loop(", 0) == 0;
+    if (!loop && l.rfind("Surface Loop(", 0) != 0) continue;
+    const auto open = l.find('('), brace = l.find('{');
+    std::vector<int>& ids = (loop ? lines_of : volumes)[std::stoi(l.substr(open + 1))];
+    std::istringstream list{l.substr(brace + 1)};
+    for (std::string id; std::getline(list, id, ',');) ids.push_back(std::abs(std::stoi(id)));
+  }
+  int found = 0;
+  for (auto const& [v, surfaces] : volumes) {
+    std::map<int, std::vector<int>> surfaces_of;
+    for (int s : surfaces)
+      for (int l : lines_of[s]) surfaces_of[l].push_back(s);
+    std::map<std::vector<int>, int> shared;
+    for (auto& [l, s] : surfaces_of) {
+      std::sort(s.begin(), s.end());
+      found += ++shared[s] > 1;
+    }
+  }
+  return found;
+}
+
+// #210: a small face that disappeared in the merge left a short edge, and gmsh
+// could not mesh these sets (2009, 2096, 3491). An edge is left, of 3.4e-4,
+// more than the writer contracts, in 4313.
+void test_short_edges_are_contracted() {
+#ifdef RVEGEN_WITH_VORO_PP
+  for (const unsigned seed : {2009u, 2096u, 3491u}) {
+    std::mt19937_64 eng{seed};
+    std::vector<std::array<double, 3>> s(300);
+    for (auto& p : s)
+      for (auto& x : p) x = static_cast<double>(eng() >> 11) * 0x1.0p-53;
+    rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, 1.0, s,
+                                             rvegen::voronoi_backend::voro_pp, true};
+    std::ostringstream out;
+    rvegen::gmsh_geo_writer<double>{"", true}.write(out, rvegen::voronoi_to_shapes(gen),
+                                                    {1.0, 1.0, 1.0});
+    REQUIRE(out.str().find("Volume(1) =") != std::string::npos);
+    REQUIRE(surfaces_sharing_two_lines(out.str()) == 0);
+  }
+#endif
+}
+
 // #202: faces that nearly lie in the walls cannot be cut alike on both. The
 // error says to translate the seeds, and that helps.
 void test_periodic_gmsh_geo_of_jittered_lattices() {
@@ -1297,6 +1345,7 @@ int main() {
   test_face_loops_closed();
   test_gmsh_clips_periodic_polygons();
   test_periodic_gmsh_geo_of_random_sets();
+  test_short_edges_are_contracted();
   test_periodic_gmsh_geo_of_jittered_lattices();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();
