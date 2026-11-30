@@ -741,42 +741,38 @@ private:
       topo.moved[b.first] = {a.first, a.second & ~wb};
       return true;
     };
-    for (int round = 0; round < 10; ++round) {
-      bool any = false;
-      std::size_t corner = 0;
-      for (auto const& piece : pieces) {
-        // The faces of the cell by edge.
-        std::map<std::pair<vertex, vertex>, std::vector<std::size_t>> faces_of;
-        std::size_t n_face = 0;
-        for (auto const& face : piece) {
-          std::vector<vertex> ring;
-          for (std::size_t k = 0; k < face.size(); ++k, ++corner)
-            ring.push_back(topo.place(corners[corner].first, corners[corner].second));
-          ring = clean_ring(std::move(ring));
-          if (ring.size() >= 3)
-            for (std::size_t k = 0; k < ring.size(); ++k)
-              faces_of[std::minmax(ring[k], ring[(k + 1) % ring.size()])].push_back(n_face);
-          ++n_face;
-        }
-        std::map<std::pair<std::size_t, std::size_t>, std::vector<std::pair<vertex, vertex>>> shared;
-        for (auto const& [edge, f] : faces_of)
-          if (f.size() == 2 && f[0] != f[1]) shared[std::minmax(f[0], f[1])].push_back(edge);
-        for (auto const& [pair, edges] : shared)
-          for (std::size_t i = 0; i < edges.size(); ++i)
-            for (std::size_t j = i + 1; j < edges.size(); ++j) {
-              auto e = edges[i], g = edges[j];
-              if (length(e.first, e.second) > length(g.first, g.second)) std::swap(e, g);
-              if (length(e.first, e.second) > value_type{20} * topo.tol) continue;
-              // e.second: the point that both edges have.
-              if (e.first == g.first || e.first == g.second) std::swap(e.first, e.second);
-              if (e.second != g.first && e.second != g.second) continue;
-              // Not when this round has moved one of them already.
-              if (topo.moved.contains(e.first.first) || topo.moved.contains(e.second.first))
-                continue;
-              any = move_onto(e.second, e.first) || move_onto(e.first, e.second) || any;
-            }
+    std::size_t corner = 0;
+    for (auto const& piece : pieces) {
+      // The faces of the cell by edge.
+      std::map<std::pair<vertex, vertex>, std::vector<std::size_t>> faces_of;
+      std::size_t n_face = 0;
+      for (auto const& face : piece) {
+        std::vector<vertex> ring;
+        for (std::size_t k = 0; k < face.size(); ++k, ++corner)
+          ring.push_back(topo.place(corners[corner].first, corners[corner].second));
+        ring = clean_ring(std::move(ring));
+        if (ring.size() >= 3)
+          for (std::size_t k = 0; k < ring.size(); ++k)
+            faces_of[std::minmax(ring[k], ring[(k + 1) % ring.size()])].push_back(n_face);
+        ++n_face;
       }
-      if (!any) break;
+      std::map<std::pair<std::size_t, std::size_t>, std::vector<std::pair<vertex, vertex>>> shared;
+      for (auto const& [edge, f] : faces_of)
+        if (f.size() == 2 && f[0] != f[1]) shared[std::minmax(f[0], f[1])].push_back(edge);
+      for (auto const& [pair, edges] : shared)
+        for (std::size_t i = 0; i < edges.size(); ++i)
+          for (std::size_t j = i + 1; j < edges.size(); ++j) {
+            auto e = edges[i], g = edges[j];
+            if (length(e.first, e.second) > length(g.first, g.second)) std::swap(e, g);
+            if (length(e.first, e.second) > value_type{20} * topo.tol) continue;
+            // e.second: the point that both edges have.
+            if (e.first == g.first || e.first == g.second) std::swap(e.first, e.second);
+            if (e.second != g.first && e.second != g.second) continue;
+            // Not when one of them has been moved already.
+            if (topo.moved.contains(e.first.first) || topo.moved.contains(e.second.first))
+              continue;
+            if (!move_onto(e.second, e.first)) move_onto(e.first, e.second);
+          }
     }
     return !topo.moved.empty();
   }

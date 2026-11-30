@@ -1283,6 +1283,26 @@ void test_short_edges_are_contracted() {
 #endif
 }
 
+// #210: in this lattice, two points are each the end of a short edge that would
+// move onto the other one; the writer must not go round in circles.
+void test_contraction_ends() {
+  std::mt19937_64 eng{1};
+  auto u = [&] { return 2.0 * (static_cast<double>(eng() >> 11) * 0x1.0p-53) - 1.0; };
+  const std::array<double, 3> box{1.0, 2.0, 0.5};
+  std::vector<std::array<double, 3>> s;
+  for (int i = 0; i < 8; ++i) {
+    std::array<double, 3> p{};
+    const int k[3] = {i / 4, i / 2 % 2, i % 2};
+    for (std::size_t a = 0; a < 3; ++a) p[a] = ((k[a] + 0.5) / 2 + 2e-5 * u()) * box[a];
+    s.push_back(p);
+  }
+  rvegen::voronoi_generator_3d<double> gen{box[0], box[1], box[2], s,
+                                           rvegen::voronoi_backend::in_house, true};
+  std::ostringstream out;
+  rvegen::gmsh_geo_writer<double>{"", true}.write(out, rvegen::voronoi_to_shapes(gen), box);
+  REQUIRE(out.str().find("\nVolume(8) =") != std::string::npos);
+}
+
 // #202: faces that nearly lie in the walls cannot be cut alike on both. The
 // error says to translate the seeds, and that helps.
 void test_periodic_gmsh_geo_of_jittered_lattices() {
@@ -1357,6 +1377,7 @@ int main() {
   test_gmsh_clips_periodic_polygons();
   test_periodic_gmsh_geo_of_random_sets();
   test_short_edges_are_contracted();
+  test_contraction_ends();
   test_periodic_gmsh_geo_of_jittered_lattices();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();
