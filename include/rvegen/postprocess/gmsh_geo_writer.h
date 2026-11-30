@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -15,6 +16,7 @@
 #include <stdexcept>
 #include <typeinfo>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -119,7 +121,9 @@ namespace rvegen {
 // The tolerance is 1e-5 of the longest box edge, also for a thin box: a box
 // thinner than about 1e-3 of its length is visibly changed by it. A periodic
 // tessellation that does not close at 1e-5 is tried at 2e-5, 5e-6 and 4e-5
-// (the file then names the tolerance in a comment).
+// (the file then names the tolerance in a comment). Where a merge makes a
+// face disappear, a short edge it leaves is contracted too, by up to 20 times
+// the tolerance (#210).
 // Cells that are not a periodic tessellation of the box are rejected, and so
 // are most with a face that nearly lies in a wall, as on a jittered lattice:
 // translating all seeds moves the walls away from it (#202).
@@ -536,8 +540,21 @@ private:
       }
       return {p, mask};
     }
+    // Group roots that were moved onto another one, shifted along more axes
+    // (contract_short_edges).
+    std::map<std::size_t, std::pair<std::size_t, unsigned>> moved;
+    // The group root that stands for raw point n, and its shift.
+    std::pair<std::size_t, unsigned> place(std::size_t n, unsigned mask) {
+      std::size_t r = find_root(n);
+      for (auto it = moved.find(r); it != moved.end(); it = moved.find(r)) {
+        r = it->second.first;
+        mask |= it->second.second;
+      }
+      return {r, mask};
+    }
     // The id of raw point n, shifted along the axes of `mask`.
     std::size_t point(std::size_t n, unsigned mask) {
+      std::tie(n, mask) = place(n, mask);
       if (!periodic) return merged(n);
       const std::size_t before = points.size();
       const std::size_t base = merged(n);
@@ -644,7 +661,8 @@ private:
   };
 
   // Drop repeated consecutive vertex ids of one face ring.
-  static std::vector<std::size_t> clean_ring(std::vector<std::size_t> r) {
+  template <typename Vertex>
+  static std::vector<Vertex> clean_ring(std::vector<Vertex> r) {
     r.erase(std::unique(r.begin(), r.end()), r.end());
     while (r.size() > 1 && r.front() == r.back()) r.pop_back();
     return r;
@@ -680,6 +698,83 @@ private:
                "this too: move the seeds slightly)"
              : "; the cells of a periodic tessellation need \"periodic\": "
                "true on this writer)")};
+  }
+
+  // When two vertices of a small triangular face merge, the face disappears
+  // and its third edge is left: two faces of a cell then share two edges in a
+  // row, a short and a long one, and in some such files gmsh found
+  // "overlapping facets" (#210). Contract the short one: one of its points
+  // moves onto the other, by up to 20 tol, in all periodic images alike
+  // (topology::moved). Only a point that lies on no wall but those of the other
+  // one is moved, so that the walls stay flat.
+  template <typename Pieces>
+  static bool contract_short_edges(topology& topo, Pieces const& pieces,
+                                   std::vector<std::pair<std::size_t, unsigned>> const& corners,
+                                   bool is_3d) {
+    if (!is_3d) return false;
+    using vertex = std::pair<std::size_t, unsigned>;   // group root, shift
+    // The walls that the point of root r lies on, one bit each.
+    auto walls = [&](std::size_t r) {
+      unsigned w = 0;
+      for (unsigned a = 0; a < 3; ++a) {
+        const auto x = topo.raw[r][a];
+        const auto eps = value_type{16} * std::numeric_limits<value_type>::epsilon() * topo.extent[a];
+        if (topo.periodic ? x == value_type{0} : std::abs(x) <= eps) w |= 1u << a;
+        if (!topo.periodic && std::abs(x - topo.extent[a]) <= eps) w |= 8u << a;
+      }
+      return w;
+    };
+    auto at = [&](vertex v) {
+      auto p = topo.raw[v.first];
+      for (unsigned a = 0; a < 3; ++a)
+        if (v.second & (1u << a)) p[a] = topo.extent[a];
+      return p;
+    };
+    auto length = [&](vertex v, vertex w) {
+      const auto p = at(v), q = at(w);
+      return std::max({std::abs(p[0] - q[0]), std::abs(p[1] - q[1]), std::abs(p[2] - q[2])});
+    };
+    // Moves b onto a when the walls allow it.
+    auto move_onto = [&](vertex b, vertex a) {
+      const unsigned wa = walls(a.first), wb = walls(b.first);
+      if ((wb & ~wa) != 0 || (a.second & wb) != b.second || a.first == b.first) return false;
+      topo.moved[b.first] = {a.first, a.second & ~wb};
+      return true;
+    };
+    std::size_t corner = 0;
+    for (auto const& piece : pieces) {
+      // The faces of the cell by edge.
+      std::map<std::pair<vertex, vertex>, std::vector<std::size_t>> faces_of;
+      std::size_t n_face = 0;
+      for (auto const& face : piece) {
+        std::vector<vertex> ring;
+        for (std::size_t k = 0; k < face.size(); ++k, ++corner)
+          ring.push_back(topo.place(corners[corner].first, corners[corner].second));
+        ring = clean_ring(std::move(ring));
+        if (ring.size() >= 3)
+          for (std::size_t k = 0; k < ring.size(); ++k)
+            faces_of[std::minmax(ring[k], ring[(k + 1) % ring.size()])].push_back(n_face);
+        ++n_face;
+      }
+      std::map<std::pair<std::size_t, std::size_t>, std::vector<std::pair<vertex, vertex>>> shared;
+      for (auto const& [edge, f] : faces_of)
+        if (f.size() == 2 && f[0] != f[1]) shared[std::minmax(f[0], f[1])].push_back(edge);
+      for (auto const& [pair, edges] : shared)
+        for (std::size_t i = 0; i < edges.size(); ++i)
+          for (std::size_t j = i + 1; j < edges.size(); ++j) {
+            auto e = edges[i], g = edges[j];
+            if (length(e.first, e.second) > length(g.first, g.second)) std::swap(e, g);
+            if (length(e.first, e.second) > value_type{20} * topo.tol) continue;
+            // e.second: the point that both edges have.
+            if (e.first == g.first || e.first == g.second) std::swap(e.first, e.second);
+            if (e.second != g.first && e.second != g.second) continue;
+            // Not when one of them has been moved already.
+            if (topo.moved.contains(e.first.first) || topo.moved.contains(e.second.first))
+              continue;
+            if (!move_onto(e.second, e.first)) move_onto(e.first, e.second);
+          }
+    }
+    return !topo.moved.empty();
   }
 
   using ring3 = std::vector<std::array<value_type, 3>>;
@@ -848,18 +943,28 @@ private:
   void write_tessellation(std::ostream& out, shape_vector const& shapes,
                           domain<value_type> const& box,
                           bool is_3d) const {
+    // The text at one tolerance: with the short edges contracted, when there
+    // are any and the result passes the checks too. It must pass them without
+    // that first: a set that does not close is not made to.
+    auto attempt = [&](value_type rel) {
+      std::ostringstream plain, contracted;
+      if (!write_tessellation(plain, shapes, box, is_3d, rel, false)) return plain.str();
+      try {
+        write_tessellation(contracted, shapes, box, is_3d, rel, true);
+        return contracted.str();
+      } catch (std::runtime_error const&) {
+      }
+      return plain.str();
+    };
     if (!_periodic) {
-      write_tessellation(out, shapes, box, is_3d, value_type{1e-5});
+      out << attempt(value_type{1e-5});
       return;
     }
-    std::ostringstream text;
     std::string first;
     for (const value_type rel : {value_type{1e-5}, value_type{2e-5}, value_type{5e-6},
                                  value_type{4e-5}}) {
       try {
-        text.str({});
-        write_tessellation(text, shapes, box, is_3d, rel);
-        out << text.str();
+        out << attempt(rel);
         return;
       } catch (std::runtime_error const& e) {
         if (first.empty()) first = e.what();
@@ -868,9 +973,10 @@ private:
     throw std::runtime_error{first + face_nearly_in_wall(shapes, box, is_3d)};
   }
 
-  void write_tessellation(std::ostream& out, shape_vector const& shapes,
+  // Whether there are edges to contract; they are with `contract`.
+  bool write_tessellation(std::ostream& out, shape_vector const& shapes,
                           domain<value_type> const& box, bool is_3d,
-                          value_type relative_tol) const {
+                          value_type relative_tol, bool contract) const {
     for (std::size_t i = 0; i < shapes.size(); ++i) {
       const bool ok =
           is_3d ? dynamic_cast<voronoi_cell<value_type> const*>(shapes[i].get()) != nullptr
@@ -973,6 +1079,8 @@ private:
           corners.emplace_back(topo.add(low), mask);
         }
     topo.group();
+    const bool short_edges = contract_short_edges(topo, pieces, corners, is_3d);
+    if (!contract) topo.moved.clear();
     std::size_t corner = 0;
     for (std::size_t i = 0; i < pieces.size(); ++i) {
       for (auto const& face : pieces[i]) {
@@ -1236,6 +1344,7 @@ private:
       write_ids(boundary);
       out << "};\n";
     }
+    return short_edges;
   }
 
   // Distance from `p` to the domain box (0 when inside), over `dim` axes.

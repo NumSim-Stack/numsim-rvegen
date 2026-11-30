@@ -1224,6 +1224,85 @@ void test_periodic_gmsh_geo_of_random_sets() {
   }
 }
 
+// How often two surfaces of one volume of a .geo file share two lines in a row
+// (#210: gmsh found "overlapping facets" in some such files).
+int surfaces_sharing_two_lines(std::string const& text) {
+  std::map<int, std::vector<int>> lines_of, volumes;
+  std::istringstream in{text};
+  for (std::string l; std::getline(in, l);) {
+    const bool loop = l.rfind("Curve Loop(", 0) == 0;
+    if (!loop && l.rfind("Surface Loop(", 0) != 0) continue;
+    const auto open = l.find('('), brace = l.find('{');
+    std::vector<int>& ids = (loop ? lines_of : volumes)[std::stoi(l.substr(open + 1))];
+    std::istringstream list{l.substr(brace + 1)};
+    for (std::string id; std::getline(list, id, ',');) ids.push_back(std::abs(std::stoi(id)));
+  }
+  int found = 0;
+  for (auto const& [v, surfaces] : volumes) {
+    std::map<int, std::vector<int>> surfaces_of;
+    for (int s : surfaces)
+      for (int l : lines_of[s]) surfaces_of[l].push_back(s);
+    std::map<std::vector<int>, int> shared;
+    for (auto& [l, s] : surfaces_of) {
+      std::sort(s.begin(), s.end());
+      found += ++shared[s] > 1;
+    }
+  }
+  return found;
+}
+
+// #210: a small face that disappeared in the merge left a short edge, and gmsh
+// could not mesh 2009, 2096 and 3491. In 167 the edge is almost as long as
+// those that are contracted. In 649 (not periodic) one end of it is on a wall,
+// the other one 7e-6 from it: no point may be left next to a wall.
+void test_short_edges_are_contracted() {
+#ifdef RVEGEN_WITH_VORO_PP
+  for (const unsigned seed : {167u, 649u, 2009u, 2096u, 3491u}) {
+    const bool periodic = seed != 649;
+    std::mt19937_64 eng{seed};
+    std::vector<std::array<double, 3>> s(300);
+    for (auto& p : s)
+      for (auto& x : p) x = static_cast<double>(eng() >> 11) * 0x1.0p-53;
+    rvegen::voronoi_generator_3d<double> gen{1.0, 1.0, 1.0, s,
+                                             rvegen::voronoi_backend::voro_pp, periodic};
+    std::ostringstream out;
+    rvegen::gmsh_geo_writer<double>{"", periodic}.write(out, rvegen::voronoi_to_shapes(gen),
+                                                        {1.0, 1.0, 1.0});
+    REQUIRE(out.str().find("\nVolume(300) =") != std::string::npos);
+    REQUIRE(surfaces_sharing_two_lines(out.str()) == 0);
+    std::istringstream in{out.str()};
+    for (std::string l; std::getline(in, l);) {
+      if (l.rfind("Point(", 0) != 0) continue;
+      std::istringstream list{l.substr(l.find('{') + 1)};
+      for (std::string x; std::getline(list, x, ',');) {
+        const double d = std::min(std::abs(std::stod(x)), std::abs(std::stod(x) - 1.0));
+        REQUIRE(d < 1e-12 || d > 1e-5);
+      }
+    }
+  }
+#endif
+}
+
+// #210: in this lattice, two points are each the end of a short edge that would
+// move onto the other one; the writer must not go round in circles.
+void test_contraction_ends() {
+  std::mt19937_64 eng{1};
+  auto u = [&] { return 2.0 * (static_cast<double>(eng() >> 11) * 0x1.0p-53) - 1.0; };
+  const std::array<double, 3> box{1.0, 2.0, 0.5};
+  std::vector<std::array<double, 3>> s;
+  for (int i = 0; i < 8; ++i) {
+    std::array<double, 3> p{};
+    const int k[3] = {i / 4, i / 2 % 2, i % 2};
+    for (std::size_t a = 0; a < 3; ++a) p[a] = ((k[a] + 0.5) / 2 + 2e-5 * u()) * box[a];
+    s.push_back(p);
+  }
+  rvegen::voronoi_generator_3d<double> gen{box[0], box[1], box[2], s,
+                                           rvegen::voronoi_backend::in_house, true};
+  std::ostringstream out;
+  rvegen::gmsh_geo_writer<double>{"", true}.write(out, rvegen::voronoi_to_shapes(gen), box);
+  REQUIRE(out.str().find("\nVolume(8) =") != std::string::npos);
+}
+
 // #202: faces that nearly lie in the walls cannot be cut alike on both. The
 // error says to translate the seeds, and that helps.
 void test_periodic_gmsh_geo_of_jittered_lattices() {
@@ -1297,6 +1376,8 @@ int main() {
   test_face_loops_closed();
   test_gmsh_clips_periodic_polygons();
   test_periodic_gmsh_geo_of_random_sets();
+  test_short_edges_are_contracted();
+  test_contraction_ends();
   test_periodic_gmsh_geo_of_jittered_lattices();
   test_periodic_wraps_without_bbox();
   test_volume_sum_check();
