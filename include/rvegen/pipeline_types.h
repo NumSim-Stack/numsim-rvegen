@@ -50,7 +50,8 @@ class context;   // context.h
 
 #if defined(RVEGEN_PIPELINE_DECLARATIONS_ONLY)
 // Idempotent, thread-safe registration of every built-in type in every
-// registry. Cheap to call repeatedly.
+// registry. Cheap to call repeatedly. Throws, on every call, while a built-in
+// name belongs to another type (register_type in registry_types.h).
 void register_all_types();
 #endif
 

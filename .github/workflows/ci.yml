@@ -74,6 +74,9 @@ jobs:
             cxx_flags: ""
             full: false
             timeout: 30
+            # The oldest numsim-core rvegen accepts (1.4.0); the other jobs
+            # use 1.5.0, which refuses a taken type name (#205).
+            core: 06aa52aa1d8b316fa9978704c4f2024c50a311e9
             # Runs the full test suite. Needs numsim-core at or after
             # v1.3.0 (lazy ids, NumSim-Stack/numsim-core#30): before it,
             # static_indexing copied an unordered inline static that clang
@@ -127,7 +130,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: NumSim-Stack/numsim-core
-          ref: 06aa52aa1d8b316fa9978704c4f2024c50a311e9  # 1.4.0
+          ref: ${{ matrix.core || '055fce46fb54dcf39288d3e855546b08b021afea' }}  # 1.5.0
           # Not `numsim-core`: that is the sibling path rvegen falls back to,
           # so a missing installed package would go unnoticed.
           path: numsim-core-src
@@ -371,7 +374,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: NumSim-Stack/numsim-core
-          ref: 06aa52aa1d8b316fa9978704c4f2024c50a311e9  # 1.4.0
+          ref: 055fce46fb54dcf39288d3e855546b08b021afea  # 1.5.0
           path: numsim-core-src
 
       # The portable transforms and elementary functions on their own: two

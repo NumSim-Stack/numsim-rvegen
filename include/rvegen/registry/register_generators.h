@@ -21,26 +21,26 @@ namespace rvegen {
 
 template <typename T = double>
 inline void register_only_inside_generator() {
-  generator_registry_t<T>::instance()
-      .template register_type<only_inside_generator<T>>("only_inside");
+  register_type<only_inside_generator<T>>(
+      generator_registry_t<T>::instance(), "only_inside");
 }
 
 template <typename T = double>
 inline void register_periodic_generator() {
-  generator_registry_t<T>::instance()
-      .template register_type<periodic_generator<T>>("periodic");
+  register_type<periodic_generator<T>>(
+      generator_registry_t<T>::instance(), "periodic");
 }
 
 template <typename T = double>
 inline void register_dense_periodic_generator() {
-  generator_registry_t<T>::instance()
-      .template register_type<dense_periodic_generator<T>>("dense_periodic");
+  register_type<dense_periodic_generator<T>>(
+      generator_registry_t<T>::instance(), "dense_periodic");
 }
 
 template <typename T = double>
 inline void register_random_generator() {
-  generator_registry_t<T>::instance()
-      .template register_type<random_generator<T>>("random");
+  register_type<random_generator<T>>(
+      generator_registry_t<T>::instance(), "random");
 }
 
 // Deterministic generators (#73 / #84): ignore inputs + termination, see
@@ -48,10 +48,10 @@ inline void register_random_generator() {
 template <typename T = double>
 inline void register_deterministic_generators() {
   auto& r = generator_registry_t<T>::instance();
-  r.template register_type<registered_weave_generator<T>>("weave");
-  r.template register_type<registered_tow_weave_generator<T>>("tow_weave");
-  r.template register_type<registered_voronoi_2d_generator<T>>("voronoi_2d");
-  r.template register_type<registered_voronoi_3d_generator<T>>("voronoi_3d");
+  register_type<registered_weave_generator<T>>(r, "weave");
+  register_type<registered_tow_weave_generator<T>>(r, "tow_weave");
+  register_type<registered_voronoi_2d_generator<T>>(r, "voronoi_2d");
+  register_type<registered_voronoi_3d_generator<T>>(r, "voronoi_3d");
 }
 
 template <typename T = double>

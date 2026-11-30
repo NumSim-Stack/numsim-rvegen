@@ -9,6 +9,7 @@
 #include <iostream>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,6 +34,12 @@
 #include "rvegen/visualization/mesh_fallback.h"
 
 namespace {
+
+// numsim-core 1.5 and newer.
+template <typename Registry>
+concept has_replace_type = requires(Registry& r) {
+  r.template replace_type<rvegen::random_generator<double>>("x");
+};
 
 int failures = 0;
 
@@ -232,20 +239,55 @@ std::string error_of(json const& config, ctx_t* ctx) {
   return {};
 }
 
+// #205: a name that belongs to another type is refused, by register_type and
+// by register_all_types (so this runs before the built-ins are registered).
+// numsim-core 1.4 replaces the type instead.
+void test_taken_names_are_refused() {
+  auto throws = [](auto&& f) {
+    try {
+      f();
+    } catch (std::logic_error const& e) {
+      return std::string{e.what()}.find("'only_inside'") != std::string::npos;
+    }
+    return false;
+  };
+  using inside = rvegen::only_inside_generator<double>;
+  using random = rvegen::random_generator<double>;
+  ctx_t ctx;
+  auto& own = ctx.types().generators;
+  rvegen::register_type<inside>(own, "only_inside");
+  rvegen::register_type<inside>(own, "only_inside");   // the same type again
+  REQUIRE(own.size() == 1);
+  if constexpr (has_replace_type<decltype(own)>) {
+    REQUIRE(throws([&] { rvegen::register_type<random>(own, "only_inside"); }));
+    REQUIRE(own.size() == 1);
+    rvegen::register_type<inside>(own, "only_inside");   // the first one stayed
+
+    auto& all = rvegen::generator_registry_t<>::instance();
+    rvegen::register_type<random>(all, "only_inside");
+    REQUIRE(throws([] { rvegen::register_all_types(); }));
+    REQUIRE(throws([] { rvegen::register_all_types(); }));   // not only once
+    all.clear();
+    rvegen::register_all_types();
+    rvegen::register_type<inside>(all, "only_inside");   // it is the built-in
+  }
+}
+
 void test_types_belong_to_the_context() {
   const auto expected = fingerprint(mixed_2d(), nullptr);
   ctx_t mine;
   ctx_t other;
   // One type of each kind, under a new name.
-  mine.types().distributions
-      .register_type<rvegen::uniform_real_distribution<double, std::mt19937>>("mine");
-  mine.types().direction_distributions
-      .register_type<rvegen::bingham_distribution<double, std::mt19937>>("mine");
-  mine.types().inputs.register_type<rvegen::circle_input<double>>("mine");
-  mine.types().generators.register_type<rvegen::only_inside_generator<double>>("mine");
-  mine.types().terminations
-      .register_type<rvegen::number_of_inclusions<double>>("mine");
-  mine.types().post_processes.register_type<rvegen::svg_writer<double>>("mine");
+  rvegen::register_type<rvegen::uniform_real_distribution<double, std::mt19937>>(
+      mine.types().distributions, "mine");
+  rvegen::register_type<rvegen::bingham_distribution<double, std::mt19937>>(
+      mine.types().direction_distributions, "mine");
+  rvegen::register_type<rvegen::circle_input<double>>(mine.types().inputs, "mine");
+  rvegen::register_type<rvegen::only_inside_generator<double>>(
+      mine.types().generators, "mine");
+  rvegen::register_type<rvegen::number_of_inclusions<double>>(
+      mine.types().terminations, "mine");
+  rvegen::register_type<rvegen::svg_writer<double>>(mine.types().post_processes, "mine");
   REQUIRE(other.types().generators.size() == 0);
   REQUIRE(!rvegen::generator_registry_t<>::instance().contains("mine"));
 
@@ -272,7 +314,8 @@ void test_types_belong_to_the_context() {
   // A context may replace a built-in; other runs keep it, also at the same
   // time.
   ctx_t replaced;
-  replaced.types().generators.register_type<rvegen::random_generator<double>>("only_inside");
+  rvegen::register_type<rvegen::random_generator<double>>(
+      replaced.types().generators, "only_inside");
   // Positions up to the walls, where the two generators differ.
   json at_walls = mixed_2d();
   at_walls["distributions"]["x"] = {{"type", "uniform_real"}, {"a", 0.0}, {"b", 1.0}};
@@ -301,6 +344,7 @@ void test_types_belong_to_the_context() {
 } // namespace
 
 int main() {
+  test_taken_names_are_refused();
   test_scope_selects_dispatchers();
   test_lazy_meshes_go_to_the_context();
   test_concurrent_runs_match_sequential();

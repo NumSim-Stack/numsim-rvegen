@@ -37,20 +37,20 @@ namespace rvegen {
 
 template <typename T = double, typename Engine = std::mt19937>
 inline void register_uniform_real_distribution() {
-  distribution_registry_t<T, Engine>::instance()
-      .template register_type<uniform_real_distribution<T, Engine>>("uniform_real");
+  register_type<uniform_real_distribution<T, Engine>>(
+      distribution_registry_t<T, Engine>::instance(), "uniform_real");
 }
 
 template <typename T = double, typename Engine = std::mt19937>
 inline void register_normal_distribution() {
-  distribution_registry_t<T, Engine>::instance()
-      .template register_type<normal_distribution<T, Engine>>("normal");
+  register_type<normal_distribution<T, Engine>>(
+      distribution_registry_t<T, Engine>::instance(), "normal");
 }
 
 template <typename T = double, typename Engine = std::mt19937>
 inline void register_constant_distribution() {
-  distribution_registry_t<T, Engine>::instance()
-      .template register_type<constant_distribution<T, Engine>>("constant");
+  register_type<constant_distribution<T, Engine>>(
+      distribution_registry_t<T, Engine>::instance(), "constant");
 }
 
 // The von Mises sampler is registered twice: "von_mises" is the
@@ -59,18 +59,16 @@ inline void register_constant_distribution() {
 template <typename T = double, typename Engine = std::mt19937>
 inline void register_oriented_uniform_distribution() {
   auto& reg = distribution_registry_t<T, Engine>::instance();
-  reg.template register_type<oriented_uniform_distribution<T, Engine>>(
-      "oriented_uniform");
-  reg.template register_type<oriented_uniform_distribution<T, Engine>>(
-      "von_mises");
+  register_type<oriented_uniform_distribution<T, Engine>>(
+      reg, "oriented_uniform");
+  register_type<oriented_uniform_distribution<T, Engine>>(reg, "von_mises");
 }
 
 // von Mises parameterised by the 2D orientation tensor A2 (#6).
 template <typename T = double, typename Engine = std::mt19937>
 inline void register_von_mises_a2_distribution() {
-  distribution_registry_t<T, Engine>::instance()
-      .template register_type<von_mises_a2_distribution<T, Engine>>(
-          "von_mises_a2");
+  register_type<von_mises_a2_distribution<T, Engine>>(
+      distribution_registry_t<T, Engine>::instance(), "von_mises_a2");
 }
 
 // Convenience aggregator. Add new distribution registrations here as they

@@ -53,7 +53,8 @@ breaking changes there don't cascade into every rvegen PR. To bump:
    `.github/workflows/ci.yml`. The pin must stay at or after numsim-core
    1.4.0 (`06aa52a`): CI builds and installs numsim-core, and rvegen finds
    it with `find_package(numsim-core 1.4 CONFIG)`. Update
-   `.github/workflows/wheels.yml` too.
+   `.github/workflows/wheels.yml` too. One job (`core:` in the matrix) stays
+   on the oldest supported version, 1.4.0.
 3. Push the change on a feature branch and confirm the workflow stays
    green (gcc Release, gcc Debug with ASan/UBSan, clang, install-smoke, Python pytest).
 4. Merge.

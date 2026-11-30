@@ -25,62 +25,61 @@ namespace rvegen {
 
 template <typename T = double>
 inline void register_gmsh_geo_writer() {
-  post_process_registry_t<T>::instance()
-      .template register_type<gmsh_geo_writer<T>>("gmsh_geo");
+  register_type<gmsh_geo_writer<T>>(
+      post_process_registry_t<T>::instance(), "gmsh_geo");
 }
 
 template <typename T = double>
 inline void register_voxel_writer() {
-  post_process_registry_t<T>::instance()
-      .template register_type<voxel_writer<T>>("voxel");
+  register_type<voxel_writer<T>>(
+      post_process_registry_t<T>::instance(), "voxel");
 }
 
 template <typename T = double>
 inline void register_vtk_legacy_writer() {
-  post_process_registry_t<T>::instance()
-      .template register_type<vtk_legacy_writer<T>>("vtk_legacy");
+  register_type<vtk_legacy_writer<T>>(
+      post_process_registry_t<T>::instance(), "vtk_legacy");
 }
 
 template <typename T = double>
 inline void register_svg_writer() {
-  post_process_registry_t<T>::instance()
-      .template register_type<svg_writer<T>>("svg");
+  register_type<svg_writer<T>>(post_process_registry_t<T>::instance(), "svg");
 }
 
 template <typename T = double>
 inline void register_three_js_writer() {
-  post_process_registry_t<T>::instance()
-      .template register_type<three_js_writer<T>>("three_js");
+  register_type<three_js_writer<T>>(
+      post_process_registry_t<T>::instance(), "three_js");
 }
 
 template <typename T = double>
 inline void register_svg_3d_writer() {
-  post_process_registry_t<T>::instance()
-      .template register_type<svg_3d_writer<T>>("svg_3d");
+  register_type<svg_3d_writer<T>>(
+      post_process_registry_t<T>::instance(), "svg_3d");
 }
 
 template <typename T = double>
 inline void register_statistics_post_process() {
-  post_process_registry_t<T>::instance()
-      .template register_type<statistics_post_process<T>>("statistics");
+  register_type<statistics_post_process<T>>(
+      post_process_registry_t<T>::instance(), "statistics");
 }
 
 template <typename T = double>
 inline void register_grain_orientation_writer() {
-  post_process_registry_t<T>::instance()
-      .template register_type<grain_orientation_writer<T>>("grain_orientations");
+  register_type<grain_orientation_writer<T>>(
+      post_process_registry_t<T>::instance(), "grain_orientations");
 }
 
 template <typename T = double>
 inline void register_geometry_summary_writer() {
-  post_process_registry_t<T>::instance()
-      .template register_type<geometry_summary_writer<T>>("geometry_summary");
+  register_type<geometry_summary_writer<T>>(
+      post_process_registry_t<T>::instance(), "geometry_summary");
 }
 
 template <typename T = double>
 inline void register_run_summary_writer() {
-  post_process_registry_t<T>::instance()
-      .template register_type<run_summary_writer<T>>("run_summary");
+  register_type<run_summary_writer<T>>(
+      post_process_registry_t<T>::instance(), "run_summary");
 }
 
 template <typename T = double>

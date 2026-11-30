@@ -36,7 +36,7 @@ More pictures, one per config in `examples/`, are in the
 #    libboost-dev libeigen3-dev nlohmann-json3-dev) and numsim-core >= 1.4,
 #    installed to a prefix:
 git clone https://github.com/NumSim-Stack/numsim-core.git
-git -C numsim-core checkout 06aa52a   # 1.4.0
+git -C numsim-core checkout v1.5.0
 cmake -S numsim-core -B numsim-core/build -DCMAKE_CXX_COMPILER=g++-14 \
       -DNUMSIM_CORE_BUILD_TESTS=OFF -DNUMSIM_CORE_BUILD_EXAMPLES=OFF
 cmake --install numsim-core/build --prefix "$HOME/numsim-deps"
@@ -312,8 +312,8 @@ through adding a shape, a generator and a post-process. To add (say) a new shape
    `include/rvegen/registry/register_inputs.h`:
    ```cpp
    inline void register_triangle_input() {
-     input_registry_t<T>::instance()
-         .template register_type<triangle_input<T>>("triangle_input");
+     register_type<triangle_input<T>>(
+         input_registry_t<T>::instance(), "triangle_input");
    }
    ```
    plus a call in `register_all_inputs()`.
