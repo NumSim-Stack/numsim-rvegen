@@ -663,11 +663,16 @@ void test_close_seeds_near_a_circle() {
 // every triple of the points on the axis that does not hold it: the search
 // for a valid triple took up to 4.5e8 of them (1000 random seeds: 78 s).
 void test_close_pair_on_a_circle() {
+#ifdef NDEBUG
+  constexpr int n = 500;
+#else
+  constexpr int n = 200;   // the same search, in seconds with the sanitizers
+#endif
   std::mt19937 eng{2};
   std::vector<std::array<double, 3>> s;
   double ph = 0;
-  for (int i = 0; i < 500; ++i) {
-    ph = i == 499 ? ph + 1e-7 : 6.283185307179586 * (static_cast<double>(eng()) / 4294967296.0);
+  for (int i = 0; i < n; ++i) {
+    ph = i == n - 1 ? ph + 1e-7 : 6.283185307179586 * (static_cast<double>(eng()) / 4294967296.0);
     s.push_back({0.5 + 0.4 * std::cos(ph), 0.5 + 0.4 * std::sin(ph), 0.5});
   }
   const auto t0 = std::chrono::steady_clock::now();
@@ -683,7 +688,7 @@ void test_close_pair_on_a_circle() {
   REQUIRE(cells.size() == s.size());
   REQUIRE(std::abs(total - 1.0) < 1e-10);
 #ifdef NDEBUG
-  REQUIRE(secs < 10.0);   // 1.6 s in Release, 19 s before
+  REQUIRE(secs < 8.0);   // 1.6 s in Release, 19 s before
 #endif
 }
 

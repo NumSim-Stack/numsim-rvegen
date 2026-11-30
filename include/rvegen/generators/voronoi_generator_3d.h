@@ -651,8 +651,8 @@ private:
   // candidates, in the same order, as all O(H^3) triples, at O(V H) for
   // the selection. Where many planes meet at one point (seeds on a common
   // sphere or circle: every bisector passes through the centre or the
-  // axis), the triples of that point alone are O(H^3); there the first
-  // valid triple stands for the vertex, and every plane through it is
+  // axis), the triples of that point alone are O(H^3); there one valid
+  // triple stands for the vertex, and every plane through it is
   // added to it. That needs the planes to pass through one point within
   // roundoff; when they only come close (seeds near, not on, a sphere), the
   // cell is `polytope` itself (cell_from_polytope), or without one, built
@@ -759,7 +759,7 @@ private:
     };
 
     // Points where many planes meet (#185): the planes through one point,
-    // and that point (the vertex of its first valid triple).
+    // and that point (the vertex of one valid triple).
     struct crowded_point {
       std::vector<std::size_t> on;
       Eigen::Vector3<T> at;
@@ -862,8 +862,9 @@ private:
         }
         if (!spans_space(on)) continue;   // no vertex here
         // A crowded point: when every plane of the set passes through one
-        // point, its first valid triple, in the order of the full
-        // enumeration, stands for all of them. Otherwise (seeds near but
+        // point, one valid triple stands for all of them (the first in the
+        // order of the full enumeration, with the exception below).
+        // Otherwise (seeds near but
         // not on a common sphere: several vertices closer than `near`) the
         // cell is the polytope, or without one built from all triples.
         if (!one_point(on)) {
