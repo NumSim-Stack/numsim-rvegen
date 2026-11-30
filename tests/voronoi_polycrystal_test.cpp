@@ -1182,7 +1182,7 @@ void test_voxel_ids_grains_wraps_and_plain_shapes() {
 // Neighbouring cells merged them differently and the writer refused the set.
 // #206: in seeds 8 and 2235, a sliver at an edge of the box is flat in one
 // wall only; they are written with another tolerance. In 3874 and 4313 a
-// sliver collapses, and in 6890 three points of a cut are almost on a line.
+// sliver collapses, and in 6890 the angles order the points of a cut wrongly.
 void test_periodic_gmsh_geo_of_random_sets() {
   struct set { std::size_t n; unsigned seed; bool voro_pp; };
   std::vector<set> sets{{300, 8, false}, {300, 155, false}};
