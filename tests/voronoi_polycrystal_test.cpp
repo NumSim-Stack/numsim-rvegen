@@ -1146,8 +1146,9 @@ void test_voxel_ids_grains_wraps_and_plain_shapes() {
 
 // #197: in some random periodic polycrystals (0.6 % at 300 grains, 4 % at
 // 2000), vertices are about the merge tolerance of gmsh_geo apart.
-// Neighbouring cells, or opposite walls (seed 8), merged them differently and
-// the writer refused the set. Seed 8 is written with another tolerance.
+// Neighbouring cells merged them differently and the writer refused the set.
+// In seed 8, a sliver at an edge of the box is flat in one wall only (#206);
+// it is written with another tolerance.
 void test_periodic_gmsh_geo_of_random_sets() {
   struct set { std::size_t n; unsigned seed; bool voro_pp; };
   std::vector<set> sets{{300, 8, false}, {300, 155, false}};

@@ -834,8 +834,13 @@ private:
     return {};
   }
 
-  // A sliver about tol wide next to a wall can merge differently on that wall
-  // and on the opposite one (#197: one of 1000 sets of 300 random grains).
+  // Slivers about tol wide, which the box cuts off a cell at one of its walls
+  // or (mostly) its edges, do not always survive putting points on the walls
+  // and merging (#206; 5 of 7000 sets of 300 random grains):
+  //   - a sliver becomes flat in one wall, where its neighbours' faces take
+  //     its place, while the opposite wall keeps its own face (seed 8),
+  //   - a sliver collapses (seeds 3874, 4313),
+  //   - a piece is open at such a place (seeds 2235, 6890).
   // A periodic tessellation that does not close is tried again with other
   // tolerances, under the same checks; if none fits, the error of the first
   // one is reported.
