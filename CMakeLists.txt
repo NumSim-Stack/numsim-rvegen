@@ -14,6 +14,8 @@ if(MSVC)
   # Sources are UTF-8 (messages contain non-ASCII characters); the heavily
   # templated translation units exceed the default object-section limit.
   add_compile_options(/utf-8 /bigobj)
+  # M_PI and the other <cmath> constants, which two of the tests use.
+  add_compile_definitions(_USE_MATH_DEFINES)
 endif()
 
 # ---------------------------------------------------------------------------

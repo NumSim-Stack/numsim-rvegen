@@ -20,6 +20,7 @@
 #include <random>
 #include <stdexcept>
 
+#include <boost/math/special_functions/bessel.hpp>
 #include <nlohmann/json.hpp>
 
 #include "rvegen/rvegen.h"
@@ -109,8 +110,8 @@ void test_von_mises_order_parameter_matches_i2_over_i0() {
     double sum = 0.0;
     for (int i = 0; i < n; ++i) sum += std::cos(2.0 * (dist() - mean));
     const double measured = sum / n;
-    const double expected =
-        std::cyl_bessel_i(2.0, kappa) / std::cyl_bessel_i(0.0, kappa);
+    const double expected = boost::math::cyl_bessel_i(2.0, kappa) /
+                            boost::math::cyl_bessel_i(0.0, kappa);
     if (std::abs(measured - expected) >= 0.02) {
       std::cerr << "kappa=" << kappa << " <cos2> measured=" << measured
                 << " expected I2/I0=" << expected << "\n";
