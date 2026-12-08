@@ -87,6 +87,7 @@ __all__ = [
     "inputs",
     "post_processes",
     "run",
+    "schema",
     "shapes",
     "terminations",
     "voxel_fractions",
