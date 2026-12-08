@@ -18,11 +18,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -85,25 +88,32 @@ run_result run_cli(std::string const& command) {
   return r;
 }
 
-bool is_integer_kind(std::string const& t) {
-  return t == "int" || t == "int64" || t == "size_t" || t == "uint32" ||
-         t == "uint64";
-}
+// The documented kinds of "type" (README, "Parameter schema as JSON").
+std::set<std::string> const documented_kinds{
+    "double", "float", "bool", "string", "string_or_object", "integer",
+    "list[double]", "list[int]", "list[string]"};
 
-// A value of the field's declared kind inside its range.
+bool is_integer_kind(std::string const& t) { return t == "integer"; }
+
+// A value of the field's declared kind inside its range; an absent bound is
+// no bound.
 json sample_value(std::string const& key, json const& field) {
   std::string const t = field.at("type");
-  bool const ranged = field.contains("min") && field.contains("max");
   if (t == "double" || t == "float" || is_integer_kind(t)) {
-    double const lo = ranged ? field["min"].get<double>() : 0.0;
-    double const hi = ranged ? field["max"].get<double>() : 0.0;
-    double v = 0.5;
-    if (ranged) v = hi >= 1e18 ? lo + 1.0 : lo + (hi - lo) / 2.0;
-    if (is_integer_kind(t)) v = ranged ? std::floor(v) : 4.0;
+    bool const has_lo = field.contains("min"), has_hi = field.contains("max");
+    double v = is_integer_kind(t) ? 4.0 : 0.5;
+    if (has_lo && has_hi)
+      v = field["min"].get<double>() +
+          (field["max"].get<double>() - field["min"].get<double>()) / 2.0;
+    else if (has_lo)
+      v = field["min"].get<double>() + 1.0;
+    else if (has_hi)
+      v = field["max"].get<double>() - 1.0;
+    if (is_integer_kind(t)) v = std::floor(v);
     return is_integer_kind(t) ? json(static_cast<long long>(v)) : json(v);
   }
   if (t == "bool") return true;
-  if (t == "string") {
+  if (t == "string" || t == "string_or_object") {
     if (key.size() > 5 && key.ends_with("_dist"))
       return key == "direction_dist" ? "dir" : "d";
     if (key == "output_path")
@@ -152,6 +162,30 @@ json required_spec(std::string const& type, json const& params) {
   return spec;
 }
 
+// An integral parameter has whichever of the reader's integral types the
+// declaration used.
+template <typename... Ts>
+json read_integer_as(rvegen::parameter_handler_t const& handler,
+                     std::string const& key) {
+  json out;
+  bool const found = ((void)[&]() {
+    try {
+      out = handler.template get<Ts>(key);
+      return true;
+    } catch (std::exception const&) {
+      return false;
+    }
+  }() || ...);
+  if (!found) fail("no integral reader for '" + key + "'");
+  return out;
+}
+
+json read_integer(rvegen::parameter_handler_t const& handler,
+                  std::string const& key) {
+  return read_integer_as<int, long, long long, unsigned, unsigned long,
+                         unsigned long long>(handler, key);
+}
+
 // What the reader makes of `spec`: runs the schema through the JSON visitor
 // and constructs the object.
 template <typename Registry, typename... Args>
@@ -173,11 +207,9 @@ json reader_defaults(Registry& reg, json const& spec, json const& params,
     if (t == "double") v = handler.template get<double>(key);
     else if (t == "float") v = handler.template get<float>(key);
     else if (t == "bool") v = handler.template get<bool>(key);
-    else if (t == "string") v = handler.template get<std::string>(key);
-    else if (t == "int") v = handler.template get<int>(key);
-    else if (t == "size_t") v = handler.template get<std::size_t>(key);
-    else if (t == "uint32") v = handler.template get<std::uint32_t>(key);
-    else if (t == "uint64") v = handler.template get<std::uint64_t>(key);
+    else if (t == "string" || t == "string_or_object")
+      v = handler.template get<std::string>(key);
+    else if (t == "integer") v = read_integer(handler, key);
     else if (t == "list[double]") v = handler.template get<std::vector<double>>(key);
     else if (t == "list[int]") v = handler.template get<std::vector<int>>(key);
     else if (t == "list[string]") v = handler.template get<std::vector<std::string>>(key);
@@ -253,6 +285,7 @@ bool kind_matches(std::string const& t, json const& v) {
     return v.is_number() && std::floor(v.get<double>()) == v.get<double>();
   if (t == "bool") return v.is_boolean();
   if (t == "string") return v.is_string();
+  if (t == "string_or_object") return v.is_string() || v.is_object();
   if (t.starts_with("list[")) return v.is_array();
   return false;
 }
@@ -279,19 +312,57 @@ void check_block(std::string const& where, std::string const& section,
     }
     json const& field = params[key];
     if (!kind_matches(field["type"], value)) {
-      // "metadata" is written as an object and stored as its text.
-      if (!(key == "metadata" && value.is_object()))
-        fail(where + ": '" + key + "' is not of kind " + field["type"].dump());
-    } else if (value.is_number() && field.contains("min") &&
-               (value.get<double>() < field["min"].get<double>() ||
-                value.get<double>() > field["max"].get<double>())) {
-      fail(where + ": '" + key + "' outside [" + field["min"].dump() + ", " +
-           field["max"].dump() + "]");
+      fail(where + ": '" + key + "' is not of kind " + field["type"].dump());
+    } else if (value.is_number() &&
+               ((field.contains("min") &&
+                 value.get<double>() < field["min"].get<double>()) ||
+                (field.contains("max") &&
+                 value.get<double>() > field["max"].get<double>()))) {
+      fail(where + ": '" + key + "' outside [" + field.value("min", json{}).dump() +
+           ", " + field.value("max", json{}).dump() + "]");
     }
   }
   for (auto const& [key, field] : params.items())
     if (field["required"].get<bool>() && !block.contains(key))
       fail(where + ": required '" + key + "' missing");
+}
+
+// The printed document uses only the documented kinds, prints a bound only
+// where there is one, and keeps every number exactly representable.
+void check_fields(json const& schema) {
+  constexpr double exact = 9007199254740992.0;   // 2^53
+  for (auto const& [section, types] : schema.items())
+    for (auto const& [type, params] : types.items())
+      for (auto const& [key, field] : params.items()) {
+        std::string const where = section + "/" + type + "." + key;
+        std::string const t = field.at("type");
+        if (t == "unknown") fail(where + ": kind not supported by the reader");
+        else if (!documented_kinds.contains(t))
+          fail(where + ": kind '" + t + "' is not documented");
+        for (char const* bound : {"min", "max"}) {
+          if (!field.contains(bound)) continue;
+          json const& b = field[bound];
+          if (!b.is_number() || !std::isfinite(b.get<double>()) ||
+              std::abs(b.get<double>()) >= exact ||
+              (is_integer_kind(t) && !b.is_number_integer()))
+            fail(where + ": " + bound + " " + b.dump() + " is no exact number");
+          if (b.is_number_float() &&
+              std::abs(b.get<double>()) == std::numeric_limits<double>::max())
+            fail(where + ": " + bound + " is the limit of the type");
+        }
+        if (field.contains("min") && field.contains("max") &&
+            field["min"].get<double>() > field["max"].get<double>())
+          fail(where + ": min above max");
+        if (field.contains("default") && !kind_matches(t, field["default"]))
+          fail(where + ": default " + field["default"].dump() +
+               " is not of kind " + t);
+        bool const optional = !field.at("required").get<bool>() &&
+                              !field.at("has_default").get<bool>();
+        if (field.contains("optional") != optional ||
+            (optional && !field["optional"].get<bool>()))
+          fail(where + ": \"optional\" is not set exactly for fields without "
+                       "default that are not required");
+      }
 }
 
 int check_examples(std::filesystem::path const& dir, json const& schema) {
@@ -339,6 +410,8 @@ int main(int argc, char** argv) {
   }
   if (schema != rvegen::registry_schema())
     fail("--schema differs from rvegen::registry_schema()");
+
+  check_fields(schema);
 
   rvegen::register_all_types();
   std::mt19937 engine{42};

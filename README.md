@@ -181,28 +181,91 @@ prints one type. The document is generated from the `parameters()`
 declarations the config reader runs on; a CTest check compares it with the
 registries and the reader.
 
+<!-- BEGIN schema-sample -->
 ```json
 {
   "generator": {
     "only_inside": {
-      "max_attempts": { "type": "size_t", "required": true, "has_default": false,
-                        "description": "maximum placement attempts before giving up",
-                        "min": 1 },
-      "min_gap":      { "type": "double", "required": false, "has_default": true,
-                        "default": 0.0, "min": 0.0, "description": "..." }
+      "max_attempts": {
+        "description": "maximum placement attempts before giving up",
+        "has_default": false,
+        "min": 1,
+        "required": true,
+        "type": "integer"
+      },
+      "min_gap": {
+        "default": 0.0,
+        "description": "smallest distance between two inclusions, in box units (default 0: touching is allowed to within rounding)",
+        "has_default": true,
+        "min": 0.0,
+        "required": false,
+        "type": "double"
+      },
+      "min_gap_relative": {
+        "default": 0.0,
+        "description": "smallest distance between two inclusions as a fraction of the equivalent diameter of the smaller one (default 0); the larger of min_gap and this applies",
+        "has_default": true,
+        "min": 0.0,
+        "required": false,
+        "type": "double"
+      },
+      "wall_gap": {
+        "default": 0.0,
+        "description": "clearance to the domain faces (default 0): an inclusion stays this far from a face or, where it may cross one, reaches this far through it",
+        "has_default": true,
+        "min": 0.0,
+        "required": false,
+        "type": "double"
+      }
     }
   }
 }
 ```
+<!-- END schema-sample -->
 
-The top level has one object per config section (`distributions`,
-`direction_distributions`, `shapes`, `generator`, `termination`,
-`postprocess`), each mapping a `"type"` name to its parameters. A parameter
-has a `type` (`double`, `int`, `size_t`, `bool`, `string`, `list[double]`, ...),
-`required`, and where declared `default`, `unit`, `description` and a
-`min`/`max` range. The keys outside these sections (`domain_box`, `seed`,
-`phases`, ...) are not part of it. In Python, `rvegen.schema()` returns the whole
-document and `rvegen.<section>.schema(name)` the entry of one type.
+The top level has one object per config section, named as in the config
+(`distributions`, `direction_distributions`, `shapes`, `generator`,
+`termination`, `postprocess`), each mapping a `"type"` name to its
+parameters. The keys outside these sections (`domain_box`, `seed`, `phases`,
+...) are not part of it. A parameter has:
+
+| Key | Meaning |
+|-----|---------|
+| `type` | The kind of value, one of the closed set below, the same on every platform. |
+| `required` | `true`: the config is refused without it. |
+| `has_default`, `default` | `has_default` is `true` when leaving the key out applies `default`. |
+| `optional` | `true` when the key is neither required nor defaulted: leaving it out means "not set", which differs from every value (or the key depends on others). |
+| `unit`, `description` | Where declared. |
+| `min`, `max` | Where a range is declared, inclusive. **An absent bound means none**: the limits of the C++ type are not printed (no `1.79e308`, no `2^64 - 1`, which a JavaScript number cannot hold). The exception is an unsigned `integer`, which always has a `min` of at least 0, because `integer` itself carries no sign. |
+
+The `type` strings are exactly these; a kind the config reader does not
+support would print `unknown` (none does):
+
+| `type` | A value of the config is |
+|--------|--------------------------|
+| `double`, `float` | a JSON number |
+| `integer` | a JSON number with an integral value, of any C++ integer type, signed or unsigned; read the limits from `min` / `max` |
+| `bool` | `true` or `false` |
+| `string` | a JSON string |
+| `string_or_object` | a JSON string, or a JSON object (stored as its text); only `metadata` |
+| `list[double]`, `list[int]`, `list[string]` | a JSON array of numbers, integers, strings |
+
+In Python, `rvegen.schema()` returns the whole document and
+`rvegen.<submodule>.schema(name)` the entry of one type. The Python
+submodules are named differently from the config sections:
+
+| Config section | Python submodule |
+|----------------|------------------|
+| `distributions` | `rvegen.distributions` |
+| `direction_distributions` | `rvegen.direction_distributions` |
+| `shapes` | `rvegen.shapes` (alias `rvegen.inputs`) |
+| `generator` | `rvegen.generators` |
+| `termination` | `rvegen.terminations` |
+| `postprocess` | `rvegen.post_processes` |
+
+`rvegen --schema` takes nothing besides an optional type name
+(`--schema TYPE` or `--schema=TYPE`, as does `--list-types`): any other
+argument is a usage error (exit status 64) with nothing on standard output.
 
 Common parameters (each type's full schema, with ranges and descriptions, is
 declared by its static `parameters()` method):

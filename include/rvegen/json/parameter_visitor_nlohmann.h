@@ -5,6 +5,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <set>
 #include <typeindex>
 #include <type_traits>
@@ -17,6 +18,10 @@
 #include "nlohmann/json.hpp"
 
 namespace rvegen {
+
+// The one string parameter whose JSON value may also be an object (stored
+// as its serialised text); the schema reports it as such.
+inline constexpr std::string_view string_or_object_key = "metadata";
 
 // Concrete parameter_visitor_base<std::string> that pulls values from an
 // nlohmann::json object. Wires a JSON-driven config into numsim-core's
@@ -45,7 +50,7 @@ namespace rvegen {
 // nlohmann's own get<> would silently static_cast instead (-1 → SIZE_MAX,
 // 5.9 → 5).
 //
-// std::string targets must be JSON strings; the `metadata` key also accepts
+// std::string targets must be JSON strings; the `string_or_object_key` (`metadata`) also accepts
 // a JSON object (serialised to its string form). Other types throw
 // std::invalid_argument naming the key.
 //
@@ -124,11 +129,11 @@ private:
   [[nodiscard]] static std::string read_string(key_type const& key,
                                                nlohmann::json const& node) {
     if (node.is_string()) return node.get<std::string>();
-    if (key == "metadata" && node.is_object()) return node.dump();
+    if (key == string_or_object_key && node.is_object()) return node.dump();
     throw std::invalid_argument(
         std::string{"parameter_visitor_nlohmann: key '"} + key +
         "' expects " +
-        (key == "metadata" ? "a string or a JSON object" : "a string") +
+        (key == string_or_object_key ? "a string or a JSON object" : "a string") +
         ", got " + node.dump());
   }
 

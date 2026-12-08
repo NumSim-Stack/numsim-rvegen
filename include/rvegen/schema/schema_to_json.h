@@ -9,25 +9,45 @@
 //                  "description": "...", "unit": "m",
 //                  "min": 0.0, "max": 1.0, "has_default": false }, ... }
 //
-// "min"/"max" appear when a range hint is attached, "unit" /
-// "description" when those hints are, "has_default" is true for fields
-// carrying numsim_core::set_default (an absent key then is not an error),
-// and "default" then holds that value.
+// "type" is one of a closed set, the same on every platform: "double",
+// "float", "bool", "string", "string_or_object" (a string, or a JSON object
+// stored as its text), "integer" (any signed or unsigned width; the range is
+// in "min" / "max"), "list[double]", "list[int]", "list[string]", and
+// "unknown" for a kind the config reader does not support.
+//
+// "min"/"max" appear when a range hint is attached and differs from what the
+// C++ type holds anyway: an absent bound means none. An unsigned integer
+// always has "min" (at least 0). "unit" / "description" appear when those
+// hints are. "has_default" is true for fields carrying
+// numsim_core::set_default (an absent key then is not an error) and
+// "default" then holds that value. "optional": true marks a field that is
+// neither required nor defaulted: leaving it out means "not set".
+//
+// schema_style::legacy (the default of schema_to_json) keeps the earlier
+// form for existing callers: the C++ type names ("size_t", "int64", ...) and
+// both bounds whenever a range is attached. The CLI, the Python module and
+// registry_schema() use schema_style::portable, which is what is described
+// above.
 
 #include <any>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <typeindex>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 #include <numsim-core/input_parameter_controller.h>
 
+#include "../json/parameter_visitor_nlohmann.h"
 #include "../types.h"
 
 namespace rvegen {
+
+enum class schema_style { legacy, portable };
 
 namespace detail {
 
@@ -40,9 +60,10 @@ using schema_typed_t =
 
 template <typename T>
 inline bool describe_if(schema_base_t const& base, char const* type_name,
-                        nlohmann::json& out) {
+                        schema_style style, nlohmann::json& out) {
   auto const* p = dynamic_cast<schema_typed_t<T> const*>(&base);
   if (!p) return false;
+  bool const portable = style == schema_style::portable;
   out["type"] = type_name;
   out["required"] = false;
   out["has_default"] = false;
@@ -65,36 +86,75 @@ inline bool describe_if(schema_base_t const& base, char const* type_name,
       out["unit"] = std::string{u->units()};
     if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>) {
       if (auto const* r = dynamic_cast<numsim_core::range_hint_base const*>(c)) {
-        out["min"] = std::any_cast<T>(r->min_value());
-        out["max"] = std::any_cast<T>(r->max_value());
+        auto const lo = std::any_cast<T>(r->min_value());
+        auto const hi = std::any_cast<T>(r->max_value());
+        if (!portable || lo != std::numeric_limits<T>::lowest()) out["min"] = lo;
+        if (!portable || hi != std::numeric_limits<T>::max()) out["max"] = hi;
       }
     }
   }
+  if (!portable) return true;
+  // Without a sign in the kind, an unsigned field must say it is not negative.
+  if constexpr (std::is_integral_v<T> && std::is_unsigned_v<T> &&
+                !std::is_same_v<T, bool>) {
+    if (!out.contains("min")) out["min"] = T{0};
+  }
+  if (!out["required"].get<bool>() && !out["has_default"].get<bool>())
+    out["optional"] = true;
   return true;
+}
+
+// The C++ type name of the legacy style; null for a type it did not know.
+template <typename T>
+constexpr char const* legacy_integer_name() {
+  if constexpr (std::is_same_v<T, int>) return "int";
+  else if constexpr (std::is_same_v<T, long> || std::is_same_v<T, long long>)
+    return "int64";
+  else if constexpr (std::is_same_v<T, std::size_t>) return "size_t";
+  else if constexpr (std::is_same_v<T, std::uint32_t>) return "uint32";
+  else if constexpr (std::is_same_v<T, std::uint64_t>) return "uint64";
+  else return nullptr;
+}
+
+// Every integral type the JSON reader accepts is one of these six, whatever
+// std::size_t, std::uint64_t or std::int64_t alias on the platform.
+template <typename... Ts>
+inline bool describe_integer(schema_base_t const& base, schema_style style,
+                             nlohmann::json& out) {
+  auto const one = [&]<typename T>() {
+    char const* const name = style == schema_style::portable
+                                 ? "integer"
+                                 : legacy_integer_name<T>();
+    return name != nullptr && describe_if<T>(base, name, style, out);
+  };
+  return (one.template operator()<Ts>() || ...);
 }
 
 } // namespace detail
 
 [[nodiscard]] inline nlohmann::json
-schema_to_json(parameter_controller_t const& schema) {
+schema_to_json(parameter_controller_t const& schema,
+               schema_style style = schema_style::legacy) {
   nlohmann::json result = nlohmann::json::object();
   for (auto const& [key, param] : schema) {
     nlohmann::json f = nlohmann::json::object();
     // Same type list the JSON visitor can read.
+    bool const portable = style == schema_style::portable;
     const bool known =
-        detail::describe_if<double>(*param, "double", f) ||
-        detail::describe_if<float>(*param, "float", f) ||
-        detail::describe_if<bool>(*param, "bool", f) ||
-        detail::describe_if<std::string>(*param, "string", f) ||
-        detail::describe_if<int>(*param, "int", f) ||
-        detail::describe_if<long>(*param, "int64", f) ||
-        detail::describe_if<long long>(*param, "int64", f) ||
-        detail::describe_if<std::size_t>(*param, "size_t", f) ||
-        detail::describe_if<std::uint32_t>(*param, "uint32", f) ||
-        detail::describe_if<std::uint64_t>(*param, "uint64", f) ||
-        detail::describe_if<std::vector<double>>(*param, "list[double]", f) ||
-        detail::describe_if<std::vector<int>>(*param, "list[int]", f) ||
-        detail::describe_if<std::vector<std::string>>(*param, "list[string]", f);
+        detail::describe_if<double>(*param, "double", style, f) ||
+        detail::describe_if<float>(*param, "float", style, f) ||
+        detail::describe_if<bool>(*param, "bool", style, f) ||
+        detail::describe_if<std::string>(
+            *param,
+            portable && key == string_or_object_key ? "string_or_object"
+                                                    : "string",
+            style, f) ||
+        detail::describe_integer<int, long, long long, unsigned, unsigned long,
+                                 unsigned long long>(*param, style, f) ||
+        detail::describe_if<std::vector<double>>(*param, "list[double]", style, f) ||
+        detail::describe_if<std::vector<int>>(*param, "list[int]", style, f) ||
+        detail::describe_if<std::vector<std::string>>(*param, "list[string]",
+                                                      style, f);
     if (!known) f["type"] = "unknown";
     result[key] = std::move(f);
   }
