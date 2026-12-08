@@ -236,10 +236,11 @@ parameters. The keys outside these sections (`domain_box`, `seed`, `phases`,
 | `has_default`, `default` | `has_default` is `true` when leaving the key out applies `default`. |
 | `optional` | `true` when the key is neither required nor defaulted: leaving it out means "not set", and the type decides what that means (another key may take over, or an empty value may mean the same). The three `voronoi_3d` grain-size keys (`grain_diameter_sigma`, `grain_size_tolerance`, `grain_size_max_iterations`) have defaults that apply only when `grain_diameter_mean` is given, stated in their descriptions. |
 | `unit`, `description` | Where declared. |
-| `min`, `max` | Where a range is declared, inclusive. **An absent bound means none** within the range a reader of JSON numbers can rely on: a limit of the C++ type that a JavaScript number cannot hold exactly (`1.79e308`, `2^64 - 1`; magnitude from `2^53`) is not printed, while a 32-bit limit is. The exception is an unsigned `integer`, which always has a `min` of at least 0, because `integer` itself carries no sign. |
+| `min`, `max` | Where a range is declared, inclusive. **An absent bound means none.** A limit of the C++ type of magnitude `2^53` or more is not printed: the 64-bit integer limits, which a JSON number cannot hold exactly, and the limits of `double`, which bound nothing in practice. The limits of `float` (about 3.4e38, which the reader enforces) and of 32-bit integers are printed. The exception is an unsigned `integer`, which always has a `min` of at least 0, because `integer` itself carries no sign. |
 
 The `type` strings are exactly these; a kind the config reader does not
-support would print `unknown` (none does):
+support, such as an integer type outside the reader's list, prints `unknown`
+(none does):
 
 | `type` | A value of the config is |
 |--------|--------------------------|
@@ -252,10 +253,8 @@ support would print `unknown` (none does):
 
 In Python, `rvegen.schema()` returns the whole document and
 `rvegen.<submodule>.schema(name)` the entry of one type, in the same form
-(since this form was introduced, `schema(name)` no longer prints the C++ type
-names: `"size_t"` is now `"integer"`, bounds that are type limits are left out
-and `"optional"` is added). The Python
-submodules are named differently from the config sections:
+as `--schema` (kinds from the closed set above, `"optional"` where it applies).
+The Python submodules are named differently from the config sections:
 
 | Config section | Python submodule |
 |----------------|------------------|
@@ -271,12 +270,11 @@ or `--schema=TYPE`), and `rvegen --list-types` takes no argument at all: any
 other argument is a usage error (exit status 64) with nothing on standard
 output.
 
-`--verbose` names, per block, the parameters that took their default. Since
-the defaults of `gmsh_geo` (`periodic`, `char_length_min`, `char_length_max`,
+`--verbose` names, per block, every parameter that took a declared default.
+That includes `gmsh_geo` (`periodic`, `char_length_min`, `char_length_max`,
 `element_order`, `algorithm`, `recombine_quads`, `tessellation`),
 `bingham_a2` (`allow_projection`) and `mesh_inclusion_input`
-(`max_triangles`, `orientation`) are declared with the parameter, they are
-listed there too; the values are unchanged.
+(`max_triangles`, `orientation`).
 
 Common parameters (each type's full schema, with ranges and descriptions, is
 declared by its static `parameters()` method):

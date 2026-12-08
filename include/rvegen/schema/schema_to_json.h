@@ -20,15 +20,20 @@
 // in "min" / "max"), "list[double]", "list[integer]", "list[string]", and
 // "unknown" for a kind the config reader does not support.
 //
-// "min"/"max" appear when a range hint is attached, except a bound that is
-// the limit of the C++ type and not exactly representable as a JSON number
-// (magnitude >= 2^53): an absent bound means none within the range a reader
-// of JSON numbers can rely on. An unsigned integer always has "min" (at
-// least 0). "unit" / "description" appear when those hints are.
+// "min"/"max" appear when a range hint is attached, except a type limit of
+// magnitude 2^53 or more, which is not printed: the 64-bit integer limits
+// (a JSON number cannot hold them exactly) and the limits of double, which
+// bound nothing in practice. The limits of float and of 32-bit integers are
+// printed. An absent bound means none. An unsigned integer always has "min"
+// (at least 0). "unit" / "description" appear when those hints are.
 // "has_default" is true for fields carrying numsim_core::set_default (an
-// absent key then is not an error) and "default" then holds that value.
-// "optional": true marks a field that is neither required nor defaulted:
-// leaving it out means "not set"; what that means is up to the type.
+// absent key then is not an error); in the portable form "default" then
+// holds that value. "optional": true (portable form) marks a field that is
+// neither required nor defaulted: leaving it out means "not set"; what that
+// means is up to the type.
+//
+// "integer" is printed only for the types the JSON reader accepts
+// (supported_integer_types); any other kind is "unknown".
 
 #include <any>
 #include <cstddef>
@@ -59,10 +64,12 @@ template <typename T>
 using schema_typed_t =
     numsim_core::input_parameter<T, std::string, parameter_handler_t>;
 
-// A bound that is the limit of its C++ type and that a JSON number cannot
-// hold exactly (2^53 and beyond) says nothing and is left out.
+// A bound that is the limit of its C++ type and of magnitude 2^53 or more
+// (not float: its limit is a bound the reader enforces) says nothing and is
+// left out.
 template <typename T>
 constexpr bool unrepresentable_limit(T value, T limit) {
+  if constexpr (std::is_same_v<T, float>) return false;
   constexpr long double exact = 9007199254740992.0L;
   auto const magnitude = static_cast<long double>(value);
   return value == limit && (magnitude >= exact || magnitude <= -exact);
@@ -85,10 +92,12 @@ inline bool describe_if(schema_base_t const& base, char const* type_name,
     if (auto const* d = dynamic_cast<numsim_core::set_default<
             T, std::string, parameter_handler_t> const*>(c)) {
       out["has_default"] = true;
-      // The check writes its value into an empty handler; read it back.
-      parameter_handler_t handler;
-      d->check(handler);
-      out["default"] = handler.template get<T>(p->name());
+      if (portable) {
+        // The check writes its value into an empty handler; read it back.
+        parameter_handler_t handler;
+        d->check(handler);
+        out["default"] = handler.template get<T>(p->name());
+      }
     }
     if (auto const* d = dynamic_cast<numsim_core::description_hint_base const*>(c))
       out["description"] = std::string{d->description_text()};
@@ -128,11 +137,11 @@ constexpr char const* legacy_integer_name() {
   else return nullptr;
 }
 
-// Every integral type the JSON reader accepts is one of these six, whatever
-// std::size_t, std::uint64_t or std::int64_t alias on the platform.
+// The integral types the JSON reader accepts, whatever std::size_t,
+// std::uint64_t or std::int64_t alias on the platform.
 template <typename... Ts>
 inline bool describe_integer(schema_base_t const& base, schema_style style,
-                             nlohmann::json& out) {
+                             nlohmann::json& out, type_list<Ts...>) {
   auto const one = [&]<typename T>() {
     char const* const name = style == schema_style::portable
                                  ? "integer"
@@ -158,8 +167,7 @@ describe_schema(parameter_controller_t const& schema, schema_style style) {
             portable && key == string_or_object_key ? "string_or_object"
                                                     : "string",
             style, f) ||
-        describe_integer<int, long, long long, unsigned, unsigned long,
-                                 unsigned long long>(*param, style, f) ||
+        describe_integer(*param, style, f, supported_integer_types{}) ||
         describe_if<std::vector<double>>(*param, "list[double]", style, f) ||
         describe_if<std::vector<int>>(
             *param, portable ? "list[integer]" : "list[int]", style, f) ||

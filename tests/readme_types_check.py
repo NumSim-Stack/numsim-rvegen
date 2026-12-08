@@ -68,8 +68,10 @@ if stale:
 if undocumented:
     print("README does not document the schema kinds: " + ", ".join(undocumented))
 if stale or undocumented:
-    if not a.update:
+    if stale and not a.update:
         print("Run tests/readme_types_check.py --update to refresh the blocks.")
+    if undocumented:
+        print("Describe the kinds in the README by hand (--update cannot).")
     sys.exit(1)
 if not a.update:
     print("README type catalogue and schema sample are up to date")

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <any>
+#include <cstddef>
 #include <cstdint>
 #include <cmath>
 #include <stdexcept>
@@ -22,6 +23,15 @@ namespace rvegen {
 // The one string parameter whose JSON value may also be an object (stored
 // as its serialised text); the schema reports it as such.
 inline constexpr std::string_view string_or_object_key = "metadata";
+
+template <typename... Ts>
+struct type_list {};
+
+// The integral types the reader accepts (aliases of one another are
+// harmless); the schema names a type "integer" only if it is one of these.
+using supported_integer_types =
+    type_list<int, long, long long, std::size_t, std::int32_t, std::int64_t,
+              std::uint32_t, std::uint64_t>;
 
 // Concrete parameter_visitor_base<std::string> that pulls values from an
 // nlohmann::json object. Wires a JSON-driven config into numsim-core's
@@ -90,14 +100,9 @@ public:
     if (tid == typeid(bool))        return std::any{node.get<bool>()};
     if (tid == typeid(std::string)) return std::any{read_string(key, node)};
 
-    if (tid == typeid(int))           return std::any{get_integral<int>(key, node)};
-    if (tid == typeid(long))          return std::any{get_integral<long>(key, node)};
-    if (tid == typeid(long long))     return std::any{get_integral<long long>(key, node)};
-    if (tid == typeid(std::size_t))   return std::any{get_integral<std::size_t>(key, node)};
-    if (tid == typeid(std::int32_t))  return std::any{get_integral<std::int32_t>(key, node)};
-    if (tid == typeid(std::int64_t))  return std::any{get_integral<std::int64_t>(key, node)};
-    if (tid == typeid(std::uint32_t)) return std::any{get_integral<std::uint32_t>(key, node)};
-    if (tid == typeid(std::uint64_t)) return std::any{get_integral<std::uint64_t>(key, node)};
+    if (std::any integral; read_integral(key, node, tid, integral,
+                                         supported_integer_types{}))
+      return integral;
 
     // Sequences.
     if (tid == typeid(std::vector<double>))
@@ -135,6 +140,16 @@ private:
         "' expects " +
         (key == string_or_object_key ? "a string or a JSON object" : "a string") +
         ", got " + node.dump());
+  }
+
+  template <typename... Ts>
+  static bool read_integral(key_type const& key, nlohmann::json const& node,
+                            std::type_index tid, std::any& out,
+                            type_list<Ts...>) {
+    return ((tid == typeid(Ts)
+                 ? (out = std::any{get_integral<Ts>(key, node)}, true)
+                 : false) ||
+            ...);
   }
 
   // Strict JSON → integral conversion; see the class comment.
