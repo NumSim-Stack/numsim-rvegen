@@ -23,7 +23,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -38,6 +40,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -54,6 +57,7 @@
 #include "rvegen/json/parameter_visitor_nlohmann.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/postprocess/gmsh_geo_writer.h"
+#include "rvegen/top_level_keys.h"
 #include "rvegen/registry/build.h"
 #include "rvegen/registry/registry_types.h"
 #include "rvegen/schema/registry_schema.h"
@@ -131,6 +135,15 @@ bool has_token(std::string const& text, std::string const& word) {
   std::istringstream in{text};
   for (std::string token; in >> token;)
     if (token == word) return true;
+  return false;
+}
+
+// The synopsis line "       rvegen -h | --help".
+bool has_synopsis(std::string const& text) {
+  std::istringstream in{text};
+  for (std::string line; std::getline(in, line);)
+    if (line.starts_with("       ") && line.ends_with(" -h | --help"))
+      return true;
   return false;
 }
 
@@ -507,6 +520,44 @@ void check_portable_bounds() {
     fail("double min_only: " + j["d"].dump());
   if (!rvegen::schema_to_json(p)["z"].contains("max"))
     fail("schema_to_json keeps both bounds of a range");
+
+  // The same at the other end: a 64-bit lowest is left out, a 32-bit one is not.
+  rvegen::parameter_controller_t q;
+  q.template insert<long>("l").template add<rvegen::max_only<0L>>();
+  q.template insert<int>("n").template add<rvegen::max_only<0>>();
+  q.template insert<float>("f").template add<rvegen::min_only<0.0f>>();
+  q.template insert<unsigned long long>("ull");
+  json const k = rvegen::portable_schema_to_json(q);
+  if (k["l"].contains("min") || k["l"].value("max", 1) != 0)
+    fail("long max_only: " + k["l"].dump());
+  if (k["n"].value("min", 0LL) != -2147483648LL || k["n"].value("max", 1) != 0)
+    fail("int max_only: " + k["n"].dump());
+
+  // A float limit is a bound the reader enforces: printed, accepted, and
+  // refused beyond it.
+  if (!k["f"].contains("max") || k["f"].value("min", 1.0) != 0.0) {
+    fail("float min_only: " + k["f"].dump());
+  } else {
+    auto const reads = [&](json const& value) {
+      json const spec{{"f", value}};
+      rvegen::parameter_handler_t handler;
+      rvegen::parameter_visitor_nlohmann visitor{spec};
+      try {
+        q.accept(visitor, handler, nullptr);
+        return handler.contains("f");
+      } catch (std::exception const&) {
+        return false;
+      }
+    };
+    if (!reads(k["f"]["max"])) fail("float max is refused by the reader");
+    if (reads(1e39)) fail("float 1e39 is accepted by the reader");
+  }
+
+  // Only the integer types the reader accepts are named "integer".
+  constexpr bool supported = std::is_same_v<unsigned long long, std::size_t> ||
+                             std::is_same_v<unsigned long long, std::uint64_t>;
+  if (k["ull"].at("type") != (supported ? "integer" : "unknown"))
+    fail("unsigned long long: " + k["ull"].dump());
 }
 
 // The fields without a default are exactly the ones listed above.
@@ -597,32 +648,54 @@ void check_declared_defaults(json const& schema) {
     fail("mesh_inclusion_input: orientation defaults to something else than none");
 }
 
-// A file under examples/ is a config when it parses to a JSON object with a
-// "generator" or "shapes" section; every config is checked, and any other
-// JSON file (a run summary written in place, say) is ignored and named.
-// Dot-files and editor backups are not looked at, other files are not JSON.
-// A file that does not parse is a failure, so no real config is skipped
-// silently.
-bool is_stray(std::filesystem::path const& path) {
-  std::string const name = path.filename().string();
-  return name.starts_with(".") || name.ends_with("~") ||
-         path.extension() != ".json";
+// What a file under examples/ is:
+//   * dot-files, editor backups ("~") and the data kinds .stl .ply .md .txt
+//     are not looked at; any other file that is not .json (compared without
+//     regard to case) fails, so that a new kind is added on purpose in
+//     is_known_data();
+//   * a JSON object with a top-level key of a config (rvegen::detail::
+//     top_level_keys) is a config, is checked and needs a "generator", as
+//     the CLI does; a run summary (it has "rvegen_version") is none;
+//   * any other JSON file is named and ignored; one that does not parse is a
+//     failure, so no real config is skipped silently.
+bool is_known_data(std::string const& ext) {
+  return ext == ".stl" || ext == ".ply" || ext == ".md" || ext == ".txt";
+}
+
+bool is_config(json const& cfg) {
+  if (!cfg.is_object() || cfg.contains("rvegen_version")) return false;
+  return std::any_of(rvegen::detail::top_level_keys.begin(),
+                     rvegen::detail::top_level_keys.end(),
+                     [&](char const* key) { return cfg.contains(key); });
 }
 
 // Checks every config under `dir`; returns how many it checked.
 int check_examples(std::filesystem::path const& dir, json const& schema) {
   int files = 0;
   for (auto const& entry : std::filesystem::recursive_directory_iterator(dir)) {
-    if (!entry.is_regular_file() || is_stray(entry.path())) continue;
-    std::string const name = entry.path().filename().string();
+    if (!entry.is_regular_file()) continue;
+    std::string const base = entry.path().filename().string();
+    std::string const name =
+        std::filesystem::relative(entry.path(), dir).generic_string();
+    if (base.starts_with(".") || base.ends_with("~")) continue;
+    std::string ext = entry.path().extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    if (ext != ".json") {
+      if (!is_known_data(ext))
+        fail(name + ": neither a config nor a known data file; allow a new "
+                    "kind in is_known_data() in tests/schema_cli_test.cpp");
+      continue;
+    }
     try {
       std::ifstream in{entry.path()};
       json const cfg = json::parse(in);
-      if (!cfg.is_object() || !(cfg.contains("generator") || cfg.contains("shapes"))) {
+      if (!is_config(cfg)) {
         std::cout << "schema_cli_test: " << name << " is not a config, ignored\n";
         continue;
       }
       ++files;
+      if (!cfg.contains("generator")) fail(name + ": no \"generator\"");
       int const before = blocks_checked;
       for (char const* section : {"distributions", "direction_distributions"})
         if (cfg.contains(section))
@@ -736,10 +809,11 @@ int main(int argc, char** argv) {
   auto const help = run_cli(cli + " --help");
   if (help.exit_code != 0 || !help.err.empty() ||
       help.out.find("--schema") == std::string::npos ||
-      !has_token(help.out, "-h"))
+      !has_token(help.out, "-h") || !has_synopsis(help.out))
     fail("--help does not mention --schema and -h", help);
   auto const usage = run_cli(cli);
-  if (usage.exit_code != 64 || !has_token(usage.err, "-h"))
+  if (usage.exit_code != 64 || !has_token(usage.err, "-h") ||
+      !has_synopsis(usage.err))
     fail("the usage text does not list -h", usage);
 
   int const files = check_examples(argv[2], schema);
