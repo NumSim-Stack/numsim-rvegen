@@ -853,6 +853,19 @@ void test_schema_to_json() {
   REQUIRE(!j.at("amplitude").at("description").get<std::string>().empty());
 }
 
+// schema_to_json describes a default with has_default only; the value is
+// part of the portable form.
+void test_schema_to_json_has_no_default_value() {
+  rvegen::register_all_types();
+  auto j = rvegen::schema_to_json(
+      rvegen::generator_registry_t<>::instance().schema("weave"));
+  REQUIRE(j.at("n_segments_per_yarn").at("has_default") == true);
+  for (auto const& [key, field] : j.items()) REQUIRE(!field.contains("default"));
+  auto p = rvegen::portable_schema_to_json(
+      rvegen::generator_registry_t<>::instance().schema("weave"));
+  REQUIRE(p.at("n_segments_per_yarn").contains("default"));
+}
+
 } // namespace
 
 int main() {
@@ -867,6 +880,7 @@ int main() {
   test_paths_and_verbose_lines();
   test_metadata_forms();
   test_schema_to_json();
+  test_schema_to_json_has_no_default_value();
   if (failures) { std::cerr << failures << " failure(s)\n"; return EXIT_FAILURE; }
   std::cout << "pipeline_test OK\n";
   return EXIT_SUCCESS;

@@ -4,6 +4,8 @@
 //   rvegen [options] <config.json>
 //   rvegen --check <config.json>
 //   rvegen --list-types
+//   rvegen --schema [type]
+//   rvegen -h | --help
 //
 // Relative input paths in the config (mesh_path, ...) are resolved against
 // the directory of the config file, relative output paths against the
@@ -42,6 +44,7 @@
 #include "rvegen/io/stream_position.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/registry/registry_types.h"
+#include "rvegen/schema/registry_schema.h"
 
 namespace {
 
@@ -50,11 +53,12 @@ constexpr int exit_usage  = 64;  // EX_USAGE
 constexpr int exit_input  = 66;  // EX_NOINPUT
 constexpr int exit_config = 78;  // EX_CONFIG
 
-void print_usage(char const* argv0) {
-  std::cerr
-      << "usage: " << argv0 << " [options] <config.json>\n"
+void print_usage(char const* argv0, std::ostream& out = std::cerr) {
+  out << "usage: " << argv0 << " [options] <config.json>\n"
       << "       " << argv0 << " --check <config.json>\n"
       << "       " << argv0 << " --list-types\n"
+      << "       " << argv0 << " --schema [type]\n"
+      << "       " << argv0 << " -h | --help\n"
       << "       " << argv0 << " ensemble <config.json> --seeds N --sizes A,B,...\n"
       << "                [--first-seed K] [--grid G] [--no-gaps] [--output FILE]\n\n"
       << "  ensemble      Generate the config N times at every box size (the box\n"
@@ -98,7 +102,17 @@ void print_usage(char const* argv0) {
       << "                accepted shapes — \"[progress] placed=X / N | φ=…\".\n"
       << "                Off by default so scripted output stays stable.\n\n"
       << "  --list-types  Print every registered JSON \"type\" per registry as\n"
-      << "                Markdown (README.md embeds this) and exit.\n\n"
+      << "                Markdown (README.md embeds this) and exit. No other\n"
+      << "                argument may be given.\n\n"
+      << "  --schema [type]\n"
+      << "                Print the parameter schema of every registered type\n"
+      << "                (or only of the one named) as JSON and exit: per\n"
+      << "                section and type the parameters with type, required,\n"
+      << "                default, unit, description and range. It is generated\n"
+      << "                from the declarations the config reader uses.\n"
+      << "                \"--schema=type\" is the same; no other argument may\n"
+      << "                be given.\n\n"
+      << "  --help, -h    Print this text to standard output and exit.\n\n"
       << "  --            End of options: the next argument is the config\n"
       << "                file even if its name starts with \"--\".\n";
 }
@@ -129,6 +143,18 @@ int list_types() {
                  rvegen::termination_registry_t<>::instance());
   print_registry("post-processes (`postprocess`)",
                  rvegen::post_process_registry_t<>::instance());
+  return EXIT_SUCCESS;
+}
+
+int print_schema(std::optional<std::string> const& type) {
+  auto const schema = type ? rvegen::registry_schema(*type)
+                           : rvegen::registry_schema();
+  if (schema.empty()) {
+    std::cerr << "rvegen: unknown type '" << *type
+              << "' (see --list-types)\n";
+    return exit_usage;
+  }
+  std::cout << schema.dump(2) << '\n';
   return EXIT_SUCCESS;
 }
 
@@ -275,9 +301,45 @@ int run_ensemble_command(int argc, char** argv) {
   return EXIT_SUCCESS;
 }
 
+// "--list-types", "--schema [TYPE]" and "--schema=TYPE" stand alone: any
+// other argument is a usage error, so that nothing is silently ignored.
+std::optional<int> run_standalone_option(int argc, char** argv) {
+  int first = 0;
+  for (int i = 1; i < argc && first == 0; ++i) {
+    std::string_view const arg{argv[i]};
+    if (arg == "--") break;
+    if (arg == "--list-types" || arg == "--schema" || arg.starts_with("--schema="))
+      first = i;
+  }
+  if (first == 0) return std::nullopt;
+  std::string_view const arg{argv[first]};
+  bool const schema = arg != "--list-types";
+  std::optional<std::string> type;
+  int used = 1;
+  if (arg == "--schema" && first + 1 < argc && argv[first + 1][0] != '-') {
+    type = argv[first + 1];
+    used = 2;
+  } else if (arg.starts_with("--schema=")) {
+    type = std::string{arg.substr(std::string_view{"--schema="}.size())};
+    if (type->empty()) {
+      std::cerr << "rvegen: --schema= needs a type name\n";
+      return exit_usage;
+    }
+  }
+  if (first != 1 || argc - 1 != used) {
+    std::cerr << "rvegen: " << (schema ? "--schema takes no other argument "
+                                        "than a type name"
+                                      : "--list-types takes no other argument")
+              << '\n';
+    return exit_usage;
+  }
+  return schema ? print_schema(type) : list_types();
+}
+
 int run(int argc, char** argv) {
   if (argc >= 2 && std::string_view{argv[1]} == "ensemble")
     return run_ensemble_command(argc, argv);
+  if (auto const rc = run_standalone_option(argc, argv)) return *rc;
   // Options may come before or after the config file.
   bool show_progress = false;
   bool check_only = false;
@@ -335,7 +397,10 @@ int run(int argc, char** argv) {
       config_path = argv[i];
       continue;
     }
-    if (arg == "--list-types") return list_types();
+    if (arg == "--help" || arg == "-h") {
+      print_usage(argv[0], std::cout);
+      return EXIT_SUCCESS;
+    }
     if (arg == "--progress") {
       show_progress = true;
     } else if (arg == "--check") {

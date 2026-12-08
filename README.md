@@ -172,6 +172,110 @@ CTest check fails if this list drifts from the registries):
 - **post-processes (`postprocess`)**: `geometry_summary`, `gmsh_geo`, `grain_orientations`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
 <!-- END list-types -->
 
+### Parameter schema as JSON
+
+`rvegen --schema` prints, as JSON on standard output, the parameters of every
+registered type, so a tool that builds configs (a form, a validator) needs
+neither the library nor the Python module. `rvegen --schema circle_input`
+prints one type. The document is generated from the `parameters()`
+declarations the config reader runs on; a CTest check compares it with the
+registries and the reader.
+
+<!-- BEGIN schema-sample -->
+```json
+{
+  "generator": {
+    "only_inside": {
+      "max_attempts": {
+        "description": "maximum placement attempts before giving up",
+        "has_default": false,
+        "min": 1,
+        "required": true,
+        "type": "integer"
+      },
+      "min_gap": {
+        "default": 0.0,
+        "description": "smallest distance between two inclusions, in box units (default 0: touching is allowed to within rounding)",
+        "has_default": true,
+        "min": 0.0,
+        "required": false,
+        "type": "double"
+      },
+      "min_gap_relative": {
+        "default": 0.0,
+        "description": "smallest distance between two inclusions as a fraction of the equivalent diameter of the smaller one (default 0); the larger of min_gap and this applies",
+        "has_default": true,
+        "min": 0.0,
+        "required": false,
+        "type": "double"
+      },
+      "wall_gap": {
+        "default": 0.0,
+        "description": "clearance to the domain faces (default 0): an inclusion stays this far from a face or, where it may cross one, reaches this far through it",
+        "has_default": true,
+        "min": 0.0,
+        "required": false,
+        "type": "double"
+      }
+    }
+  }
+}
+```
+<!-- END schema-sample -->
+
+The top level has one object per config section, named as in the config
+(`distributions`, `direction_distributions`, `shapes`, `generator`,
+`termination`, `postprocess`), each mapping a `"type"` name to its
+parameters. The keys outside these sections (`domain_box`, `seed`, `phases`,
+...) are not part of it. A parameter has:
+
+| Key | Meaning |
+|-----|---------|
+| `type` | The kind of value, one of the closed set below, the same on every platform. |
+| `required` | `true`: the config is refused without it. |
+| `has_default`, `default` | `has_default` is `true` when leaving the key out applies `default`. |
+| `optional` | `true` when the key is neither required nor defaulted: leaving it out means "not set", and the type decides what that means (another key may take over, or an empty value may mean the same). The three `voronoi_3d` grain-size keys (`grain_diameter_sigma`, `grain_size_tolerance`, `grain_size_max_iterations`) have defaults that apply only when `grain_diameter_mean` is given, stated in their descriptions. |
+| `unit`, `description` | Where declared. |
+| `min`, `max` | Where a range is declared, inclusive. **An absent bound means none.** A limit of the C++ type of magnitude `2^53` or more is not printed: the 64-bit integer limits, which a JSON number cannot hold exactly, and the limits of `double`, which bound nothing in practice. The limits of `float` (about 3.4e38, which the reader enforces) and of 32-bit integers are printed. The exception is an unsigned `integer`, which always has a `min` of at least 0, because `integer` itself carries no sign. |
+
+The `type` strings are exactly these; a kind the config reader does not
+support, such as an integer type outside the reader's list, prints `unknown`
+(none does):
+
+| `type` | A value of the config is |
+|--------|--------------------------|
+| `double`, `float` | a JSON number |
+| `integer` | a JSON number with an integral value, of any C++ integer type, signed or unsigned; read the limits from `min` / `max` |
+| `bool` | `true` or `false` |
+| `string` | a JSON string |
+| `string_or_object` | a JSON string, or a JSON object (stored as its text); only `metadata` |
+| `list[double]`, `list[integer]`, `list[string]` | a JSON array of numbers, integers, strings |
+
+In Python, `rvegen.schema()` returns the whole document and
+`rvegen.<submodule>.schema(name)` the entry of one type, in the same form
+as `--schema` (kinds from the closed set above, `"optional"` where it applies).
+The Python submodules are named differently from the config sections:
+
+| Config section | Python submodule |
+|----------------|------------------|
+| `distributions` | `rvegen.distributions` |
+| `direction_distributions` | `rvegen.direction_distributions` |
+| `shapes` | `rvegen.shapes` (alias `rvegen.inputs`) |
+| `generator` | `rvegen.generators` |
+| `termination` | `rvegen.terminations` |
+| `postprocess` | `rvegen.post_processes` |
+
+`rvegen --schema` takes nothing besides an optional type name (`--schema TYPE`
+or `--schema=TYPE`), and `rvegen --list-types` takes no argument at all: any
+other argument is a usage error (exit status 64) with nothing on standard
+output.
+
+`--verbose` names, per block, every parameter that took a declared default.
+That includes `gmsh_geo` (`periodic`, `char_length_min`, `char_length_max`,
+`element_order`, `algorithm`, `recombine_quads`, `tessellation`),
+`bingham_a2` (`allow_projection`) and `mesh_inclusion_input`
+(`max_triangles`, `orientation`).
+
 Common parameters (each type's full schema, with ranges and descriptions, is
 declared by its static `parameters()` method):
 

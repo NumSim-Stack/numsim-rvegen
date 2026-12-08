@@ -62,10 +62,7 @@ public:
                                      handler.template get<T>("a12"),
                                      handler.template get<T>("a13"),
                                      handler.template get<T>("a23")},
-            engine,
-            handler.contains("allow_projection")
-                ? handler.template get<bool>("allow_projection")
-                : false) {}
+            engine, handler.template get<bool>("allow_projection")) {}
 
   [[nodiscard]] static parameter_controller_t parameters() {
     parameter_controller_t p;
@@ -81,8 +78,7 @@ public:
         .template add<numsim_core::description_label<"orientation tensor A2 component <x·z>">>();
     p.template required<T>("a23")
         .template add<numsim_core::description_label<"orientation tensor A2 component <y·z>">>();
-    // Optional — default false.
-    p.template insert<bool>("allow_projection")
+    p.template optional<bool>("allow_projection", false)
         .template add<numsim_core::description_label<"default false: a non-axisymmetric A2 (three distinct eigenvalues; only two equal eigenvalues are reproduced exactly) is rejected when the fit residual exceeds 1e-2. true: project it onto the closest axisymmetric (Watson) tensor instead">>();
     return p;
   }

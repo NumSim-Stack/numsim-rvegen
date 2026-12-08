@@ -716,6 +716,17 @@ target_link_libraries(rvegen_schema_construct_test PRIVATE
 )
 add_test(NAME schema_construct_test COMMAND rvegen_schema_construct_test)
 
+# `rvegen --schema` against the registries, the reader and the examples.
+add_executable(rvegen_schema_cli_test tests/schema_cli_test.cpp)
+target_link_libraries(rvegen_schema_cli_test PRIVATE
+    ${RVEGEN_LINK}
+    nlohmann_json::nlohmann_json
+)
+add_dependencies(rvegen_schema_cli_test rvegen)
+add_test(NAME schema_cli_test
+         COMMAND rvegen_schema_cli_test $<TARGET_FILE:rvegen>
+                 ${CMAKE_CURRENT_SOURCE_DIR}/examples)
+
 add_executable(rvegen_voronoi_robustness_test tests/voronoi_robustness_test.cpp)
 target_link_libraries(rvegen_voronoi_robustness_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME voronoi_robustness_test COMMAND rvegen_voronoi_robustness_test)
@@ -1208,6 +1219,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME no_std_distribution
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_std_distribution_check.py
+            ${CMAKE_CURRENT_SOURCE_DIR})
+  # No default of a declared parameter hidden in a constructor: it is
+  # declared with the parameter, where `rvegen --schema` reads it.
+  add_test(NAME no_constructor_default
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_constructor_default_check.py
             ${CMAKE_CURRENT_SOURCE_DIR})
   # No "Lz > 0 means 3D" and no "whichever of area and volume is not zero"
   # outside the domain type (#122).
