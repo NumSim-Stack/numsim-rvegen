@@ -51,21 +51,25 @@ for name, args, wrap in BLOCKS:
             text = f"{head}{begin}\n{expected}\n{end}{tail}"
         else:
             stale.append(name)
-if a.update:
+changed = a.update and text != readme.read_text()
+if changed:
     readme.write_text(text)
-    print("README updated")
-    sys.exit(0)
+    stale = []
 
 # Every kind of "type" the schema prints is documented, in backticks.
 kinds = {f["type"] for types in json.loads(output("--schema")).values()
          for params in types.values() for f in params.values()}
 undocumented = sorted(k for k in kinds if f"`{k}`" not in text)
 
+if a.update:
+    print("README updated" if changed else "README unchanged")
 if stale:
     print("README blocks are stale: " + ", ".join(stale))
 if undocumented:
     print("README does not document the schema kinds: " + ", ".join(undocumented))
 if stale or undocumented:
-    print("Run tests/readme_types_check.py --update to refresh the blocks.")
+    if not a.update:
+        print("Run tests/readme_types_check.py --update to refresh the blocks.")
     sys.exit(1)
-print("README type catalogue and schema sample are up to date")
+if not a.update:
+    print("README type catalogue and schema sample are up to date")

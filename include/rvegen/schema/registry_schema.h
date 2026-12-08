@@ -27,8 +27,7 @@ template <typename Registry>
 [[nodiscard]] nlohmann::json registry_types_schema(Registry& registry) {
   nlohmann::json types = nlohmann::json::object();
   for (auto const& name : registry.registered_types())
-    types[name] =
-        schema_to_json(registry.schema(name), schema_style::portable);
+    types[name] = portable_schema_to_json(registry.schema(name));
   return types;
 }
 

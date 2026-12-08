@@ -50,9 +50,9 @@ inline constexpr std::string_view string_or_object_key = "metadata";
 // nlohmann's own get<> would silently static_cast instead (-1 → SIZE_MAX,
 // 5.9 → 5).
 //
-// std::string targets must be JSON strings; the `string_or_object_key` (`metadata`) also accepts
-// a JSON object (serialised to its string form). Other types throw
-// std::invalid_argument naming the key.
+// std::string targets must be JSON strings; the `string_or_object_key`
+// (`metadata`) also accepts a JSON object (serialised to its string form).
+// Other types throw std::invalid_argument naming the key.
 //
 // Adding a new supported type: add an `if (tid == typeid(T))` branch to
 // `read()`. Unknown types throw std::runtime_error with the type name.

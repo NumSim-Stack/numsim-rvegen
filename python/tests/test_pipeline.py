@@ -83,12 +83,13 @@ def test_schema_kinds_do_not_depend_on_the_platform():
     kinds = {f["type"] for types in s.values() for params in types.values()
              for f in params.values()}
     assert kinds <= {"double", "float", "bool", "string", "string_or_object",
-                     "integer", "list[double]", "list[int]", "list[string]"}
+                     "integer", "list[double]", "list[integer]", "list[string]"}
     assert rvegen.generators.schema("weave")["n_warp_yarns"]["type"] == "integer"
     for types in s.values():
         for params in types.values():
             for f in params.values():
-                assert f.get("max", 0) < 2**53
+                assert abs(f.get("max", 0)) < 2**53
+                assert abs(f.get("min", 0)) < 2**53
 
 
 def test_schema_is_exported():

@@ -124,7 +124,9 @@ public:
         .template add<numsim_core::description_label<"path to an STL (.stl, ASCII or binary) or PLY (.ply, ASCII or binary) file describing the mesh inclusion; format dispatched by extension (canonical; supersedes the legacy stl_path alias). A relative path is resolved against the directory of the config file (pipeline_options::input_dir; the working directory when the input is built outside the pipeline)">>();
     s.template insert<std::string>("stl_path")
         .template add<numsim_core::description_label<"deprecated alias for mesh_path; kept for back-compat with configs written before PLY support landed. Use mesh_path in new configs.">>();
-    s.template optional<std::size_t>("max_triangles", static_cast<std::size_t>(ply_read_limits{}.max_triangles))
+    s.template optional<std::size_t>(
+            "max_triangles",
+            static_cast<std::size_t>(ply_read_limits{}.max_triangles))
         .template add<min_only<std::size_t{1}>>()
         .template add<numsim_core::unit_label<"triangles">>()
         .template add<numsim_core::description_label<"optional cap on the triangle count read from a PLY file (fan-triangulated output; default 5000000). Raise it for genuinely huge meshes">>();

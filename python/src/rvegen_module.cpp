@@ -265,8 +265,7 @@ void bind_registry(py::module_& parent, char const* name) {
     auto& reg = Registry::instance();
     if (!reg.contains(type))
       throw py::key_error{"unknown type '" + type + "'"};
-    return json_to_py(rvegen::schema_to_json(
-        reg.schema(type), rvegen::schema_style::portable));
+    return json_to_py(rvegen::portable_schema_to_json(reg.schema(type)));
   }, py::arg("name"),
      "Parameter schema of a type: {field: {type, required, description, ...}}.");
 }

@@ -1,9 +1,14 @@
 #pragma once
 
-// schema_to_json — turns a `parameter_controller_t` (the schema every
-// registered type exposes through `registry.schema(name)`) into a plain
-// JSON object for introspection (Python `rvegen.<category>.schema(name)`,
-// GUIs, docs):
+// Two functions turn a `parameter_controller_t` (the schema every registered
+// type exposes through `registry.schema(name)`) into a plain JSON object for
+// introspection (GUIs, docs, Python `rvegen.<category>.schema(name)`):
+//
+//   schema_to_json(schema)           kind names follow the C++ types of the
+//                                    platform ("size_t", "int64", ...); use
+//                                    portable_schema_to_json instead.
+//   portable_schema_to_json(schema)  the form described here; used by the
+//                                    CLI, registry_schema() and Python.
 //
 //   { "<field>": { "type": "double", "required": true,
 //                  "description": "...", "unit": "m",
@@ -12,22 +17,18 @@
 // "type" is one of a closed set, the same on every platform: "double",
 // "float", "bool", "string", "string_or_object" (a string, or a JSON object
 // stored as its text), "integer" (any signed or unsigned width; the range is
-// in "min" / "max"), "list[double]", "list[int]", "list[string]", and
+// in "min" / "max"), "list[double]", "list[integer]", "list[string]", and
 // "unknown" for a kind the config reader does not support.
 //
-// "min"/"max" appear when a range hint is attached and differs from what the
-// C++ type holds anyway: an absent bound means none. An unsigned integer
-// always has "min" (at least 0). "unit" / "description" appear when those
-// hints are. "has_default" is true for fields carrying
-// numsim_core::set_default (an absent key then is not an error) and
-// "default" then holds that value. "optional": true marks a field that is
-// neither required nor defaulted: leaving it out means "not set".
-//
-// schema_style::legacy (the default of schema_to_json) keeps the earlier
-// form for existing callers: the C++ type names ("size_t", "int64", ...) and
-// both bounds whenever a range is attached. The CLI, the Python module and
-// registry_schema() use schema_style::portable, which is what is described
-// above.
+// "min"/"max" appear when a range hint is attached, except a bound that is
+// the limit of the C++ type and not exactly representable as a JSON number
+// (magnitude >= 2^53): an absent bound means none within the range a reader
+// of JSON numbers can rely on. An unsigned integer always has "min" (at
+// least 0). "unit" / "description" appear when those hints are.
+// "has_default" is true for fields carrying numsim_core::set_default (an
+// absent key then is not an error) and "default" then holds that value.
+// "optional": true marks a field that is neither required nor defaulted:
+// leaving it out means "not set"; what that means is up to the type.
 
 #include <any>
 #include <cstddef>
@@ -47,9 +48,9 @@
 
 namespace rvegen {
 
-enum class schema_style { legacy, portable };
-
 namespace detail {
+
+enum class schema_style { legacy, portable };
 
 using schema_base_t =
     numsim_core::input_parameter_base<std::string, parameter_handler_t>;
@@ -57,6 +58,15 @@ using schema_base_t =
 template <typename T>
 using schema_typed_t =
     numsim_core::input_parameter<T, std::string, parameter_handler_t>;
+
+// A bound that is the limit of its C++ type and that a JSON number cannot
+// hold exactly (2^53 and beyond) says nothing and is left out.
+template <typename T>
+constexpr bool unrepresentable_limit(T value, T limit) {
+  constexpr long double exact = 9007199254740992.0L;
+  auto const magnitude = static_cast<long double>(value);
+  return value == limit && (magnitude >= exact || magnitude <= -exact);
+}
 
 template <typename T>
 inline bool describe_if(schema_base_t const& base, char const* type_name,
@@ -88,8 +98,10 @@ inline bool describe_if(schema_base_t const& base, char const* type_name,
       if (auto const* r = dynamic_cast<numsim_core::range_hint_base const*>(c)) {
         auto const lo = std::any_cast<T>(r->min_value());
         auto const hi = std::any_cast<T>(r->max_value());
-        if (!portable || lo != std::numeric_limits<T>::lowest()) out["min"] = lo;
-        if (!portable || hi != std::numeric_limits<T>::max()) out["max"] = hi;
+        if (!portable || !unrepresentable_limit(lo, std::numeric_limits<T>::lowest()))
+          out["min"] = lo;
+        if (!portable || !unrepresentable_limit(hi, std::numeric_limits<T>::max()))
+          out["max"] = hi;
       }
     }
   }
@@ -130,35 +142,46 @@ inline bool describe_integer(schema_base_t const& base, schema_style style,
   return (one.template operator()<Ts>() || ...);
 }
 
-} // namespace detail
-
 [[nodiscard]] inline nlohmann::json
-schema_to_json(parameter_controller_t const& schema,
-               schema_style style = schema_style::legacy) {
+describe_schema(parameter_controller_t const& schema, schema_style style) {
   nlohmann::json result = nlohmann::json::object();
   for (auto const& [key, param] : schema) {
     nlohmann::json f = nlohmann::json::object();
     // Same type list the JSON visitor can read.
     bool const portable = style == schema_style::portable;
     const bool known =
-        detail::describe_if<double>(*param, "double", style, f) ||
-        detail::describe_if<float>(*param, "float", style, f) ||
-        detail::describe_if<bool>(*param, "bool", style, f) ||
-        detail::describe_if<std::string>(
+        describe_if<double>(*param, "double", style, f) ||
+        describe_if<float>(*param, "float", style, f) ||
+        describe_if<bool>(*param, "bool", style, f) ||
+        describe_if<std::string>(
             *param,
             portable && key == string_or_object_key ? "string_or_object"
                                                     : "string",
             style, f) ||
-        detail::describe_integer<int, long, long long, unsigned, unsigned long,
+        describe_integer<int, long, long long, unsigned, unsigned long,
                                  unsigned long long>(*param, style, f) ||
-        detail::describe_if<std::vector<double>>(*param, "list[double]", style, f) ||
-        detail::describe_if<std::vector<int>>(*param, "list[int]", style, f) ||
-        detail::describe_if<std::vector<std::string>>(*param, "list[string]",
+        describe_if<std::vector<double>>(*param, "list[double]", style, f) ||
+        describe_if<std::vector<int>>(
+            *param, portable ? "list[integer]" : "list[int]", style, f) ||
+        describe_if<std::vector<std::string>>(*param, "list[string]",
                                                       style, f);
     if (!known) f["type"] = "unknown";
     result[key] = std::move(f);
   }
   return result;
+}
+
+} // namespace detail
+
+// The C++ type names of the platform; see the comment at the top.
+[[nodiscard]] inline nlohmann::json
+schema_to_json(parameter_controller_t const& schema) {
+  return detail::describe_schema(schema, detail::schema_style::legacy);
+}
+
+[[nodiscard]] inline nlohmann::json
+portable_schema_to_json(parameter_controller_t const& schema) {
+  return detail::describe_schema(schema, detail::schema_style::portable);
 }
 
 } // namespace rvegen
