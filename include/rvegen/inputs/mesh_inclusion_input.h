@@ -124,7 +124,7 @@ public:
         .template add<numsim_core::description_label<"path to an STL (.stl, ASCII or binary) or PLY (.ply, ASCII or binary) file describing the mesh inclusion; format dispatched by extension (canonical; supersedes the legacy stl_path alias). A relative path is resolved against the directory of the config file (pipeline_options::input_dir; the working directory when the input is built outside the pipeline)">>();
     s.template insert<std::string>("stl_path")
         .template add<numsim_core::description_label<"deprecated alias for mesh_path; kept for back-compat with configs written before PLY support landed. Use mesh_path in new configs.">>();
-    s.template insert<std::size_t>("max_triangles")
+    s.template optional<std::size_t>("max_triangles", static_cast<std::size_t>(ply_read_limits{}.max_triangles))
         .template add<min_only<std::size_t{1}>>()
         .template add<numsim_core::unit_label<"triangles">>()
         .template add<numsim_core::description_label<"optional cap on the triangle count read from a PLY file (fan-triangulated output; default 5000000). Raise it for genuinely huge meshes">>();
@@ -137,7 +137,7 @@ public:
     s.template insert<std::string>("position_z_dist")
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the placed mesh's centre z-coordinate">>();
-    s.template insert<std::string>("orientation")
+    s.template optional<std::string>("orientation", std::string{"none"})
         .template add<numsim_core::description_label<"optional orientation mode: 'none' (default), 'uniform' (isotropic random rotation via Shoemake uniform quaternion; needs orientation_dist) or 'euler_zyz' (needs euler_alpha_dist, euler_beta_dist, euler_gamma_dist)">>();
     s.template insert<std::string>("orientation_dist")
         .template add<numsim_core::description_label<"for orientation 'uniform': name of a distribution sampling U(0, 1); three draws per placed shape">>();
@@ -213,9 +213,7 @@ private:
   // fail fast instead.
   static ply_read_limits read_limits(parameter_handler_t const& h) {
     ply_read_limits l;
-    if (h.contains("max_triangles")) {
-      l.max_triangles = h.template get<std::size_t>("max_triangles");
-    }
+    l.max_triangles = h.template get<std::size_t>("max_triangles");
     return l;
   }
 
@@ -247,9 +245,7 @@ private:
       }
       return lookup_distribution(d, h, key);
     };
-    const std::string mode =
-        h.contains("orientation") ? h.template get<std::string>("orientation")
-                                  : std::string{"none"};
+    const std::string mode = h.template get<std::string>("orientation");
     // Orientation keys that the active mode does not consume would be
     // silently ignored (e.g. a mistyped or missing 'orientation'): reject.
     struct key_mode { char const* key; char const* used_by; };

@@ -1220,6 +1220,12 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_std_distribution_check.py
             ${CMAKE_CURRENT_SOURCE_DIR})
+  # No default of a declared parameter hidden in a constructor: it is
+  # declared with the parameter, where `rvegen --schema` reads it.
+  add_test(NAME no_constructor_default
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_constructor_default_check.py
+            ${CMAKE_CURRENT_SOURCE_DIR})
   # No "Lz > 0 means 3D" and no "whichever of area and volume is not zero"
   # outside the domain type (#122).
   add_test(NAME no_dimension_inference

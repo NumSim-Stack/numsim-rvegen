@@ -35,8 +35,10 @@
 #include "rvegen/distributions/constant_distribution.h"
 #include "rvegen/distributions/direction_distribution_base.h"
 #include "rvegen/inputs/polyline_tube_oriented_registered.h"
+#include "rvegen/io/ply_reader.h"
 #include "rvegen/json/parameter_visitor_nlohmann.h"
 #include "rvegen/pipeline.h"
+#include "rvegen/postprocess/gmsh_geo_writer.h"
 #include "rvegen/registry/build.h"
 #include "rvegen/registry/registry_types.h"
 #include "rvegen/schema/registry_schema.h"
@@ -94,6 +96,65 @@ std::set<std::string> const documented_kinds{
     "list[double]", "list[int]", "list[string]"};
 
 bool is_integer_kind(std::string const& t) { return t == "integer"; }
+
+// Fields that are neither required nor defaulted: leaving one out means
+// "not set", which differs from every value. A field is added here only
+// after its absence was checked to mean that; anything else declares a
+// default (set_default) instead.
+std::set<std::string> const unset_fields{
+    // voronoi: a key given selects a mode (own seed, explicit seeds, an
+    // orientation source, grain-size control), and giving a key of a mode
+    // that is off is an error.
+    "generator/voronoi_2d.fibre_crystal_axis",
+    "generator/voronoi_2d.fibre_sample_axis",
+    "generator/voronoi_2d.orientation_path",
+    "generator/voronoi_2d.orientation_seed",
+    "generator/voronoi_2d.seed",
+    "generator/voronoi_2d.seeds",
+    "generator/voronoi_3d.fibre_crystal_axis",
+    "generator/voronoi_3d.fibre_sample_axis",
+    "generator/voronoi_3d.grain_diameter_mean",
+    "generator/voronoi_3d.grain_diameter_sigma",
+    "generator/voronoi_3d.grain_size_max_iterations",
+    "generator/voronoi_3d.grain_size_tolerance",
+    "generator/voronoi_3d.orientation_path",
+    "generator/voronoi_3d.orientation_seed",
+    "generator/voronoi_3d.seed",
+    "generator/voronoi_3d.seeds",
+    // follow the generator of the run; nz: 0 is outside its range, a 3D
+    // run needs it.
+    "postprocess/geometry_summary.periodic",
+    "postprocess/statistics.nz",
+    "postprocess/statistics.periodic",
+    // shapes: no phase name and no metadata is not the empty string.
+    "shapes/box_input.metadata",
+    "shapes/box_input.phase_name",
+    "shapes/circle_input.metadata",
+    "shapes/circle_input.phase_name",
+    "shapes/ellipse_input.metadata",
+    "shapes/ellipse_input.phase_name",
+    "shapes/mesh_inclusion_input.metadata",
+    "shapes/mesh_inclusion_input.phase_name",
+    "shapes/polyline_tube_directional_input.metadata",
+    "shapes/polyline_tube_directional_input.phase_name",
+    "shapes/polyline_tube_input.metadata",
+    "shapes/polyline_tube_input.phase_name",
+    "shapes/polyline_tube_oriented_input.metadata",
+    "shapes/polyline_tube_oriented_input.phase_name",
+    "shapes/rectangle_input.metadata",
+    "shapes/rectangle_input.phase_name",
+    "shapes/sphere_input.metadata",
+    "shapes/sphere_input.phase_name",
+    // mesh_inclusion_input: exactly one of mesh_path and stl_path; the
+    // distributions of an orientation mode or of the scale are named only
+    // when used.
+    "shapes/mesh_inclusion_input.euler_alpha_dist",
+    "shapes/mesh_inclusion_input.euler_beta_dist",
+    "shapes/mesh_inclusion_input.euler_gamma_dist",
+    "shapes/mesh_inclusion_input.mesh_path",
+    "shapes/mesh_inclusion_input.orientation_dist",
+    "shapes/mesh_inclusion_input.scale_dist",
+    "shapes/mesh_inclusion_input.stl_path"};
 
 // A value of the field's declared kind inside its range; an absent bound is
 // no bound.
@@ -365,6 +426,93 @@ void check_fields(json const& schema) {
       }
 }
 
+// The fields without a default are exactly the ones listed above.
+void check_unset_fields(json const& schema) {
+  std::set<std::string> seen;
+  for (auto const& [section, types] : schema.items())
+    for (auto const& [type, params] : types.items())
+      for (auto const& [key, field] : params.items())
+        if (field.contains("optional"))
+          seen.insert(section + "/" + type + "." + key);
+  for (auto const& name : seen)
+    if (!unset_fields.contains(name))
+      fail(name + ": neither required nor defaulted; declare a default or "
+                  "list it as one that has none");
+  for (auto const& name : unset_fields)
+    if (!seen.contains(name))
+      fail(name + ": listed as without default, but the schema says otherwise");
+}
+
+// The objects the reader builds take the declared defaults: the types that
+// expose a defaulted parameter are read back, the others by behaviour.
+void check_declared_defaults(json const& schema) {
+  auto const field = [&](char const* section, char const* type, char const* key)
+      -> json const& { return schema.at(section).at(type).at(key); };
+  auto& posts = rvegen::post_process_registry_t<>::instance();
+  json gmsh{{"type", "gmsh_geo"}, {"output_path", "schema_cli_test.geo"}};
+  auto const made = rvegen::build_from_json(posts, gmsh);
+  auto const* writer =
+      dynamic_cast<rvegen::gmsh_geo_writer<double> const*>(made.get());
+  if (!writer) {
+    fail("gmsh_geo is not a gmsh_geo_writer");
+  } else {
+    auto const def = [&](char const* key) {
+      return field("postprocess", "gmsh_geo", key).at("default");
+    };
+    if (writer->periodic() != def("periodic").get<bool>())
+      fail("gmsh_geo: periodic differs from the schema default");
+    if (writer->characteristic_length_min() != def("char_length_min").get<double>())
+      fail("gmsh_geo: char_length_min differs from the schema default");
+    if (writer->characteristic_length_max() != def("char_length_max").get<double>())
+      fail("gmsh_geo: char_length_max differs from the schema default");
+    if (writer->element_order() != def("element_order").get<int>())
+      fail("gmsh_geo: element_order differs from the schema default");
+    if (writer->algorithm() != def("algorithm").get<int>())
+      fail("gmsh_geo: algorithm differs from the schema default");
+    if (writer->recombine_quads() != def("recombine_quads").get<bool>())
+      fail("gmsh_geo: recombine_quads differs from the schema default");
+    if (writer->tessellation() != def("tessellation").get<bool>())
+      fail("gmsh_geo: tessellation differs from the schema default");
+  }
+
+  // bingham_a2: three distinct eigenvalues are refused unless projection is
+  // allowed, so the default decides whether this builds.
+  rvegen::register_all_types();
+  std::mt19937 engine{7};
+  auto& dirs = rvegen::direction_distribution_registry_t<>::instance();
+  json a2{{"type", "bingham_a2"}, {"a11", 0.5}, {"a22", 0.3}, {"a33", 0.2},
+          {"a12", 0.0}, {"a13", 0.0}, {"a23", 0.0}};
+  bool const allowed =
+      field("direction_distributions", "bingham_a2", "allow_projection")
+          .at("default").get<bool>();
+  bool built = true;
+  try {
+    (void)rvegen::build_from_json(dirs, a2, engine);
+  } catch (std::exception const&) {
+    built = false;
+  }
+  if (built != allowed)
+    fail("bingham_a2: a non-axisymmetric tensor is " +
+         std::string{built ? "accepted" : "refused"} +
+         " by default, the schema default of allow_projection is " +
+         (allowed ? "true" : "false"));
+  a2["allow_projection"] = true;
+  try {
+    (void)rvegen::build_from_json(dirs, a2, engine);
+  } catch (std::exception const& e) {
+    fail(std::string{"bingham_a2 with allow_projection: "} + e.what());
+  }
+
+  auto const& cap = field("shapes", "mesh_inclusion_input", "max_triangles");
+  if (cap.at("default").get<std::uint64_t>() !=
+      rvegen::ply_read_limits{}.max_triangles)
+    fail("mesh_inclusion_input: max_triangles default differs from the "
+         "reader limit");
+  if (field("shapes", "mesh_inclusion_input", "orientation").at("default") !=
+      "none")
+    fail("mesh_inclusion_input: orientation defaults to something else than none");
+}
+
 int check_examples(std::filesystem::path const& dir, json const& schema) {
   int files = 0;
   for (auto const& entry : std::filesystem::directory_iterator(dir)) {
@@ -412,6 +560,7 @@ int main(int argc, char** argv) {
     fail("--schema differs from rvegen::registry_schema()");
 
   check_fields(schema);
+  check_unset_fields(schema);
 
   rvegen::register_all_types();
   std::mt19937 engine{42};
@@ -433,6 +582,7 @@ int main(int argc, char** argv) {
                 rvegen::termination_registry_t<>::instance(), box);
   check_section("postprocess", schema,
                 rvegen::post_process_registry_t<>::instance());
+  check_declared_defaults(schema);
   if (schema.size() != 6) fail("expected six sections");
 
   // One type, and an unknown one.
