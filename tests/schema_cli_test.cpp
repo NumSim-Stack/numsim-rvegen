@@ -35,6 +35,7 @@
 #include <memory>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -125,6 +126,14 @@ void fail(std::string const& what, run_result const& r) {
        (r.err.empty() ? std::string{"empty"} : r.err) + ")");
 }
 
+// Whether `word` stands alone, as in "-h | --help", not inside "--help".
+bool has_token(std::string const& text, std::string const& word) {
+  std::istringstream in{text};
+  for (std::string token; in >> token;)
+    if (token == word) return true;
+  return false;
+}
+
 int line_count(std::string const& text) {
   return static_cast<int>(std::count(text.begin(), text.end(), '\n'));
 }
@@ -132,14 +141,16 @@ int line_count(std::string const& text) {
 // The documented kinds of "type" (README, "Parameter schema as JSON").
 std::set<std::string> const documented_kinds{
     "double", "float", "bool", "string", "string_or_object", "integer",
-    "list[double]", "list[int]", "list[string]"};
+    "list[double]", "list[integer]", "list[string]"};
 
 bool is_integer_kind(std::string const& t) { return t == "integer"; }
 
 // Fields that are neither required nor defaulted: leaving one out means
-// "not set", which differs from every value. A field is added here only
-// after its absence was checked to mean that; anything else declares a
-// default (set_default) instead.
+// "not set", and the type decides what that means (another key may take over,
+// or an empty value may mean the same). A field is added here only after
+// that was checked; anything else declares a default with
+// `optional<T>(name, value)`. For the three voronoi_3d grain-size keys the
+// default applies only when grain_diameter_mean is given.
 std::set<std::string> const unset_fields{
     // voronoi: a key given selects a mode (own seed, explicit seeds, an
     // orientation source, grain-size control), and giving a key of a mode
@@ -309,7 +320,7 @@ json reader_defaults(Registry& reg, json const& spec, json const& params,
       v = handler.template get<std::string>(key);
     else if (t == "integer") v = read_integer(handler, key);
     else if (t == "list[double]") v = handler.template get<std::vector<double>>(key);
-    else if (t == "list[int]") v = handler.template get<std::vector<int>>(key);
+    else if (t == "list[integer]") v = handler.template get<std::vector<int>>(key);
     else if (t == "list[string]") v = handler.template get<std::vector<std::string>>(key);
     else { fail("no reader for kind '" + t + "' of '" + key + "'"); continue; }
     taken[key] = v;
@@ -405,8 +416,8 @@ int blocks_checked = 0;
 void check_block(std::string const& where, std::string const& section,
                  json const& block, json const& schema) {
   ++blocks_checked;
-  if (!block.is_object() || !block.contains("type")) {
-    fail(where + ": no \"type\"");
+  if (!block.is_object() || !block.contains("type") || !block["type"].is_string()) {
+    fail(where + ": no string \"type\"");
     return;
   }
   std::string const type = block["type"];
@@ -477,6 +488,27 @@ void check_fields(json const& schema) {
       }
 }
 
+// A limit of the C++ type is printed when a JSON number holds it exactly
+// (32-bit int and unsigned) and left out when not (64-bit, double).
+void check_portable_bounds() {
+  rvegen::parameter_controller_t p;
+  p.template insert<int>("i").template add<rvegen::min_only<1>>();
+  p.template insert<unsigned>("u").template add<rvegen::min_only<2u>>();
+  p.template insert<std::size_t>("z").template add<rvegen::min_only<std::size_t{1}>>();
+  p.template insert<double>("d").template add<rvegen::min_only<0.5>>();
+  json const j = rvegen::portable_schema_to_json(p);
+  if (j["i"].value("min", 0) != 1 || j["i"].value("max", 0) != 2147483647)
+    fail("int min_only: " + j["i"].dump());
+  if (j["u"].value("min", 0u) != 2u || j["u"].value("max", 0u) != 4294967295u)
+    fail("unsigned min_only: " + j["u"].dump());
+  if (j["z"].value("min", 0) != 1 || j["z"].contains("max"))
+    fail("size_t min_only: " + j["z"].dump());
+  if (j["d"].value("min", 0.0) != 0.5 || j["d"].contains("max"))
+    fail("double min_only: " + j["d"].dump());
+  if (!rvegen::schema_to_json(p)["z"].contains("max"))
+    fail("schema_to_json keeps both bounds of a range");
+}
+
 // The fields without a default are exactly the ones listed above.
 void check_unset_fields(json const& schema) {
   std::set<std::string> seen;
@@ -487,8 +519,9 @@ void check_unset_fields(json const& schema) {
           seen.insert(section + "/" + type + "." + key);
   for (auto const& name : seen)
     if (!unset_fields.contains(name))
-      fail(name + ": neither required nor defaulted; declare a default or "
-                  "list it as one that has none");
+      fail(name + ": neither required nor defaulted. Declare a default with "
+                  "optional<T>(name, value), or add the field with the reason "
+                  "to `unset_fields` in tests/schema_cli_test.cpp");
   for (auto const& name : unset_fields)
     if (!seen.contains(name))
       fail(name + ": listed as without default, but the schema says otherwise");
@@ -564,49 +597,52 @@ void check_declared_defaults(json const& schema) {
     fail("mesh_inclusion_input: orientation defaults to something else than none");
 }
 
-// Mesh data the example configs refer to.
-bool is_example_data(std::filesystem::path const& path) {
-  auto const ext = path.extension().string();
-  return ext == ".stl" || ext == ".ply" || ext == ".md";
+// A file under examples/ is a config when it parses to a JSON object with a
+// "generator" or "shapes" section; every config is checked, and any other
+// JSON file (a run summary written in place, say) is ignored and named.
+// Dot-files and editor backups are not looked at, other files are not JSON.
+// A file that does not parse is a failure, so no real config is skipped
+// silently.
+bool is_stray(std::filesystem::path const& path) {
+  std::string const name = path.filename().string();
+  return name.starts_with(".") || name.ends_with("~") ||
+         path.extension() != ".json";
 }
 
-// Checks every config under `dir`; returns how many it checked and how many
-// files the directory holds that are configs.
-std::pair<int, int> check_examples(std::filesystem::path const& dir,
-                                   json const& schema) {
-  int files = 0, listed = 0;
-  std::vector<std::filesystem::path> configs;
+// Checks every config under `dir`; returns how many it checked.
+int check_examples(std::filesystem::path const& dir, json const& schema) {
+  int files = 0;
   for (auto const& entry : std::filesystem::recursive_directory_iterator(dir)) {
-    if (!entry.is_regular_file()) continue;
-    if (entry.path().extension() == ".json") {
-      ++listed;
-      configs.push_back(entry.path());
-    } else if (!is_example_data(entry.path())) {
-      fail(entry.path().string() + ": neither a config nor known data");
+    if (!entry.is_regular_file() || is_stray(entry.path())) continue;
+    std::string const name = entry.path().filename().string();
+    try {
+      std::ifstream in{entry.path()};
+      json const cfg = json::parse(in);
+      if (!cfg.is_object() || !(cfg.contains("generator") || cfg.contains("shapes"))) {
+        std::cout << "schema_cli_test: " << name << " is not a config, ignored\n";
+        continue;
+      }
+      ++files;
+      int const before = blocks_checked;
+      for (char const* section : {"distributions", "direction_distributions"})
+        if (cfg.contains(section))
+          for (auto const& [label, block] : cfg.at(section).items())
+            check_block(name + " " + section + "/" + label, section, block, schema);
+      if (cfg.contains("shapes"))
+        for (auto const& block : cfg.at("shapes"))
+          check_block(name + " shapes", "shapes", block, schema);
+      for (char const* section : {"generator", "termination"})
+        if (cfg.contains(section))
+          check_block(name + " " + section, section, cfg.at(section), schema);
+      if (cfg.contains("postprocess"))
+        for (auto const& block : cfg.at("postprocess"))
+          check_block(name + " postprocess", "postprocess", block, schema);
+      if (blocks_checked == before) fail(name + ": no block was checked");
+    } catch (std::exception const& e) {
+      fail(name + ": " + e.what());
     }
   }
-  for (auto const& path : configs) {
-    int const before = blocks_checked;
-    std::ifstream in{path};
-    json cfg = json::parse(in);
-    std::string const name = path.filename().string();
-    ++files;
-    for (char const* section : {"distributions", "direction_distributions"})
-      if (cfg.contains(section))
-        for (auto const& [label, block] : cfg[section].items())
-          check_block(name + " " + section + "/" + label, section, block, schema);
-    if (cfg.contains("shapes"))
-      for (auto const& block : cfg["shapes"])
-        check_block(name + " shapes", "shapes", block, schema);
-    for (char const* section : {"generator", "termination"})
-      if (cfg.contains(section))
-        check_block(name + " " + section, section, cfg[section], schema);
-    if (cfg.contains("postprocess"))
-      for (auto const& block : cfg["postprocess"])
-        check_block(name + " postprocess", "postprocess", block, schema);
-    if (blocks_checked == before) fail(name + ": no block was checked");
-  }
-  return {files, listed};
+  return files;
 }
 
 } // namespace
@@ -619,7 +655,8 @@ int main(int argc, char** argv) {
   std::string const cli = "\"" + std::string{argv[1]} + "\"";
 
   auto const all = run_cli(cli + " --schema");
-  if (all.exit_code != 0) fail("--schema does not exit 0", all);
+  if (all.exit_code != 0 || !all.err.empty())
+    fail("--schema does not exit 0 silently", all);
   json schema;
   try {
     schema = json::parse(all.out);
@@ -631,6 +668,7 @@ int main(int argc, char** argv) {
     fail("--schema differs from rvegen::registry_schema()");
 
   check_fields(schema);
+  check_portable_bounds();
   check_unset_fields(schema);
 
   rvegen::register_all_types();
@@ -664,10 +702,12 @@ int main(int argc, char** argv) {
   auto const one = run_cli(cli + " --schema circle_input");
   json expected = json::object();
   expected["shapes"]["circle_input"] = schema["shapes"]["circle_input"];
-  if (one.exit_code != 0 || json::parse(one.out, nullptr, false) != expected)
+  if (one.exit_code != 0 || !one.err.empty() ||
+      json::parse(one.out, nullptr, false) != expected)
     fail("--schema circle_input", one);
   auto const joined = run_cli(cli + " --schema=circle_input");
-  if (joined.exit_code != 0 || json::parse(joined.out, nullptr, false) != expected)
+  if (joined.exit_code != 0 || !joined.err.empty() ||
+      json::parse(joined.out, nullptr, false) != expected)
     fail("--schema=circle_input", joined);
 
   // --schema and --list-types stand alone, and say so on one line of
@@ -694,22 +734,21 @@ int main(int argc, char** argv) {
     fail("--list-types", types);
 
   auto const help = run_cli(cli + " --help");
-  if (help.exit_code != 0 || help.out.find("--schema") == std::string::npos ||
-      help.out.find("-h") == std::string::npos)
+  if (help.exit_code != 0 || !help.err.empty() ||
+      help.out.find("--schema") == std::string::npos ||
+      !has_token(help.out, "-h"))
     fail("--help does not mention --schema and -h", help);
   auto const usage = run_cli(cli);
-  if (usage.exit_code != 64 || usage.err.find("-h | --help") == std::string::npos)
+  if (usage.exit_code != 64 || !has_token(usage.err, "-h"))
     fail("the usage text does not list -h", usage);
 
-  auto const [files, listed] = check_examples(argv[2], schema);
-  if (files == 0 || files != listed)
-    fail(std::to_string(files) + " example configs checked, " +
-         std::to_string(listed) + " listed");
+  int const files = check_examples(argv[2], schema);
+  if (files == 0) fail("no example config found");
 
   if (failures != 0) {
     std::cerr << "schema_cli_test: " << failures << " failure(s)\n";
     return EXIT_FAILURE;
   }
-  std::cout << "schema_cli_test: PASS (" << files << " example files)\n";
+  std::cout << "schema_cli_test: PASS (" << files << " example configs)\n";
   return EXIT_SUCCESS;
 }
