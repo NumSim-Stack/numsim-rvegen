@@ -7,13 +7,21 @@
 //     the real reader (parameter_visitor_nlohmann + build_from_json), the
 //     value every defaulted parameter takes equals the schema's "default",
 //     and dropping any required parameter is rejected;
+//   * the printed kinds are the documented closed set, bounds are printed
+//     only where they are real and exactly representable, and the fields
+//     without a default are the listed ones;
+//   * the objects built from a required-only spec carry the declared
+//     defaults (read back where the type exposes them, else by behaviour);
 //   * unknown types are rejected;
+//   * --schema and --list-types take no other argument (exit 64, one line on
+//     standard error, nothing on standard output);
 //   * every block of every file in the examples directory conforms to the
 //     schema: known type, known keys, required keys present, value kinds
-//     and ranges.
+//     and ranges; every config found there is checked.
 //
 // Usage: rvegen_schema_cli_test <rvegen executable> <examples directory>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -22,14 +30,20 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <random>
 #include <set>
 #include <string>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 
 #include "rvegen/distributions/bingham_distribution.h"
 #include "rvegen/distributions/constant_distribution.h"
@@ -62,19 +76,33 @@ void fail(std::string const& what) {
 #define RVEGEN_PCLOSE pclose
 #endif
 
+// Files the test writes live in its working directory (each build tree has
+// its own) and are removed when the test ends.
+struct scratch_files {
+  std::filesystem::path const stl{"schema_cli_test.stl"};
+  std::filesystem::path const err{"schema_cli_test.err"};
+  ~scratch_files() {
+    std::error_code ignored;
+    std::filesystem::remove(stl, ignored);
+    std::filesystem::remove(err, ignored);
+  }
+};
+scratch_files const scratch;
+
 struct run_result {
   int exit_code = -1;
   std::string out;
+  std::string err;
 };
 
-// Standard output of the command and its exit status; standard error is
-// discarded.
+std::string slurp(std::filesystem::path const& path) {
+  std::ifstream in{path};
+  return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
+// Standard output, standard error and exit status of the command.
 run_result run_cli(std::string const& command) {
-#ifdef _WIN32
-  std::string const full = command + " 2>NUL";
-#else
-  std::string const full = command + " 2>/dev/null";
-#endif
+  std::string const full = command + " 2>\"" + scratch.err.string() + "\"";
   run_result r;
   FILE* pipe = RVEGEN_POPEN(full.c_str(), "r");
   if (!pipe) return r;
@@ -87,7 +115,18 @@ run_result run_cli(std::string const& command) {
 #else
   r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif
+  r.err = slurp(scratch.err);
   return r;
+}
+
+// A failed check of a command, with what it wrote to standard error.
+void fail(std::string const& what, run_result const& r) {
+  fail(what + " (exit " + std::to_string(r.exit_code) + ", standard error: " +
+       (r.err.empty() ? std::string{"empty"} : r.err) + ")");
+}
+
+int line_count(std::string const& text) {
+  return static_cast<int>(std::count(text.begin(), text.end(), '\n'));
 }
 
 // The documented kinds of "type" (README, "Parameter schema as JSON").
@@ -177,9 +216,7 @@ json sample_value(std::string const& key, json const& field) {
   if (t == "string" || t == "string_or_object") {
     if (key.size() > 5 && key.ends_with("_dist"))
       return key == "direction_dist" ? "dir" : "d";
-    if (key == "output_path")
-      return (std::filesystem::temp_directory_path() /
-              "rvegen_schema_cli_test.out").string();
+    if (key == "output_path") return "schema_cli_test.out";
     return "x";
   }
   return json::array({1.0, 1.0, 1.0});   // list[...]
@@ -187,8 +224,7 @@ json sample_value(std::string const& key, json const& field) {
 
 // Writes a small closed tetrahedron as an ASCII STL.
 std::filesystem::path write_tetrahedron_stl() {
-  auto const path =
-      std::filesystem::temp_directory_path() / "rvegen_schema_cli_test.stl";
+  auto const& path = scratch.stl;
   std::ofstream out{path};
   auto facet = [&](char const* a, char const* b, char const* c) {
     out << "facet normal 0 0 1\nouter loop\nvertex " << a << "\nvertex " << b
@@ -229,14 +265,15 @@ template <typename... Ts>
 json read_integer_as(rvegen::parameter_handler_t const& handler,
                      std::string const& key) {
   json out;
-  bool const found = ((void)[&]() {
+  auto const take = [&]<typename T>() {
     try {
-      out = handler.template get<Ts>(key);
+      out = handler.template get<T>(key);
       return true;
     } catch (std::exception const&) {
       return false;
     }
-  }() || ...);
+  };
+  bool const found = (take.template operator()<Ts>() || ...);
   if (!found) fail("no integral reader for '" + key + "'");
   return out;
 }
@@ -300,10 +337,21 @@ void check_section(std::string const& section, json const& schema,
       continue;
     }
     json const& params = types.at(type);
+    json spec;
+    json taken;
     try {
-      json const spec = required_spec(type, params);
-      json const taken = reader_defaults(reg, spec, params, extra...);
+      spec = required_spec(type, params);
+      taken = reader_defaults(reg, spec, params, extra...);
+    } catch (std::exception const& e) {
+      fail(where + ": reader rejects its required-only spec: " + e.what());
+      continue;
+    }
+    try {
       for (auto const& [key, value] : taken.items()) {
+        if (!params.at(key).contains("default")) {
+          fail(where + ": '" + key + "' has_default without a \"default\"");
+          continue;
+        }
         json const& printed = params.at(key).at("default");
         bool const same = value.is_number() && printed.is_number()
                               ? std::abs(value.get<double>() - printed.get<double>()) <=
@@ -327,7 +375,7 @@ void check_section(std::string const& section, json const& schema,
         if (!rejected) fail(where + ": accepted without required '" + key + "'");
       }
     } catch (std::exception const& e) {
-      fail(where + ": reader rejects its required-only spec: " + e.what());
+      fail(where + ": " + e.what());
     }
   }
   json bogus{{"type", "no_such_type_xyz"}};
@@ -352,8 +400,11 @@ bool kind_matches(std::string const& t, json const& v) {
 }
 
 // One block of an example config against the schema of its type.
+int blocks_checked = 0;
+
 void check_block(std::string const& where, std::string const& section,
                  json const& block, json const& schema) {
+  ++blocks_checked;
   if (!block.is_object() || !block.contains("type")) {
     fail(where + ": no \"type\"");
     return;
@@ -513,13 +564,32 @@ void check_declared_defaults(json const& schema) {
     fail("mesh_inclusion_input: orientation defaults to something else than none");
 }
 
-int check_examples(std::filesystem::path const& dir, json const& schema) {
-  int files = 0;
-  for (auto const& entry : std::filesystem::directory_iterator(dir)) {
-    if (entry.path().extension() != ".json") continue;
-    std::ifstream in{entry.path()};
+// Mesh data the example configs refer to.
+bool is_example_data(std::filesystem::path const& path) {
+  auto const ext = path.extension().string();
+  return ext == ".stl" || ext == ".ply" || ext == ".md";
+}
+
+// Checks every config under `dir`; returns how many it checked and how many
+// files the directory holds that are configs.
+std::pair<int, int> check_examples(std::filesystem::path const& dir,
+                                   json const& schema) {
+  int files = 0, listed = 0;
+  std::vector<std::filesystem::path> configs;
+  for (auto const& entry : std::filesystem::recursive_directory_iterator(dir)) {
+    if (!entry.is_regular_file()) continue;
+    if (entry.path().extension() == ".json") {
+      ++listed;
+      configs.push_back(entry.path());
+    } else if (!is_example_data(entry.path())) {
+      fail(entry.path().string() + ": neither a config nor known data");
+    }
+  }
+  for (auto const& path : configs) {
+    int const before = blocks_checked;
+    std::ifstream in{path};
     json cfg = json::parse(in);
-    std::string const name = entry.path().filename().string();
+    std::string const name = path.filename().string();
     ++files;
     for (char const* section : {"distributions", "direction_distributions"})
       if (cfg.contains(section))
@@ -534,8 +604,9 @@ int check_examples(std::filesystem::path const& dir, json const& schema) {
     if (cfg.contains("postprocess"))
       for (auto const& block : cfg["postprocess"])
         check_block(name + " postprocess", "postprocess", block, schema);
+    if (blocks_checked == before) fail(name + ": no block was checked");
   }
-  return files;
+  return {files, listed};
 }
 
 } // namespace
@@ -548,7 +619,7 @@ int main(int argc, char** argv) {
   std::string const cli = "\"" + std::string{argv[1]} + "\"";
 
   auto const all = run_cli(cli + " --schema");
-  if (all.exit_code != 0) fail("--schema exits with " + std::to_string(all.exit_code));
+  if (all.exit_code != 0) fail("--schema does not exit 0", all);
   json schema;
   try {
     schema = json::parse(all.out);
@@ -582,7 +653,11 @@ int main(int argc, char** argv) {
                 rvegen::termination_registry_t<>::instance(), box);
   check_section("postprocess", schema,
                 rvegen::post_process_registry_t<>::instance());
-  check_declared_defaults(schema);
+  try {
+    check_declared_defaults(schema);
+  } catch (std::exception const& e) {
+    fail(std::string{"declared defaults: "} + e.what());
+  }
   if (schema.size() != 6) fail("expected six sections");
 
   // One type, and an unknown one.
@@ -590,17 +665,46 @@ int main(int argc, char** argv) {
   json expected = json::object();
   expected["shapes"]["circle_input"] = schema["shapes"]["circle_input"];
   if (one.exit_code != 0 || json::parse(one.out, nullptr, false) != expected)
-    fail("--schema circle_input");
-  auto const unknown = run_cli(cli + " --schema no_such_type_xyz");
-  if (unknown.exit_code != 64 || !unknown.out.empty())
-    fail("--schema of an unknown type must exit 64 and print nothing");
+    fail("--schema circle_input", one);
+  auto const joined = run_cli(cli + " --schema=circle_input");
+  if (joined.exit_code != 0 || json::parse(joined.out, nullptr, false) != expected)
+    fail("--schema=circle_input", joined);
+
+  // --schema and --list-types stand alone, and say so on one line of
+  // standard error with nothing on standard output.
+  for (char const* args :
+       {"--schema no_such_type_xyz", "--schema=no_such_type_xyz",
+        "--schema=", "--schema circle_input sphere_input --bogus",
+        "--schema circle_input --quiet", "--schema --bogus", "--schema -h",
+        "--schema --schema", "--schema=circle_input extra",
+        "cfg.json --schema", "--check cfg.json --schema",
+        "--schema circle_input cfg.json", "--list-types --schema",
+        "--list-types extra", "cfg.json --list-types", "--list-types --check",
+        "--list-types --help", "--help --schema"}) {
+    auto const r = run_cli(cli + " " + args);
+    if (r.exit_code != 64 || !r.out.empty() || line_count(r.err) != 1)
+      fail(std::string{"'"} + args +
+               "' must exit 64, print one line on standard error and nothing "
+               "on standard output",
+           r);
+  }
+  auto const types = run_cli(cli + " --list-types");
+  if (types.exit_code != 0 || types.out.find("`circle_input`") == std::string::npos ||
+      !types.err.empty())
+    fail("--list-types", types);
 
   auto const help = run_cli(cli + " --help");
-  if (help.exit_code != 0 || help.out.find("--schema") == std::string::npos)
-    fail("--help does not mention --schema");
+  if (help.exit_code != 0 || help.out.find("--schema") == std::string::npos ||
+      help.out.find("-h") == std::string::npos)
+    fail("--help does not mention --schema and -h", help);
+  auto const usage = run_cli(cli);
+  if (usage.exit_code != 64 || usage.err.find("-h | --help") == std::string::npos)
+    fail("the usage text does not list -h", usage);
 
-  int const files = check_examples(argv[2], schema);
-  if (files < 20) fail("only " + std::to_string(files) + " example files found");
+  auto const [files, listed] = check_examples(argv[2], schema);
+  if (files == 0 || files != listed)
+    fail(std::to_string(files) + " example configs checked, " +
+         std::to_string(listed) + " listed");
 
   if (failures != 0) {
     std::cerr << "schema_cli_test: " << failures << " failure(s)\n";
