@@ -46,6 +46,7 @@
 #include "rvegen/version.h"
 #include "rvegen/postprocess/voxel_fractions.h"
 #include "rvegen/postprocess/voxel_grid.h"
+#include "rvegen/schema/registry_schema.h"
 #include "rvegen/schema/schema_to_json.h"
 #include "rvegen/generators/voronoi_generator_2d.h"
 #include "rvegen/generators/voronoi_generator_3d.h"
@@ -789,6 +790,9 @@ PYBIND11_MODULE(_core, m) {
   bind_registry<rvegen::termination_registry_t<>>(m, "terminations");
   bind_registry<rvegen::post_process_registry_t<>>(m, "post_processes");
   m.attr("shapes") = m.attr("inputs");   // "shapes" config section == shape inputs
+  m.def("schema", [] { return json_to_py(rvegen::registry_schema()); },
+        "Parameter schema of every registered type, as printed by "
+        "`rvegen --schema`: {section: {type: {field: {...}}}}.");
 
   // ---- Pipeline ----------------------------------------------------------
   py::class_<run_result>(m, "RunResult",

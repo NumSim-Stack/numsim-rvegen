@@ -172,6 +172,38 @@ CTest check fails if this list drifts from the registries):
 - **post-processes (`postprocess`)**: `geometry_summary`, `gmsh_geo`, `grain_orientations`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
 <!-- END list-types -->
 
+### Parameter schema as JSON
+
+`rvegen --schema` prints, as JSON on standard output, the parameters of every
+registered type, so a tool that builds configs (a form, a validator) needs
+neither the library nor the Python module. `rvegen --schema circle_input`
+prints one type. The document is generated from the `parameters()`
+declarations the config reader runs on; a CTest check compares it with the
+registries and the reader.
+
+```json
+{
+  "generator": {
+    "only_inside": {
+      "max_attempts": { "type": "size_t", "required": true, "has_default": false,
+                        "description": "maximum placement attempts before giving up",
+                        "min": 1 },
+      "min_gap":      { "type": "double", "required": false, "has_default": true,
+                        "default": 0.0, "min": 0.0, "description": "..." }
+    }
+  }
+}
+```
+
+The top level has one object per config section (`distributions`,
+`direction_distributions`, `shapes`, `generator`, `termination`,
+`postprocess`), each mapping a `"type"` name to its parameters. A parameter
+has a `type` (`double`, `int`, `size_t`, `bool`, `string`, `list[double]`, ...),
+`required`, and where declared `default`, `unit`, `description` and a
+`min`/`max` range. The keys outside these sections (`domain_box`, `seed`,
+`phases`, ...) are not part of it. In Python, `rvegen.schema()` returns the whole
+document and `rvegen.<section>.schema(name)` the entry of one type.
+
 Common parameters (each type's full schema, with ranges and descriptions, is
 declared by its static `parameters()` method):
 

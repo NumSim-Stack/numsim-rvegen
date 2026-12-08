@@ -4,6 +4,7 @@
 //   rvegen [options] <config.json>
 //   rvegen --check <config.json>
 //   rvegen --list-types
+//   rvegen --schema [type]
 //
 // Relative input paths in the config (mesh_path, ...) are resolved against
 // the directory of the config file, relative output paths against the
@@ -42,6 +43,7 @@
 #include "rvegen/io/stream_position.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/registry/registry_types.h"
+#include "rvegen/schema/registry_schema.h"
 
 namespace {
 
@@ -50,11 +52,11 @@ constexpr int exit_usage  = 64;  // EX_USAGE
 constexpr int exit_input  = 66;  // EX_NOINPUT
 constexpr int exit_config = 78;  // EX_CONFIG
 
-void print_usage(char const* argv0) {
-  std::cerr
-      << "usage: " << argv0 << " [options] <config.json>\n"
+void print_usage(char const* argv0, std::ostream& out = std::cerr) {
+  out << "usage: " << argv0 << " [options] <config.json>\n"
       << "       " << argv0 << " --check <config.json>\n"
       << "       " << argv0 << " --list-types\n"
+      << "       " << argv0 << " --schema [type]\n"
       << "       " << argv0 << " ensemble <config.json> --seeds N --sizes A,B,...\n"
       << "                [--first-seed K] [--grid G] [--no-gaps] [--output FILE]\n\n"
       << "  ensemble      Generate the config N times at every box size (the box\n"
@@ -99,6 +101,13 @@ void print_usage(char const* argv0) {
       << "                Off by default so scripted output stays stable.\n\n"
       << "  --list-types  Print every registered JSON \"type\" per registry as\n"
       << "                Markdown (README.md embeds this) and exit.\n\n"
+      << "  --schema [type]\n"
+      << "                Print the parameter schema of every registered type\n"
+      << "                (or only of the one named) as JSON and exit: per\n"
+      << "                section and type the parameters with type, required,\n"
+      << "                default, unit, description and range. It is generated\n"
+      << "                from the declarations the config reader uses.\n\n"
+      << "  --help        Print this text to standard output and exit.\n\n"
       << "  --            End of options: the next argument is the config\n"
       << "                file even if its name starts with \"--\".\n";
 }
@@ -129,6 +138,18 @@ int list_types() {
                  rvegen::termination_registry_t<>::instance());
   print_registry("post-processes (`postprocess`)",
                  rvegen::post_process_registry_t<>::instance());
+  return EXIT_SUCCESS;
+}
+
+int print_schema(std::optional<std::string> const& type) {
+  auto const schema = type ? rvegen::registry_schema(*type)
+                           : rvegen::registry_schema();
+  if (schema.empty()) {
+    std::cerr << "rvegen: unknown type '" << *type
+              << "' (see --list-types)\n";
+    return exit_usage;
+  }
+  std::cout << schema.dump(2) << '\n';
   return EXIT_SUCCESS;
 }
 
@@ -336,6 +357,17 @@ int run(int argc, char** argv) {
       continue;
     }
     if (arg == "--list-types") return list_types();
+    if (arg == "--help" || arg == "-h") {
+      print_usage(argv[0], std::cout);
+      return EXIT_SUCCESS;
+    }
+    if (arg == "--schema") {
+      // The optional type name is the next argument, unless that is an option.
+      std::optional<std::string> type;
+      if (i + 1 < argc && !std::string_view{argv[i + 1]}.starts_with("--"))
+        type = argv[i + 1];
+      return print_schema(type);
+    }
     if (arg == "--progress") {
       show_progress = true;
     } else if (arg == "--check") {

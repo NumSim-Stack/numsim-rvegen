@@ -11,7 +11,8 @@
 //
 // "min"/"max" appear when a range hint is attached, "unit" /
 // "description" when those hints are, "has_default" is true for fields
-// carrying numsim_core::set_default (an absent key then is not an error).
+// carrying numsim_core::set_default (an absent key then is not an error),
+// and "default" then holds that value.
 
 #include <any>
 #include <cstddef>
@@ -50,9 +51,14 @@ inline bool describe_if(schema_base_t const& base, char const* type_name,
     if (dynamic_cast<numsim_core::is_required<T, std::string,
                                               parameter_handler_t> const*>(c))
       out["required"] = true;
-    if (dynamic_cast<numsim_core::set_default<T, std::string,
-                                              parameter_handler_t> const*>(c))
+    if (auto const* d = dynamic_cast<numsim_core::set_default<
+            T, std::string, parameter_handler_t> const*>(c)) {
       out["has_default"] = true;
+      // The check writes its value into an empty handler; read it back.
+      parameter_handler_t handler;
+      d->check(handler);
+      out["default"] = handler.template get<T>(p->name());
+    }
     if (auto const* d = dynamic_cast<numsim_core::description_hint_base const*>(c))
       out["description"] = std::string{d->description_text()};
     if (auto const* u = dynamic_cast<numsim_core::units_hint_base const*>(c))

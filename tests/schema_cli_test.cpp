@@ -1,0 +1,388 @@
+// `rvegen --schema`: the printed parameter schema against the registries and
+// the config reader.
+//
+//   * the command exits 0 and prints one JSON document and nothing else;
+//   * every registered type of every registry appears, and nothing else;
+//   * for every type, a spec made of its required parameters only is read by
+//     the real reader (parameter_visitor_nlohmann + build_from_json), the
+//     value every defaulted parameter takes equals the schema's "default",
+//     and dropping any required parameter is rejected;
+//   * unknown types are rejected;
+//   * every block of every file in the examples directory conforms to the
+//     schema: known type, known keys, required keys present, value kinds
+//     and ranges.
+//
+// Usage: rvegen_schema_cli_test <rvegen executable> <examples directory>
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <random>
+#include <string>
+#include <utility>
+
+#include <nlohmann/json.hpp>
+
+#include "rvegen/distributions/bingham_distribution.h"
+#include "rvegen/distributions/constant_distribution.h"
+#include "rvegen/distributions/direction_distribution_base.h"
+#include "rvegen/inputs/polyline_tube_oriented_registered.h"
+#include "rvegen/json/parameter_visitor_nlohmann.h"
+#include "rvegen/pipeline.h"
+#include "rvegen/registry/build.h"
+#include "rvegen/registry/registry_types.h"
+#include "rvegen/schema/registry_schema.h"
+
+namespace {
+
+using json = nlohmann::json;
+
+int failures = 0;
+
+void fail(std::string const& what) {
+  std::cerr << "FAIL " << what << '\n';
+  ++failures;
+}
+
+#ifdef _WIN32
+#define RVEGEN_POPEN _popen
+#define RVEGEN_PCLOSE _pclose
+#else
+#define RVEGEN_POPEN popen
+#define RVEGEN_PCLOSE pclose
+#endif
+
+struct run_result {
+  int exit_code = -1;
+  std::string out;
+};
+
+// Standard output of the command and its exit status; standard error is
+// discarded.
+run_result run_cli(std::string const& command) {
+#ifdef _WIN32
+  std::string const full = command + " 2>NUL";
+#else
+  std::string const full = command + " 2>/dev/null";
+#endif
+  run_result r;
+  FILE* pipe = RVEGEN_POPEN(full.c_str(), "r");
+  if (!pipe) return r;
+  std::array<char, 4096> buf{};
+  while (std::size_t n = std::fread(buf.data(), 1, buf.size(), pipe))
+    r.out.append(buf.data(), n);
+  int const status = RVEGEN_PCLOSE(pipe);
+#ifdef _WIN32
+  r.exit_code = status;
+#else
+  r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+  return r;
+}
+
+bool is_integer_kind(std::string const& t) {
+  return t == "int" || t == "int64" || t == "size_t" || t == "uint32" ||
+         t == "uint64";
+}
+
+// A value of the field's declared kind inside its range.
+json sample_value(std::string const& key, json const& field) {
+  std::string const t = field.at("type");
+  bool const ranged = field.contains("min") && field.contains("max");
+  if (t == "double" || t == "float" || is_integer_kind(t)) {
+    double const lo = ranged ? field["min"].get<double>() : 0.0;
+    double const hi = ranged ? field["max"].get<double>() : 0.0;
+    double v = 0.5;
+    if (ranged) v = hi >= 1e18 ? lo + 1.0 : lo + (hi - lo) / 2.0;
+    if (is_integer_kind(t)) v = ranged ? std::floor(v) : 4.0;
+    return is_integer_kind(t) ? json(static_cast<long long>(v)) : json(v);
+  }
+  if (t == "bool") return true;
+  if (t == "string") {
+    if (key.size() > 5 && key.ends_with("_dist"))
+      return key == "direction_dist" ? "dir" : "d";
+    if (key == "output_path")
+      return (std::filesystem::temp_directory_path() /
+              "rvegen_schema_cli_test.out").string();
+    return "x";
+  }
+  return json::array({1.0, 1.0, 1.0});   // list[...]
+}
+
+// Writes a small closed tetrahedron as an ASCII STL.
+std::filesystem::path write_tetrahedron_stl() {
+  auto const path =
+      std::filesystem::temp_directory_path() / "rvegen_schema_cli_test.stl";
+  std::ofstream out{path};
+  auto facet = [&](char const* a, char const* b, char const* c) {
+    out << "facet normal 0 0 1\nouter loop\nvertex " << a << "\nvertex " << b
+        << "\nvertex " << c << "\nendloop\nendfacet\n";
+  };
+  out << "solid tetra\n";
+  facet("0 0 0", "0 1 0", "1 0 0");
+  facet("0 0 0", "1 0 0", "0 0 1");
+  facet("0 0 0", "0 0 1", "0 1 0");
+  facet("1 0 0", "0 1 0", "0 0 1");
+  out << "endsolid tetra\n";
+  return path;
+}
+
+// Values that a range cannot express or that name a file.
+void adjust(json& spec, std::string const& type) {
+  if (type == "bingham_a2") {   // trace 1
+    spec["a11"] = 0.5; spec["a22"] = 0.25; spec["a33"] = 0.25;
+    spec["a12"] = 0.0; spec["a13"] = 0.0; spec["a23"] = 0.0;
+  } else if (type == "von_mises_a2") {   // trace 1, a12^2 <= a11 a22
+    spec["a11"] = 0.7; spec["a22"] = 0.3; spec["a12"] = 0.2;
+  } else if (type == "mesh_inclusion_input") {
+    spec["mesh_path"] = write_tetrahedron_stl().string();
+  }
+}
+
+json required_spec(std::string const& type, json const& params) {
+  json spec{{"type", type}};
+  for (auto const& [key, field] : params.items())
+    if (field.at("required").get<bool>()) spec[key] = sample_value(key, field);
+  adjust(spec, type);
+  return spec;
+}
+
+// What the reader makes of `spec`: runs the schema through the JSON visitor
+// and constructs the object.
+template <typename Registry, typename... Args>
+json reader_defaults(Registry& reg, json const& spec, json const& params,
+                     Args&... extra) {
+  auto const schema = reg.schema(spec.at("type").get<std::string>());
+  rvegen::parameter_handler_t handler;
+  rvegen::parameter_visitor_nlohmann visitor{spec};
+  schema.accept(visitor, handler, nullptr);
+  json taken = json::object();
+  for (auto const& [key, field] : params.items()) {
+    if (!field.at("has_default").get<bool>()) continue;
+    if (!handler.contains(key)) {
+      fail("default of '" + key + "' not applied by the reader");
+      continue;
+    }
+    std::string const t = field.at("type");
+    json v;
+    if (t == "double") v = handler.template get<double>(key);
+    else if (t == "float") v = handler.template get<float>(key);
+    else if (t == "bool") v = handler.template get<bool>(key);
+    else if (t == "string") v = handler.template get<std::string>(key);
+    else if (t == "int") v = handler.template get<int>(key);
+    else if (t == "size_t") v = handler.template get<std::size_t>(key);
+    else if (t == "uint32") v = handler.template get<std::uint32_t>(key);
+    else if (t == "uint64") v = handler.template get<std::uint64_t>(key);
+    else if (t == "list[double]") v = handler.template get<std::vector<double>>(key);
+    else if (t == "list[int]") v = handler.template get<std::vector<int>>(key);
+    else if (t == "list[string]") v = handler.template get<std::vector<std::string>>(key);
+    else { fail("no reader for kind '" + t + "' of '" + key + "'"); continue; }
+    taken[key] = v;
+  }
+  (void)rvegen::build_from_json(reg, spec, extra...);
+  return taken;
+}
+
+template <typename Registry, typename... Args>
+void check_section(std::string const& section, json const& schema,
+                   Registry& reg, Args&... extra) {
+  auto const names = reg.registered_types();
+  if (!schema.contains(section)) {
+    fail("section '" + section + "' missing");
+    return;
+  }
+  auto const& types = schema.at(section);
+  if (types.size() != names.size())
+    fail(section + ": " + std::to_string(types.size()) + " types printed, " +
+         std::to_string(names.size()) + " registered");
+  for (auto const& type : names) {
+    std::string const where = section + "/" + type;
+    if (!types.contains(type)) {
+      fail(where + " missing from the schema");
+      continue;
+    }
+    json const& params = types.at(type);
+    try {
+      json const spec = required_spec(type, params);
+      json const taken = reader_defaults(reg, spec, params, extra...);
+      for (auto const& [key, value] : taken.items()) {
+        json const& printed = params.at(key).at("default");
+        bool const same = value.is_number() && printed.is_number()
+                              ? std::abs(value.get<double>() - printed.get<double>()) <=
+                                    1e-6 * std::max(1.0, std::abs(printed.get<double>()))
+                              : value == printed;
+        if (!same)
+          fail(where + ": default of '" + key + "' is " + value.dump() +
+               " for the reader, " + printed.dump() + " in the schema");
+      }
+      for (auto const& [key, field] : params.items()) {
+        if (!field.at("required").get<bool>()) continue;
+        json cut = spec;
+        if (!cut.contains(key)) continue;
+        cut.erase(key);
+        bool rejected = false;
+        try {
+          (void)rvegen::build_from_json(reg, cut, extra...);
+        } catch (std::exception const&) {
+          rejected = true;
+        }
+        if (!rejected) fail(where + ": accepted without required '" + key + "'");
+      }
+    } catch (std::exception const& e) {
+      fail(where + ": reader rejects its required-only spec: " + e.what());
+    }
+  }
+  json bogus{{"type", "no_such_type_xyz"}};
+  bool rejected = false;
+  try {
+    (void)rvegen::build_from_json(reg, bogus, extra...);
+  } catch (std::exception const&) {
+    rejected = true;
+  }
+  if (!rejected) fail(section + ": an unknown type was accepted");
+}
+
+bool kind_matches(std::string const& t, json const& v) {
+  if (t == "double" || t == "float") return v.is_number();
+  if (is_integer_kind(t))
+    return v.is_number() && std::floor(v.get<double>()) == v.get<double>();
+  if (t == "bool") return v.is_boolean();
+  if (t == "string") return v.is_string();
+  if (t.starts_with("list[")) return v.is_array();
+  return false;
+}
+
+// One block of an example config against the schema of its type.
+void check_block(std::string const& where, std::string const& section,
+                 json const& block, json const& schema) {
+  if (!block.is_object() || !block.contains("type")) {
+    fail(where + ": no \"type\"");
+    return;
+  }
+  std::string const type = block["type"];
+  auto const& types = schema.at(section);
+  if (!types.contains(type)) {
+    fail(where + ": type '" + type + "' not in the schema");
+    return;
+  }
+  json const& params = types[type];
+  for (auto const& [key, value] : block.items()) {
+    if (key == "type" || key.starts_with("_")) continue;
+    if (!params.contains(key)) {
+      fail(where + ": key '" + key + "' not in the schema of " + type);
+      continue;
+    }
+    json const& field = params[key];
+    if (!kind_matches(field["type"], value)) {
+      // "metadata" is written as an object and stored as its text.
+      if (!(key == "metadata" && value.is_object()))
+        fail(where + ": '" + key + "' is not of kind " + field["type"].dump());
+    } else if (value.is_number() && field.contains("min") &&
+               (value.get<double>() < field["min"].get<double>() ||
+                value.get<double>() > field["max"].get<double>())) {
+      fail(where + ": '" + key + "' outside [" + field["min"].dump() + ", " +
+           field["max"].dump() + "]");
+    }
+  }
+  for (auto const& [key, field] : params.items())
+    if (field["required"].get<bool>() && !block.contains(key))
+      fail(where + ": required '" + key + "' missing");
+}
+
+int check_examples(std::filesystem::path const& dir, json const& schema) {
+  int files = 0;
+  for (auto const& entry : std::filesystem::directory_iterator(dir)) {
+    if (entry.path().extension() != ".json") continue;
+    std::ifstream in{entry.path()};
+    json cfg = json::parse(in);
+    std::string const name = entry.path().filename().string();
+    ++files;
+    for (char const* section : {"distributions", "direction_distributions"})
+      if (cfg.contains(section))
+        for (auto const& [label, block] : cfg[section].items())
+          check_block(name + " " + section + "/" + label, section, block, schema);
+    if (cfg.contains("shapes"))
+      for (auto const& block : cfg["shapes"])
+        check_block(name + " shapes", "shapes", block, schema);
+    for (char const* section : {"generator", "termination"})
+      if (cfg.contains(section))
+        check_block(name + " " + section, section, cfg[section], schema);
+    if (cfg.contains("postprocess"))
+      for (auto const& block : cfg["postprocess"])
+        check_block(name + " postprocess", "postprocess", block, schema);
+  }
+  return files;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 3) {
+    std::cerr << "usage: " << argv[0] << " <rvegen executable> <examples dir>\n";
+    return EXIT_FAILURE;
+  }
+  std::string const cli = "\"" + std::string{argv[1]} + "\"";
+
+  auto const all = run_cli(cli + " --schema");
+  if (all.exit_code != 0) fail("--schema exits with " + std::to_string(all.exit_code));
+  json schema;
+  try {
+    schema = json::parse(all.out);
+  } catch (std::exception const& e) {
+    fail(std::string{"--schema output is not one JSON document: "} + e.what());
+    return EXIT_FAILURE;
+  }
+  if (schema != rvegen::registry_schema())
+    fail("--schema differs from rvegen::registry_schema()");
+
+  rvegen::register_all_types();
+  std::mt19937 engine{42};
+  std::array<double, 3> const box{1.0, 1.0, 1.0};
+  rvegen::distribution_map_t<double> dists;
+  dists["d"] = std::make_shared<
+      rvegen::constant_distribution<double, std::mt19937>>(0.5, engine);
+  dists["dir"] = std::make_shared<rvegen::direction_distribution_holder<double>>(
+      std::shared_ptr<rvegen::direction_distribution_base<double>>{
+          std::make_shared<rvegen::bingham_distribution<double, std::mt19937>>(
+              std::array<double, 3>{0.0, 0.0, 1.0}, 2.0, engine)});
+  check_section("distributions", schema,
+                rvegen::distribution_registry_t<>::instance(), engine);
+  check_section("direction_distributions", schema,
+                rvegen::direction_distribution_registry_t<>::instance(), engine);
+  check_section("shapes", schema, rvegen::input_registry_t<>::instance(), dists);
+  check_section("generator", schema, rvegen::generator_registry_t<>::instance());
+  check_section("termination", schema,
+                rvegen::termination_registry_t<>::instance(), box);
+  check_section("postprocess", schema,
+                rvegen::post_process_registry_t<>::instance());
+  if (schema.size() != 6) fail("expected six sections");
+
+  // One type, and an unknown one.
+  auto const one = run_cli(cli + " --schema circle_input");
+  json expected = json::object();
+  expected["shapes"]["circle_input"] = schema["shapes"]["circle_input"];
+  if (one.exit_code != 0 || json::parse(one.out, nullptr, false) != expected)
+    fail("--schema circle_input");
+  auto const unknown = run_cli(cli + " --schema no_such_type_xyz");
+  if (unknown.exit_code != 64 || !unknown.out.empty())
+    fail("--schema of an unknown type must exit 64 and print nothing");
+
+  auto const help = run_cli(cli + " --help");
+  if (help.exit_code != 0 || help.out.find("--schema") == std::string::npos)
+    fail("--help does not mention --schema");
+
+  int const files = check_examples(argv[2], schema);
+  if (files < 20) fail("only " + std::to_string(files) + " example files found");
+
+  if (failures != 0) {
+    std::cerr << "schema_cli_test: " << failures << " failure(s)\n";
+    return EXIT_FAILURE;
+  }
+  std::cout << "schema_cli_test: PASS (" << files << " example files)\n";
+  return EXIT_SUCCESS;
+}

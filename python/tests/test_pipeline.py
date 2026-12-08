@@ -70,6 +70,14 @@ def test_schema_fields():
     assert w["n_segments_per_yarn"]["required"] is False
 
 
+def test_schema_of_every_type():
+    s = rvegen.schema()
+    assert set(s) == {"distributions", "direction_distributions", "shapes",
+                      "generator", "termination", "postprocess"}
+    assert s["generator"]["weave"] == rvegen.generators.schema("weave")
+    assert set(s["shapes"]) == set(rvegen.shapes.keys())
+
+
 def test_schema_unknown_type():
     with pytest.raises(KeyError):
         rvegen.generators.schema("no_such_generator")

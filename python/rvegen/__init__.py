@@ -15,7 +15,8 @@ Python surface:
 * registry introspection: ``rvegen.distributions``,
   ``direction_distributions``, ``inputs`` (alias ``shapes``), ``generators``,
   ``terminations``, ``post_processes``, each with ``keys()`` and
-  ``schema(name)``.
+  ``schema(name)``; ``schema()`` returns the schema of every type as
+  ``rvegen --schema`` prints it.
 """
 
 import os as _os
@@ -52,6 +53,7 @@ from ._core import (
     inputs,
     post_processes,
     run,
+    schema,
     shapes,
     terminations,
     voxel_fractions,
