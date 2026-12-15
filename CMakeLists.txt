@@ -86,17 +86,6 @@ if(NOT nlohmann_json_FOUND)
   FetchContent_MakeAvailable(nlohmann_json)
 endif()
 
-find_package(CLI11 2.4 QUIET)
-if(NOT CLI11_FOUND)
-  message(STATUS "CLI11 not found, fetching with FetchContent...")
-  FetchContent_Declare(
-    CLI11
-    GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
-    GIT_TAG v2.4.2
-  )
-  FetchContent_MakeAvailable(CLI11)
-endif()
-
 # ---------------------------------------------------------------------------
 # rvegen library (header-only).
 #
@@ -372,6 +361,33 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# rvegen CLI.
+#
+# Production executable: argv -> JSON config -> registries -> pipeline -> file.
+# CLI11 is looked up (and fetched) only when the CLI is built; the tests that
+# run the executable are skipped without it.
+# ---------------------------------------------------------------------------
+option(RVEGEN_BUILD_CLI "Build the rvegen command line app (needs CLI11)" ON)
+if(RVEGEN_BUILD_CLI)
+  find_package(CLI11 2.4 QUIET)
+  if(NOT CLI11_FOUND)
+    message(STATUS "CLI11 not found, fetching with FetchContent...")
+    FetchContent_Declare(
+      CLI11
+      GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
+      GIT_TAG 6c7b07a878ad834957b98d0f9ce1dbe0cb204fc9  # v2.4.2
+    )
+    FetchContent_MakeAvailable(CLI11)
+  endif()
+  add_executable(rvegen apps/rvegen_cli.cpp)
+  target_link_libraries(rvegen PRIVATE
+      ${RVEGEN_LINK}
+      nlohmann_json::nlohmann_json
+      CLI11::CLI11
+  )
+endif()
+
+# ---------------------------------------------------------------------------
 # Tests. Gated on BUILD_TESTING (CTest convention) so consumers that pull
 # rvegen via add_subdirectory (e.g. Tessera) can disable rvegen's tests
 # from registering into the parent CTest database with `set(BUILD_TESTING
@@ -477,9 +493,11 @@ target_link_libraries(rvegen_phases_test PRIVATE
     ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
 )
-add_test(NAME phases_test COMMAND rvegen_phases_test
-    $<TARGET_FILE:rvegen>
-    ${CMAKE_CURRENT_SOURCE_DIR}/examples/phases_voxel.json)
+if(TARGET rvegen)
+  add_test(NAME phases_test COMMAND rvegen_phases_test
+      $<TARGET_FILE:rvegen>
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/phases_voxel.json)
+endif()
 
 add_executable(rvegen_pipeline_test tests/pipeline_test.cpp)
 target_link_libraries(rvegen_pipeline_test PRIVATE
@@ -728,15 +746,17 @@ target_link_libraries(rvegen_schema_construct_test PRIVATE
 add_test(NAME schema_construct_test COMMAND rvegen_schema_construct_test)
 
 # `rvegen --schema` against the registries, the reader and the examples.
-add_executable(rvegen_schema_cli_test tests/schema_cli_test.cpp)
-target_link_libraries(rvegen_schema_cli_test PRIVATE
-    ${RVEGEN_LINK}
-    nlohmann_json::nlohmann_json
-)
-add_dependencies(rvegen_schema_cli_test rvegen)
-add_test(NAME schema_cli_test
-         COMMAND rvegen_schema_cli_test $<TARGET_FILE:rvegen>
-                 ${CMAKE_CURRENT_SOURCE_DIR}/examples)
+if(TARGET rvegen)
+  add_executable(rvegen_schema_cli_test tests/schema_cli_test.cpp)
+  target_link_libraries(rvegen_schema_cli_test PRIVATE
+      ${RVEGEN_LINK}
+      nlohmann_json::nlohmann_json
+  )
+  add_dependencies(rvegen_schema_cli_test rvegen)
+  add_test(NAME schema_cli_test
+           COMMAND rvegen_schema_cli_test $<TARGET_FILE:rvegen>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/examples)
+endif()
 
 add_executable(rvegen_voronoi_robustness_test tests/voronoi_robustness_test.cpp)
 target_link_libraries(rvegen_voronoi_robustness_test PRIVATE ${RVEGEN_LINK})
@@ -799,34 +819,24 @@ endif()
 
 endif() # NOT DEFINED BUILD_TESTING OR BUILD_TESTING
 
-# ---------------------------------------------------------------------------
-# rvegen CLI.
-#
-# Production executable: argv → JSON config → registries → pipeline → file.
-# ---------------------------------------------------------------------------
-add_executable(rvegen apps/rvegen_cli.cpp)
-target_link_libraries(rvegen PRIVATE
-    ${RVEGEN_LINK}
-    nlohmann_json::nlohmann_json
-    CLI11::CLI11
-)
-
 # Install rules only for a top-level build. When rvegen is pulled in with
 # add_subdirectory (e.g. by the Python wheel build, python/CMakeLists.txt),
 # its dependencies may be FetchContent'd targets that are in no export set,
 # so install(EXPORT) would fail at generate time, and the wheel must not
 # ship the CLI / headers anyway.
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+if(TARGET rvegen)
 install(TARGETS rvegen
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+endif()
 
 # `cmake --build build --target gallery` renders every config in examples/
 # into docs/gallery/ (PNGs plus a README.md index). Not part of `all`:
 # it needs Python 3 with numpy + matplotlib, and optionally Inkscape,
 # Chrome and gmsh for the SVG, three.js and .geo outputs.
 find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_Interpreter_FOUND)
+if(Python3_Interpreter_FOUND AND TARGET rvegen)
     add_custom_target(gallery
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/make_gallery.py
@@ -920,7 +930,7 @@ endif() # top-level install rules
 # its postprocess array — the CLI takes only the config path. Set
 # WORKING_DIRECTORY so those relative paths resolve into the build tree
 # rather than the source tree.
-if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
+if((NOT DEFINED BUILD_TESTING OR BUILD_TESTING) AND TARGET rvegen)
 # The wheel is built from python/ alone, so it carries copies of the licence
 # files; fail when a copy differs from the file at the repository root.
 foreach(_license_file LICENSE THIRD_PARTY_NOTICES.md)
@@ -1191,12 +1201,41 @@ add_test(NAME cli_rejects_option_as_directory
   COMMAND rvegen --output-dir --quiet
           ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
 set_tests_properties(cli_rejects_option_as_directory PROPERTIES
-  PASS_REGULAR_EXPRESSION "'--quiet' \\(--output-dir\\) is not an existing directory" LABELS "cli")
+  PASS_REGULAR_EXPRESSION "option '--output-dir' needs a directory" LABELS "cli")
 add_test(NAME cli_rejects_missing_output_dir
   COMMAND rvegen --output-dir ${CMAKE_CURRENT_BINARY_DIR}/no_such_directory
           ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
 set_tests_properties(cli_rejects_missing_output_dir PROPERTIES
   PASS_REGULAR_EXPRESSION "\\(--output-dir\\) is not an existing directory" LABELS "cli")
+
+# Usage errors of the command line: each runs rvegen with the arguments and
+# expects the message.
+set(_cfg ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
+function(rvegen_usage_test name regex)
+  add_test(NAME cli_usage_${name} COMMAND rvegen ${ARGN})
+  set_tests_properties(cli_usage_${name} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${regex}" LABELS "cli")
+endfunction()
+rvegen_usage_test(empty_output_dir "option '--output-dir' needs a directory"
+  --output-dir= ${_cfg})
+rvegen_usage_test(dash_input_dir "option '--input-dir' needs a directory"
+  --input-dir -x ${_cfg})
+rvegen_usage_test(option_before_ensemble "cannot be combined with ensemble"
+  --check ensemble ${_cfg} --seeds 1 --sizes 1)
+rvegen_usage_test(quiet_before_ensemble "cannot be combined with ensemble"
+  --quiet ensemble ${_cfg} --seeds 1 --sizes 1)
+rvegen_usage_test(config_before_ensemble "cannot be combined with ensemble"
+  ${_cfg} ensemble ${_cfg} --seeds 1 --sizes 1)
+rvegen_usage_test(flag_with_value "disallowed flag override"
+  --check=false ${_cfg})
+rvegen_usage_test(signed_first_seed "needs a whole number"
+  ensemble ${_cfg} --seeds 1 --sizes 1 --first-seed +5)
+if(UNIX)
+  add_test(NAME cli_usage_empty_schema_type
+           COMMAND sh -c "\"$1\" --schema \"\"" sh $<TARGET_FILE:rvegen>)
+  set_tests_properties(cli_usage_empty_schema_type PROPERTIES
+    PASS_REGULAR_EXPRESSION "unknown type ''" LABELS "cli")
+endif()
 
 # Output-checking CLI tests (#85): one test per config in examples/. Exit
 # status and stdout are not enough, so tests/cli_example_check.py runs the

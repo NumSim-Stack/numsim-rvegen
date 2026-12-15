@@ -89,18 +89,60 @@ int print_schema(std::optional<std::string> const& type) {
 }
 
 // What the command line says; the run functions below only read it.
+// Output settings shared by the main run and "ensemble".
+struct output_settings {
+  bool quiet = false, verbose = false, progress = false;
+};
+
 struct cli_options {
   std::string config_path;
-  bool check = false, strict = false, quiet = false, verbose = false;
-  bool progress = false, allow_unknown_keys = false;
+  bool check = false, strict = false, allow_unknown_keys = false;
+  output_settings out;
   std::string output_dir, input_dir;
 };
 
 struct ensemble_args {
   std::string config_path, output = "ensemble.csv", sizes;
   std::uint64_t seeds = 0, first_seed = 1, grid = 0;
-  bool no_gaps = false, quiet = false;
+  bool no_gaps = false;
+  output_settings out;
 };
+
+// --quiet for every command; --verbose and --progress only where the run
+// has something to say (full = true).
+void add_output_options(CLI::App& app, output_settings& out, bool full) {
+  auto* quiet = app.add_flag("--quiet", out.quiet,
+                             full ? "Print nothing on success; warnings, errors and "
+                                    "--progress still go to stderr"
+                                  : "Print nothing on success");
+  if (!full) return;
+  auto* verbose = app.add_flag("--verbose", out.verbose,
+                               "Also print which parameters took their default, "
+                               "how paths were resolved and where the seed came from");
+  quiet->excludes(verbose);
+  app.add_flag("--progress", out.progress,
+               "Print progress lines to stderr every 25 accepted shapes");
+}
+
+// A flag takes no value: "--check=false" is a usage error.
+void flags_take_no_value(CLI::App& app) {
+  for (auto* opt : app.get_options())
+    if (opt->get_expected_max() == 0) opt->disable_flag_override();
+}
+
+// Decimal digits only: no sign, no blanks, no "0x".
+std::string whole_number(std::string const& v) {
+  bool const ok = !v.empty() && std::all_of(v.begin(), v.end(), [](unsigned char c) {
+    return c >= '0' && c <= '9';
+  });
+  return ok ? std::string{} : std::string{"needs a whole number"};
+}
+
+// A directory name: not empty and not an option that was meant as a flag.
+std::string directory_name(std::string const& option, std::string const& v) {
+  return v.empty() || v.front() == '-' ? "option '" + option + "' needs a directory"
+                                       : std::string{};
+}
 
 nlohmann::json load_config(std::string const& path) {
   std::ifstream file{path};
@@ -172,7 +214,7 @@ int run_ensemble(ensemble_args const& args) {
     out.flush();
     ++done;
     if (!row.reached) ++missed;
-    if (!args.quiet && !to_stdout)
+    if (!args.out.quiet && !to_stdout)
       std::cout << "rvegen: ensemble " << done << " / " << total << ": size "
                 << row.size << ", seed " << row.seed << ", " << row.n_inclusions
                 << " inclusions, volume fraction " << row.volume_fraction << '\n';
@@ -189,7 +231,7 @@ int run_ensemble(ensemble_args const& args) {
   if (missed > 0)
     std::cerr << "rvegen: warning - " << missed << " of " << total
               << " runs did not reach their target (column \"reached\")\n";
-  if (!args.quiet && !to_stdout) std::cout << "rvegen: wrote " << args.output << '\n';
+  if (!args.out.quiet && !to_stdout) std::cout << "rvegen: wrote " << args.output << '\n';
   return EXIT_SUCCESS;
 }
 
@@ -200,10 +242,10 @@ int run_config(cli_options const& cli) {
   // distributions, inputs, generator, phases and post-processing, so the
   // Python bindings run exactly the same code.
   rvegen::pipeline_options opts;
-  if (!cli.quiet)
+  if (!cli.out.quiet)
     opts.info = [](std::string const& line) { std::cout << line << '\n'; };
   opts.warn = [](std::string const& line) { std::cerr << line << '\n'; };
-  if (cli.verbose)
+  if (cli.out.verbose)
     opts.debug = [](std::string const& line) { std::cout << line << '\n'; };
   opts.strict_keys = !cli.allow_unknown_keys;
   opts.strict_targets = cli.strict;
@@ -228,11 +270,11 @@ int run_config(cli_options const& cli) {
 
   if (cli.check) {
     rvegen::check_config(config, opts);
-    if (!cli.quiet) std::cout << "rvegen: config OK: " << cli.config_path << '\n';
+    if (!cli.out.quiet) std::cout << "rvegen: config OK: " << cli.config_path << '\n';
     return EXIT_SUCCESS;
   }
 
-  if (cli.progress) {
+  if (cli.out.progress) {
     opts.progress.on_progress = [](rvegen::progress_info info) {
       std::cerr << "[progress] placed=" << info.shapes_placed;
       if (info.shapes_target > 0) std::cerr << " / " << info.shapes_target;
@@ -268,24 +310,18 @@ int run(int argc, char** argv) {
   app.add_flag("--strict", cli.strict,
                "A missed termination target is an error (exit 1, no output file) "
                "instead of a warning; \"strict\": true in the config does the same");
-  auto* quiet = app.add_flag("--quiet", cli.quiet,
-                             "Print nothing on success; warnings, errors and "
-                             "--progress still go to stderr");
-  auto* verbose = app.add_flag("--verbose", cli.verbose,
-                               "Also print which parameters took their default, "
-                               "how paths were resolved and where the seed came from");
-  quiet->excludes(verbose);
-  app.add_flag("--progress", cli.progress,
-               "Print progress lines to stderr every 25 accepted shapes");
+  add_output_options(app, cli.out, true);
   app.add_flag("--allow-unknown-keys", cli.allow_unknown_keys,
                "An unknown top-level key (keys starting with '_' are always "
                "allowed) is only a warning instead of an error");
   app.add_option("--output-dir", cli.output_dir,
                  "Resolve relative output_path entries against this existing "
-                 "directory instead of the working directory");
+                 "directory instead of the working directory")
+      ->check([](std::string const& v) { return directory_name("--output-dir", v); });
   app.add_option("--input-dir", cli.input_dir,
                  "Resolve relative input paths against this directory instead of "
-                 "the directory of the config file");
+                 "the directory of the config file")
+      ->check([](std::string const& v) { return directory_name("--input-dir", v); });
   app.add_flag("--list-types", list_types_flag,
                "Print every registered JSON \"type\" per registry as Markdown and "
                "exit; no other argument may be given");
@@ -305,6 +341,7 @@ int run(int argc, char** argv) {
   sub->add_option("config.json", ens.config_path, "JSON config to generate")->required();
   sub->add_option("--seeds", ens.seeds, "Runs per size, 1 or more")
       ->required()
+      ->check(whole_number)
       ->check(CLI::Range(1, 1'000'000));
   sub->add_option("--sizes", ens.sizes, "Box edge factors, such as 1,2,4")
       ->required()
@@ -313,9 +350,11 @@ int run(int argc, char** argv) {
         auto const why = parse_sizes(text, scratch);
         return why;
       });
-  sub->add_option("--first-seed", ens.first_seed, "First seed (default 1)");
+  sub->add_option("--first-seed", ens.first_seed, "First seed (default 1)")
+      ->check(whole_number);
   sub->add_option("--grid", ens.grid,
                   "Voxels along the longest edge at size 1")
+      ->check(whole_number)
       ->check(CLI::Range(8, 4096));
   sub->add_flag("--no-gaps", ens.no_gaps, "Leave the gap statistics out");
   sub->add_option("--output", ens.output,
@@ -323,15 +362,36 @@ int run(int argc, char** argv) {
       ->check([](std::string const& v) {
         return v.empty() ? std::string{"--output needs a file name"} : std::string{};
       });
-  sub->add_flag("--quiet", ens.quiet, "Print nothing on success");
+  add_output_options(*sub, ens.out, false);
 
+  flags_take_no_value(app);
+  flags_take_no_value(*sub);
   try {
     app.parse(argc, argv);
   } catch (CLI::ParseError const& e) {
     return app.exit(e) == 0 ? 0 : 2;   // help is 0, every usage error 2
   }
 
+  // CLI11 drops an empty value (--output-dir=, --schema ""): look at argv.
+  for (int i = 1; i < argc; ++i)
+    for (char const* name : {"--output-dir", "--input-dir"})
+      if (std::string{argv[i]} == std::string{name} + "=") {
+        std::cerr << "rvegen: option '" << name << "' needs a directory\n";
+        return 2;
+      }
+  bool empty_schema_type = false;
+  for (int i = 1; i + 1 < argc; ++i)
+    if (std::string_view{argv[i]} == "--schema" && argv[i + 1][0] == '\0')
+      empty_schema_type = true;
+
   if (*sub) {
+    // Anything given before "ensemble" would be ignored: refuse it.
+    for (auto const* opt : app.get_options())
+      if (opt->count() > 0 && opt->get_name() != "--help") {
+        std::cerr << "rvegen: '" << opt->get_name()
+                  << "' cannot be combined with ensemble; give options after it\n";
+        return 2;
+      }
     if (ens.first_seed > 4294967295ull ||
         ens.seeds - 1 > 4294967295ull - ens.first_seed) {
       std::cerr << "rvegen: ensemble seeds must stay <= 4294967295\n";
@@ -363,8 +423,9 @@ int run(int argc, char** argv) {
       std::cerr << "rvegen: --schema= needs a type name\n";
       return 2;
     }
-    return print_schema(schema_type.empty() ? std::nullopt
-                                            : std::optional{schema_type});
+    return print_schema(empty_schema_type ? std::optional<std::string>{std::string{}}
+                       : schema_type.empty() ? std::nullopt
+                                             : std::optional{schema_type});
   }
 
   if (cli.config_path.empty()) {
