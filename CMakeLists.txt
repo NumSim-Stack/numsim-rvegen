@@ -752,6 +752,7 @@ if(TARGET rvegen)
       ${RVEGEN_LINK}
       nlohmann_json::nlohmann_json
   )
+  target_include_directories(rvegen_schema_cli_test PRIVATE apps)
   add_dependencies(rvegen_schema_cli_test rvegen)
   add_test(NAME schema_cli_test
            COMMAND rvegen_schema_cli_test $<TARGET_FILE:rvegen>

@@ -14,7 +14,6 @@ sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 import plot_ensemble  # noqa: E402
 
 
-
 class Exit(enum.IntEnum):
     SUCCESS = 0
     FAILURE = 1
@@ -186,9 +185,9 @@ def main():
 
     if failures:
         print(f"{failures} failure(s)", file=sys.stderr)
-    else:
-        print("ensemble_cli_check: all passed")
-    return failures > 0   # True exits 1
+        return Exit.FAILURE
+    print("ensemble_cli_check: all passed")
+    return Exit.SUCCESS
 
 
 if __name__ == "__main__":

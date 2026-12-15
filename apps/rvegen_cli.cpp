@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <random>
@@ -42,6 +43,7 @@
 #include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
 
+#include "exit_status.h"
 #include "rvegen/ensemble.h"
 #include "rvegen/io/stream_position.h"
 #include "rvegen/pipeline.h"
@@ -50,7 +52,7 @@
 
 namespace {
 
-enum class exit_status : int { success = EXIT_SUCCESS, failure = EXIT_FAILURE, usage = 2 };
+using rvegen::cli::exit_status;
 
 // Thrown after the message is printed; main maps it to exit_status::usage.
 struct usage_error {};
@@ -408,9 +410,9 @@ int run(int argc, char** argv) {
                   << "' cannot be combined with ensemble; give options after it\n";
         throw usage_error{};
       }
-    if (ens.first_seed > 4294967295ull ||
-        ens.seeds - 1 > 4294967295ull - ens.first_seed) {
-      std::cerr << "rvegen: ensemble seeds must stay <= 4294967295\n";
+    constexpr std::uint64_t max_seed = std::numeric_limits<std::uint32_t>::max();
+    if (ens.first_seed > max_seed || ens.seeds - 1 > max_seed - ens.first_seed) {
+      std::cerr << "rvegen: ensemble seeds must stay <= " << max_seed << '\n';
       throw usage_error{};
     }
     return run_ensemble(ens);

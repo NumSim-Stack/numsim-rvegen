@@ -49,6 +49,7 @@
 #include <sys/wait.h>
 #endif
 
+#include "exit_status.h"
 #include "rvegen/distributions/bingham_distribution.h"
 #include "rvegen/distributions/constant_distribution.h"
 #include "rvegen/distributions/direction_distribution_base.h"
@@ -94,7 +95,7 @@ struct scratch_files {
 };
 scratch_files const scratch;
 
-enum class exit_status : int { success = EXIT_SUCCESS, failure = EXIT_FAILURE, usage = 2 };
+using rvegen::cli::exit_status;
 
 struct run_result {
   int exit_code = -1;
