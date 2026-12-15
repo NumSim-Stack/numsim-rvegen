@@ -5,15 +5,6 @@
   "oneOf": [
     {
       "properties": {
-        "event": { "const": "rvegen.stage" },
-        "stage": { "enum": ["placement", "postprocess"] },
-        "phase": { "enum": ["begin", "end"] },
-        "type": { "type": "string", "description": "post-process type, set for stage postprocess" }
-      },
-      "required": ["event", "stage", "phase"]
-    },
-    {
-      "properties": {
         "event": { "const": "rvegen.placement" },
         "placed": { "type": "integer", "minimum": 0 },
         "volume_fraction": { "type": "number", "minimum": 0 }

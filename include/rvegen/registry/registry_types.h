@@ -85,7 +85,7 @@ using post_process_registry_t = numsim_core::object_registry<
     parameter_handler_t const>;
 
 static_assert(std::is_default_constructible_v<termination_registry_t<double>>,
-              "rvegen needs numsim-core 1.6 or newer");
+              "rvegen needs numsim-core 1.7 or newer");
 
 // Registers Derived under `key`. Throws std::logic_error when the key already
 // names another type, which stays registered; registering the same type again

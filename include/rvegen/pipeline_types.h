@@ -43,6 +43,10 @@
 #define RVEGEN_PIPELINE_INLINE inline
 #endif
 
+namespace numsim::log {
+class logger;
+}
+
 namespace rvegen {
 
 template <typename T>
@@ -75,10 +79,10 @@ struct pipeline_options {
   // parameters of a block took their default, how a relative path was
   // resolved. Default: no-op.
   std::function<void(std::string const&)> debug = [](std::string const&) {};
-  // Called with the type of each post-process before (true) and after
-  // (false) it runs. Default: no-op.
-  std::function<void(std::string const&, bool)> on_post_process =
-      [](std::string const&, bool) {};
+  // Run log (numsim-core log/logger.h): the pipeline emits its stages, the
+  // placement progress, the diagnostics for a missed target and the result
+  // into it. Not owned; it must outlive the calls. nullptr: no log.
+  numsim::log::logger* log = nullptr;
   // File paths in the config. A string parameter of a block whose key ends
   // in "_path" names a file: "output_path" of a post-process is written,
   // any other one ("mesh_path") is read.

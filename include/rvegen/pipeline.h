@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -50,6 +51,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include <numsim-core/log/logger.h>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <unistd.h>
@@ -57,6 +59,7 @@
 
 #include "json/parameter_visitor_nlohmann.h"
 #include "rvegen.h"
+#include "run_log.h"
 
 namespace rvegen {
 
@@ -404,6 +407,31 @@ RVEGEN_PIPELINE_INLINE void build_post_processes(nlohmann::json const& config,
 
 namespace detail {
 
+// Primary shapes placed and their volume fraction of the domain.
+inline std::pair<std::size_t, double> placed_summary(pipeline_result const& r) {
+  std::size_t count = 0;
+  double measure = 0.0;
+  for (auto const& s : r.shapes) {
+    if (!s->is_primary()) continue;
+    ++count;
+    measure += static_cast<double>(s->measure());
+  }
+  return {count, measure / static_cast<double>(r.domain_box.measure())};
+}
+
+// The diagnostic for a placement that ended below its target.
+inline void emit_target_short(numsim::log::logger& lg, generation_report const& r) {
+  auto const number = [](double v) { return std::format("{:.4g}", v); };
+  if (r.termination == "volume_fraction")
+    lg.emit(numsim::log::core::diagnostic{
+        numsim::log::level::warning, "rve.volume_fraction_short",
+        "placement ended with volume fraction " + number(r.achieved) + " below the target " + number(r.target), ""});
+  else if (r.termination == "number_of_inclusions")
+    lg.emit(numsim::log::core::diagnostic{
+        numsim::log::level::warning, "rve.count_short",
+        "placement ended with " + number(r.achieved) + " inclusions, below the target " + number(r.target), ""});
+}
+
 // Steps 1-7b. With `check_only` it returns after the validation part,
 // before compute(): nothing is generated.
 [[nodiscard]] inline pipeline_result
@@ -411,6 +439,8 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
               bool check_only) {
   register_all_types();
   const context_scope<double> scope{opts.context};
+  numsim::log::logger no_log;
+  auto& lg = opts.log ? *opts.log : no_log;
   pipeline_result out;
 
   if (!given_config.is_object()) {
@@ -653,9 +683,30 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   }
   if (check_only) return out;
 
-  out.shapes = generator->compute(inputs, *termination, out.domain_box,
-                                  opts.progress);
-  if (opts.progress.cancel()) throw pipeline_cancelled{};
+  // The placement progress goes to the log as well as to the caller's callback.
+  auto progress = opts.progress;
+  progress.on_progress = [&lg, previous = opts.progress.on_progress,
+                          fraction_target =
+                              termination->has_target() && termination->kind() == "volume_fraction"
+                                  ? static_cast<double>(termination->target_value())
+                                  : 0.0](progress_info p) {
+    previous(p);
+    lg.emit(log_events::placement{p.shapes_placed, p.volume_fraction});
+    double const done = p.shapes_target > 0
+                            ? static_cast<double>(p.shapes_placed) / static_cast<double>(p.shapes_target)
+                        : fraction_target > 0 ? p.volume_fraction / fraction_target
+                                              : -1.0;
+    if (done >= 0.0) lg.emit(numsim::log::core::progress{std::min(done, 1.0), ""});
+  };
+  {
+    numsim::log::core::scoped_stage placement{lg, "placement"};
+    out.shapes = generator->compute(inputs, *termination, out.domain_box, progress);
+    if (opts.progress.cancel()) throw pipeline_cancelled{};
+  }
+  {
+    auto const [count, fraction] = placed_summary(out);
+    lg.emit(log_events::placement{count, fraction});
+  }
   opts.info("rvegen: generated " + std::to_string(out.shapes.size()) +
             " shape" + (out.shapes.size() == 1 ? "" : "s"));
   if (det_gen) {
@@ -677,9 +728,10 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   if (auto const line = out.report.summary(); !line.empty()) {
     if (!out.report.target_missed()) {
       opts.info("rvegen: " + line);
-    } else if (strict_targets) {
-      throw target_not_reached{out.report};
+      lg.emit(numsim::log::core::progress{1.0, "placement done"});
     } else {
+      emit_target_short(lg, out.report);
+      if (strict_targets) throw target_not_reached{out.report};
       opts.warn("rvegen: warning - " + line);
     }
   }
@@ -718,6 +770,8 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
                                pipeline_options const& opts = {}) {
   register_all_types();
   const context_scope<double> scope{opts.context};
+  numsim::log::logger no_log;
+  auto& lg = opts.log ? *opts.log : no_log;
   if (!config.contains("postprocess")) {
     opts.warn("rvegen: warning — no \"postprocess\" entries in config; "
               "nothing was written.");
@@ -760,9 +814,10 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
       post_process_base<double>& p;
       ~detach() { p.set_log(nullptr); }
     } const detach_log{*pp};
-    opts.on_post_process(type, true);
-    pp->run(result.shapes, result.domain_box);
-    opts.on_post_process(type, false);
+    {
+      numsim::log::core::scoped_stage stage{lg, "postprocess", {{"type", type}}};
+      pp->run(result.shapes, result.domain_box);
+    }
     opts.info("rvegen: post-process '" + type + "' done");
     result.post_processes_run.push_back(std::move(type));
   }
@@ -772,6 +827,11 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
 run_pipeline(nlohmann::json const& config, pipeline_options const& opts = {}) {
   auto result = generate(config, opts);
   if (opts.run_postprocess) run_post_processes(config, result, opts);
+  if (opts.log) {
+    auto const [count, fraction] = detail::placed_summary(result);
+    opts.log->emit(numsim::log::core::result{
+        {{"volume_fraction", fraction}, {"shape_count", count}, {"seed", result.seed}}});
+  }
   return result;
 }
 

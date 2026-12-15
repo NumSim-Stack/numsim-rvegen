@@ -21,8 +21,8 @@
 #include <algorithm>
 #include <any>
 #include <array>
+#include <chrono>
 #include <cmath>
-#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -40,17 +40,17 @@
 #include <utility>
 
 #include <nlohmann/json.hpp>
+#include <numsim-core/log/logger.h>
 
 #include "rvegen/ensemble.h"
 #include "rvegen/io/stream_position.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/registry/registry_types.h"
-#include "rvegen/run_log.h"
 #include "rvegen/schema/registry_schema.h"
+#include "rvegen/version.h"
 
 namespace {
 
-constexpr int exit_interrupted = 130;  // Ctrl-C (128 + SIGINT)
 constexpr int exit_target = 1;   // --strict: the termination target was missed
 constexpr int exit_usage  = 64;  // EX_USAGE
 constexpr int exit_input  = 66;  // EX_NOINPUT
@@ -344,10 +344,7 @@ std::optional<int> run_standalone_option(int argc, char** argv) {
   return schema ? print_schema(type) : list_types();
 }
 
-volatile std::sig_atomic_t interrupted = 0;
-extern "C" void on_sigint(int) { interrupted = 1; }
-
-int run(int argc, char** argv) {
+int run(int argc, char** argv, numsim::log::logger& log) {
   if (argc >= 2 && std::string_view{argv[1]} == "ensemble")
     return run_ensemble_command(argc, argv);
   if (auto const rc = run_standalone_option(argc, argv)) return *rc;
@@ -533,16 +530,14 @@ int run(int argc, char** argv) {
     opts.progress.emit_every = 25;
   }
 
-  // Ctrl-C stops the run through progress.cancel: the log gets its `stop`.
-  std::signal(SIGINT, on_sigint);
-  opts.progress.cancel = [] { return interrupted != 0; };
-
   if (log_path) {
-    rvegen::run_log log{*log_path};
-    (void)log.run(config, opts);
-  } else {
-    (void)rvegen::run_pipeline(config, opts);
+    log.add_sink(numsim::log::throttle(
+        numsim::log::logger::jsonl_file(
+            *log_path, numsim::log::make_header("rvegen", rvegen::version, {{"rvegen", "1.0"}})),
+        std::chrono::milliseconds{500}, {"progress", "rvegen.placement"}));
+    opts.log = &log;
   }
+  (void)rvegen::run_pipeline(config, opts);
 
   return EXIT_SUCCESS;
 }
@@ -550,15 +545,23 @@ int run(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
+  numsim::log::logger log;
+  auto const stop = [&log](std::string const& reason, rvegen::generation_report const* report = nullptr) {
+    numsim::log::core::stop s{reason, {}, {}};
+    if (report && report->has_target) {
+      s.reached = report->achieved;
+      s.target = report->target;
+    }
+    log.emit(s, numsim::log::level::error);
+  };
   try {
-    return run(argc, argv);
-  } catch (rvegen::pipeline_cancelled const&) {
-    std::cerr << "rvegen: interrupted\n";
-    return exit_interrupted;
+    return run(argc, argv, log);
   } catch (rvegen::target_not_reached const& e) {
+    stop(e.what(), &e.report);
     std::cerr << "rvegen: error: target not reached - " << e.what() << '\n';
     return exit_target;
   } catch (std::exception const& e) {
+    stop(e.what());
     std::cerr << "rvegen: error: " << e.what() << '\n';
     return exit_config;
   }

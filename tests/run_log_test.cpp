@@ -2,8 +2,7 @@
 // the stage, placement, progress and result records with their required keys;
 // a jammed placement writes rve.volume_fraction_short, a missed count
 // rve.count_short; a strict miss ends with `stop` (error) and exit 1; a large
-// placement writes a bounded number of records; Ctrl-C ends with `stop`
-// (cancelled) and exit 130 (POSIX); no --log, no log file.
+// placement writes a bounded number of records; no --log, no log file.
 //
 // Usage: rvegen_run_log_test <rvegen executable>
 
@@ -14,13 +13,10 @@
 #include <iostream>
 #include <random>
 #include <string>
-#include <thread>
 #include <vector>
 
 #ifndef _WIN32
-#include <csignal>
 #include <sys/wait.h>
-#include <unistd.h>
 #endif
 
 #include <nlohmann/json.hpp>
@@ -120,14 +116,14 @@ void check_records(std::vector<json> const &log) {
   if (log.empty()) return;
   REQUIRE(has(log[0], {"format", "version", "tool", "tool_version", "started", "vocabularies"}));
   REQUIRE(log[0]["format"] == "numsim-log" && log[0]["tool"] == "rvegen");
-  REQUIRE((log[0]["vocabularies"] == json{{"core", "1.0"}, {"rvegen", "1.0"}}));
+  REQUIRE((log[0]["vocabularies"] == json{{"core", "1.1"}, {"rvegen", "1.0"}}));
   for (std::size_t i = 1; i < log.size(); ++i) {
     auto const &r = log[i];
     REQUIRE(has(r, {"t", "level", "event"}));
     auto const e = r.value("event", "");
-    if (e == "rvegen.stage") {
-      REQUIRE(has(r, {"stage", "phase"}));
-      REQUIRE(r["stage"] == "placement" || (r["stage"] == "postprocess" && has(r, {"type"})));
+    if (e == "stage") {
+      REQUIRE(has(r, {"name", "phase"}));
+      REQUIRE(r["name"] == "placement" || (r["name"] == "postprocess" && (r["phase"] != "begin" || has(r, {"type"}))));
     }
     else if (e == "rvegen.placement") REQUIRE(has(r, {"placed", "volume_fraction"}));
     else if (e == "progress") REQUIRE(r.contains("fraction") && r["fraction"] >= 0 && r["fraction"] <= 1);
@@ -145,56 +141,6 @@ std::size_t count(std::vector<json> const &log, std::string const &event) {
 }
 
 
-#ifndef _WIN32
-// Ctrl-C on a placement that cannot finish: `stop` (cancelled), exit 130, no `result`.
-void test_interrupt(std::string const &exe) {
-  temp_dir dir{"sigint"};
-  std::ofstream{dir.path / "cfg.json"} << config({{"type", "volume_fraction"}, {"target_fraction", 0.95}}, 2000000000, false).dump();
-  auto const out = (dir.path / "out.txt").string(), logf = (dir.path / "run.jsonl").string(),
-             cfg = (dir.path / "cfg.json").string(), outdir = dir.path.string();
-  pid_t const pid = fork();
-  if (pid == 0) {
-    if (!std::freopen(out.c_str(), "w", stdout) || !std::freopen(out.c_str(), "a", stderr)) _exit(127);
-    execl(exe.c_str(), exe.c_str(), "--output-dir", outdir.c_str(), "--log", logf.c_str(), cfg.c_str(),
-          static_cast<char *>(nullptr));
-    _exit(127);
-  }
-  REQUIRE(pid > 0);
-  if (pid <= 0) return;
-  // The handler is installed before the log is opened: wait for its first record after the header.
-  auto const t0 = std::chrono::steady_clock::now();
-  auto const elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
-  bool started = false;
-  while (!started && elapsed() < 30) {
-    try {
-      started = read_log(logf).size() >= 2;
-    } catch (json::exception const &) {
-    }
-    if (!started) std::this_thread::sleep_for(std::chrono::milliseconds{50});
-  }
-  REQUIRE(started);
-  kill(pid, SIGINT);
-  int status = 0;
-  pid_t done = 0;
-  while ((done = waitpid(pid, &status, WNOHANG)) == 0 && elapsed() < 60)
-    std::this_thread::sleep_for(std::chrono::milliseconds{50});
-  if (done == 0) {
-    kill(pid, SIGKILL);
-    waitpid(pid, &status, 0);
-  }
-  REQUIRE(done == pid);
-  REQUIRE(exit_code(status) == 130);
-  auto const log = read_log(logf);
-  check_records(log);
-  REQUIRE(count(log, "result") == 0);
-  REQUIRE(!log.empty() && log.back().value("event", "") == "stop");
-  if (!log.empty()) {
-    REQUIRE(log.back()["reason"] == "cancelled");
-    REQUIRE(log.back()["level"] == "warning");
-  }
-}
-#endif
-
 } // namespace
 
 int main(int argc, char **argv) {
@@ -207,10 +153,10 @@ int main(int argc, char **argv) {
     REQUIRE(small.code == 0);
     check_records(small.log);
     // placement, then voxel and svg: begin and end each
-    REQUIRE(count(small.log, "rvegen.stage") == 6);
+    REQUIRE(count(small.log, "stage") == 6);
     std::vector<std::string> types;
     for (auto const &r : small.log)
-      if (r.value("event", "") == "rvegen.stage" && r["stage"] == "postprocess" && r["phase"] == "begin")
+      if (r.value("event", "") == "stage" && r["name"] == "postprocess" && r["phase"] == "begin")
         types.push_back(r["type"]);
     REQUIRE((types == std::vector<std::string>{"voxel", "svg"}));
     REQUIRE(count(small.log, "rvegen.placement") >= 1);
@@ -274,22 +220,19 @@ int main(int argc, char **argv) {
   }
 
   {
-    // Many shapes: unthrottled this is a pair per 25 shapes (over a hundred records); the
-    // throttle allows one pair per 0.5 s of run time, plus the final one.
+    // Many shapes: unthrottled this is a pair per 100 shapes (30 pairs); the
+    // throttle allows one pair per 0.5 s of run time, plus the last one held back
+    // and the final one.
     temp_dir dir{"large"};
     auto const large = run(exe, dir.path, config({{"type", "number_of_inclusions"}, {"target", 3000}}, 1000000, false, false, 0.003, 0.005), true);
     REQUIRE(large.code == 0);
     check_records(large.log);
     REQUIRE(large.log.back()["values"]["shape_count"] == 3000);
-    auto const allowed = static_cast<std::size_t>(large.seconds / 0.5) + 1;
+    auto const allowed = static_cast<std::size_t>(large.seconds / 0.5) + 3;
     REQUIRE(count(large.log, "rvegen.placement") <= allowed);
     REQUIRE(count(large.log, "progress") <= allowed);
     REQUIRE(count(large.log, "rvegen.placement") >= 1);
   }
-
-#ifndef _WIN32
-  test_interrupt(exe);
-#endif
 
   {
     temp_dir dir{"none"};
