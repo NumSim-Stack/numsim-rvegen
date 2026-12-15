@@ -112,20 +112,20 @@ def main():
 
     # Errors.
     for args, part in (
-            ((config, "--sizes", "1"), "needs --seeds"),
-            ((config, "--seeds", "2"), "needs --sizes"),
-            ((config, "--seeds", "0", "--sizes", "1"), "--seeds needs"),
+            ((config, "--sizes", "1"), "--seeds is required"),
+            ((config, "--seeds", "2"), "--sizes is required"),
+            ((config, "--seeds", "0", "--sizes", "1"), "--seeds"),
             ((config, "--seeds", "2", "--sizes", "1,,2"), "not a positive number"),
             ((config, "--seeds", "2", "--sizes", "1,-2"), "not a positive number"),
-            ((config, "--seeds", "2", "--sizes", "1", "--bogus"), "unknown option"),
-            (("--seeds", "2", "--sizes", "1"), "needs a config file")):
+            ((config, "--seeds", "2", "--sizes", "1", "--bogus"), "not expected"),
+            (("--seeds", "2", "--sizes", "1"), "config.json is required")):
         r = run(*args)
-        check(r.returncode == 64 and part in r.stderr, f"usage error for {args[1:]}: "
+        check(r.returncode == 2 and part in r.stderr, f"usage error for {args[1:]}: "
               f"{r.returncode} {r.stderr[:80]!r}")
     r = run(os.path.join(a.work, "missing.json"), "--seeds", "1", "--sizes", "1")
-    check(r.returncode == 66, "a missing config is exit 66")
+    check(r.returncode == 1 and "cannot open" in r.stderr, "a missing config is exit 1")
     r = run(os.path.join(a.examples, "plain_weave.json"), "--seeds", "1", "--sizes", "1")
-    check(r.returncode == 78 and "nothing to study" in r.stderr,
+    check(r.returncode == 1 and "nothing to study" in r.stderr,
           f"a weave is refused with a reason: {r.returncode} {r.stderr[:80]!r}")
 
     # Nothing is written for a study that cannot run: an existing table stays.
@@ -134,14 +134,14 @@ def main():
         f.write("earlier\n")
     r = run(os.path.join(a.examples, "plain_weave.json"), "--seeds", "1",
             "--sizes", "1", "--output", keep)
-    check(r.returncode == 78 and open(keep).read() == "earlier\n",
+    check(r.returncode == 1 and open(keep).read() == "earlier\n",
           "a refused study leaves the output file alone")
     r = run(config, "--seeds", "2", "--sizes", "1,0.01", "--output", keep)
-    check(r.returncode == 78 and "falls below one" in r.stderr and
+    check(r.returncode == 1 and "falls below one" in r.stderr and
           open(keep).read() == "earlier\n",
           f"a size too small for one inclusion: {r.returncode} {r.stderr[:80]!r}")
     r = run(config, "--seeds", "2", "--first-seed", "4294967295", "--sizes", "1")
-    check(r.returncode == 64 and "4294967295" in r.stderr, "seeds beyond the range")
+    check(r.returncode == 2 and "4294967295" in r.stderr, "seeds beyond the range")
 
     # A Voronoi example with a seed of its own still differs from run to run.
     r = run(os.path.join(a.examples, "voronoi_2d.json"), "--seeds", "3", "--sizes",

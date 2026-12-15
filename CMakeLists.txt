@@ -86,6 +86,17 @@ if(NOT nlohmann_json_FOUND)
   FetchContent_MakeAvailable(nlohmann_json)
 endif()
 
+find_package(CLI11 2.4 QUIET)
+if(NOT CLI11_FOUND)
+  message(STATUS "CLI11 not found, fetching with FetchContent...")
+  FetchContent_Declare(
+    CLI11
+    GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
+    GIT_TAG v2.4.2
+  )
+  FetchContent_MakeAvailable(CLI11)
+endif()
+
 # ---------------------------------------------------------------------------
 # rvegen library (header-only).
 #
@@ -797,6 +808,7 @@ add_executable(rvegen apps/rvegen_cli.cpp)
 target_link_libraries(rvegen PRIVATE
     ${RVEGEN_LINK}
     nlohmann_json::nlohmann_json
+    CLI11::CLI11
 )
 
 # Install rules only for a top-level build. When rvegen is pulled in with
@@ -1115,7 +1127,7 @@ endforeach()
 add_test(NAME cli_rejects_unknown_option
   COMMAND rvegen --chekc ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
 set_tests_properties(cli_rejects_unknown_option PROPERTIES
-  PASS_REGULAR_EXPRESSION "unknown option '--chekc'" LABELS "cli")
+  PASS_REGULAR_EXPRESSION "argument was not expected: --chekc" LABELS "cli")
 
 # Under-fill is visible (#119): the two configs of the issue stop at
 # max_attempts below their volume-fraction target. Without --strict that is
@@ -1174,12 +1186,12 @@ add_test(NAME cli_rejects_quiet_with_verbose
   COMMAND rvegen --quiet --verbose
           ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
 set_tests_properties(cli_rejects_quiet_with_verbose PROPERTIES
-  PASS_REGULAR_EXPRESSION "--quiet and --verbose exclude each other" LABELS "cli")
+  PASS_REGULAR_EXPRESSION "--quiet excludes --verbose" LABELS "cli")
 add_test(NAME cli_rejects_option_as_directory
   COMMAND rvegen --output-dir --quiet
           ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
 set_tests_properties(cli_rejects_option_as_directory PROPERTIES
-  PASS_REGULAR_EXPRESSION "option '--output-dir' needs a directory" LABELS "cli")
+  PASS_REGULAR_EXPRESSION "'--quiet' \\(--output-dir\\) is not an existing directory" LABELS "cli")
 add_test(NAME cli_rejects_missing_output_dir
   COMMAND rvegen --output-dir ${CMAKE_CURRENT_BINARY_DIR}/no_such_directory
           ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
