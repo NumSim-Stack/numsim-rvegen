@@ -33,10 +33,10 @@ More pictures, one per config in `examples/`, are in the
 
 ```bash
 # 1. Dependencies: Boost headers, Eigen, nlohmann_json (e.g. Debian/Ubuntu:
-#    libboost-dev libeigen3-dev nlohmann-json3-dev) and numsim-core >= 1.4,
+#    libboost-dev libeigen3-dev nlohmann-json3-dev) and numsim-core >= 1.6,
 #    installed to a prefix:
 git clone https://github.com/NumSim-Stack/numsim-core.git
-git -C numsim-core checkout v1.5.0
+git -C numsim-core checkout v1.6.0
 cmake -S numsim-core -B numsim-core/build -DCMAKE_CXX_COMPILER=g++-14 \
       -DNUMSIM_CORE_BUILD_TESTS=OFF -DNUMSIM_CORE_BUILD_EXAMPLES=OFF
 cmake --install numsim-core/build --prefix "$HOME/numsim-deps"
@@ -90,10 +90,12 @@ per run for studies over many seeds.
 **Run log.** `--log run.jsonl` also writes a
 [numsim-log](https://github.com/NumSim-Stack/numsim-core) run log (JSON Lines):
 a header (`rvegen`, its version, vocabularies `core` and `rvegen` 1.0), then
-`rvegen.stage` (placement, voxelisation, outputs), `rvegen.placement`,
-`progress`, a `diagnostic` with code `rve.volume_fraction_short` when the
-placement ends below the target fraction, `result` (volume fraction, shape
-count, seed) and `stop` on failure. The schema of the `rvegen` vocabulary is
+`rvegen.stage` (placement, and each post-process with its `type`),
+`rvegen.placement` and `progress` (at most one pair per 0.5 s, plus the final
+one), a `diagnostic` with code `rve.volume_fraction_short` or `rve.count_short`
+when the placement ends below the target, `result` (volume fraction, shape
+count, seed) and `stop` on failure or Ctrl-C (reason `cancelled`, exit code
+130). The schema of the `rvegen` vocabulary is
 `schema/rvegen-1.0.schema.json`; the text on stdout and stderr does not change.
 The log needs numsim-core with `log/logger.h`.
 
@@ -118,7 +120,7 @@ the `<print>` check, hence `-DCMAKE_CXX_COMPILER=g++-14` above.
 
 rvegen depends on [numsim-core](https://github.com/NumSim-Stack/numsim-core)
 1.4 or newer (older versions are not accepted).
-CMake first looks for its installed package (`find_package(numsim-core 1.4 CONFIG)`;
+CMake first looks for its installed package (`find_package(numsim-core 1.6 CONFIG)`;
 set `CMAKE_PREFIX_PATH` to its install prefix) and falls back to a sibling
 checkout at `../../numsim-core/include` relative to this repository. If both
 exist the package wins; `-DCMAKE_DISABLE_FIND_PACKAGE_numsim-core=ON` forces

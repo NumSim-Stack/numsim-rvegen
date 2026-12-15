@@ -30,12 +30,12 @@ jobs:
       # only the repository root into the manylinux container (as /project),
       # so numsim-core is checked out INSIDE the workspace; pyproject.toml
       # points the compiler at /project/_deps/numsim-core/include. Pinned to
-      # the same SHA as most of ci.yml.
+      # the same tag as ci.yml.
       - name: Checkout numsim-core (pinned)
         uses: actions/checkout@v4
         with:
           repository: NumSim-Stack/numsim-core
-          ref: 055fce46fb54dcf39288d3e855546b08b021afea  # 1.5.0
+          ref: v1.6.0
           path: _deps/numsim-core
 
       - name: Build wheels

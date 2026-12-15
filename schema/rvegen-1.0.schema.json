@@ -6,8 +6,9 @@
     {
       "properties": {
         "event": { "const": "rvegen.stage" },
-        "stage": { "enum": ["placement", "voxelisation", "outputs"] },
-        "phase": { "enum": ["begin", "end"] }
+        "stage": { "enum": ["placement", "postprocess"] },
+        "phase": { "enum": ["begin", "end"] },
+        "type": { "type": "string", "description": "post-process type, set for stage postprocess" }
       },
       "required": ["event", "stage", "phase"]
     },

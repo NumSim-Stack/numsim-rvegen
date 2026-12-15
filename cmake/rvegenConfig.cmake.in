@@ -22,7 +22,7 @@ find_dependency(nlohmann_json)
 # Otherwise rvegen used a sibling include path and consumers must provide
 # numsim-core's headers themselves.
 if(@RVEGEN_NUMSIM_CORE_FROM_PACKAGE@)
-  find_dependency(numsim-core 1.4 CONFIG)
+  find_dependency(numsim-core 1.6 CONFIG)
 else()
   find_package(numsim-core CONFIG QUIET)
 endif()
