@@ -488,12 +488,12 @@ target_link_libraries(rvegen_deterministic_generators_test PRIVATE
 )
 add_test(NAME deterministic_generators_test COMMAND rvegen_deterministic_generators_test)
 
-add_executable(rvegen_phases_test tests/phases_test.cpp)
-target_link_libraries(rvegen_phases_test PRIVATE
-    ${RVEGEN_LINK}
-    nlohmann_json::nlohmann_json
-)
 if(TARGET rvegen)
+  add_executable(rvegen_phases_test tests/phases_test.cpp)
+  target_link_libraries(rvegen_phases_test PRIVATE
+      ${RVEGEN_LINK}
+      nlohmann_json::nlohmann_json
+  )
   add_test(NAME phases_test COMMAND rvegen_phases_test
       $<TARGET_FILE:rvegen>
       ${CMAKE_CURRENT_SOURCE_DIR}/examples/phases_voxel.json)
@@ -930,7 +930,7 @@ endif() # top-level install rules
 # its postprocess array — the CLI takes only the config path. Set
 # WORKING_DIRECTORY so those relative paths resolve into the build tree
 # rather than the source tree.
-if((NOT DEFINED BUILD_TESTING OR BUILD_TESTING) AND TARGET rvegen)
+if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
 # The wheel is built from python/ alone, so it carries copies of the licence
 # files; fail when a copy differs from the file at the repository root.
 foreach(_license_file LICENSE THIRD_PARTY_NOTICES.md)
@@ -942,6 +942,7 @@ foreach(_license_file LICENSE THIRD_PARTY_NOTICES.md)
   )
 endforeach()
 
+if(TARGET rvegen)
 add_test(
     NAME cli_circles_example
     COMMAND rvegen ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json
@@ -1228,6 +1229,8 @@ rvegen_usage_test(config_before_ensemble "cannot be combined with ensemble"
   ${_cfg} ensemble ${_cfg} --seeds 1 --sizes 1)
 rvegen_usage_test(flag_with_value "disallowed flag override"
   --check=false ${_cfg})
+rvegen_usage_test(flag_with_true_value "flag '--check' takes no value"
+  --check=true ${_cfg})
 rvegen_usage_test(signed_first_seed "needs a whole number"
   ensemble ${_cfg} --seeds 1 --sizes 1 --first-seed +5)
 if(UNIX)
@@ -1236,6 +1239,7 @@ if(UNIX)
   set_tests_properties(cli_usage_empty_schema_type PROPERTIES
     PASS_REGULAR_EXPRESSION "unknown type ''" LABELS "cli")
 endif()
+endif() # TARGET rvegen
 
 # Output-checking CLI tests (#85): one test per config in examples/. Exit
 # status and stdout are not enough, so tests/cli_example_check.py runs the
@@ -1243,6 +1247,7 @@ endif()
 # (voxel/VTK header vs value count, SVG as XML, statistics CSV, .geo through
 # gmsh when found). Needs Python 3.
 if(Python3_Interpreter_FOUND)
+  if(TARGET rvegen)
   file(GLOB _rvegen_example_configs CONFIGURE_DEPENDS
        ${CMAKE_CURRENT_SOURCE_DIR}/examples/*.json)
   foreach(_cfg IN LISTS _rvegen_example_configs)
@@ -1259,6 +1264,7 @@ if(Python3_Interpreter_FOUND)
       TIMEOUT 900 LABELS "cli"
       SKIP_RETURN_CODE 77)
   endforeach()
+  endif()
 
   # The checker must reject an under-filled RVE: this config stops at
   # max_attempts 50 far below its volume-fraction target. The test passes
@@ -1286,7 +1292,7 @@ if(Python3_Interpreter_FOUND)
   # Periodic packs generated with a minimum gap mesh without errors, 20
   # seeds each in 2D and 3D (#111), and without element edges below 0.2 x
   # the smallest mesh size (#150). Needs gmsh.
-  if(RVEGEN_GMSH_EXECUTABLE)
+  if(TARGET rvegen AND RVEGEN_GMSH_EXECUTABLE)
     add_test(NAME gmsh_min_gap
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/tests/gmsh_min_gap_check.py
@@ -1301,6 +1307,7 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME benchmark_script_self_test
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_benchmarks.py --self-test)
+  if(TARGET rvegen)
   add_test(NAME benchmark_script_smoke
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_benchmarks.py
@@ -1308,10 +1315,12 @@ if(Python3_Interpreter_FOUND)
             --filter "^(circles_periodic_1000|voronoi_2d_1000|write_gmsh_geo_2d)$"
             --repeat 1
             --out ${CMAKE_CURRENT_BINARY_DIR}/benchmark_smoke)
+  endif()
   add_test(NAME no_dimension_inference_self_test
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_dimension_inference_check.py
             --self-test)
+  if(TARGET rvegen)
   add_test(NAME cli_check_rejects_underfill
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_example_check.py
@@ -1320,11 +1329,13 @@ if(Python3_Interpreter_FOUND)
   set_tests_properties(cli_check_rejects_underfill PROPERTIES
     TIMEOUT 300 LABELS "cli"
     PASS_REGULAR_EXPRESSION "FAIL: volume fraction [0-9.]+ not within")
+  endif()
   add_test(NAME cli_check_selftest
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_example_check.py --self-test)
   set_tests_properties(cli_check_selftest PROPERTIES LABELS "cli")
 
+  if(TARGET rvegen)
   # The README type catalogue is generated from `rvegen --list-types`.
   add_test(NAME readme_type_catalogue
     COMMAND ${Python3_EXECUTABLE}
@@ -1352,6 +1363,7 @@ if(Python3_Interpreter_FOUND)
             --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples
             --work ${CMAKE_CURRENT_BINARY_DIR}/three_js_page_check)
   set_tests_properties(three_js_page_check PROPERTIES TIMEOUT 900 LABELS "cli")
+  endif()
 
   # Gallery smoke: render every example into a scratch directory. Needs
   # numpy + matplotlib; Inkscape / Chrome / gmsh are optional and skipped
@@ -1363,6 +1375,7 @@ if(Python3_Interpreter_FOUND)
     RESULT_VARIABLE _rvegen_py_plot_rc
     OUTPUT_QUIET ERROR_QUIET)
   if(_rvegen_py_plot_rc EQUAL 0)
+    if(TARGET rvegen)
     add_test(NAME gallery_smoke
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/scripts/make_gallery.py
@@ -1377,6 +1390,7 @@ if(Python3_Interpreter_FOUND)
               --rvegen $<TARGET_FILE:rvegen>
               --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples)
     set_tests_properties(gallery_script_check PROPERTIES TIMEOUT 900 LABELS "cli")
+    endif()
     # The committed docs/gallery index and PNGs must list exactly what the
     # script generates from examples/ (renders nothing).
     add_test(NAME gallery_index_check

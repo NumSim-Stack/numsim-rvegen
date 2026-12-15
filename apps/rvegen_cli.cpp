@@ -138,12 +138,6 @@ std::string whole_number(std::string const& v) {
   return ok ? std::string{} : std::string{"needs a whole number"};
 }
 
-// A directory name: not empty and not an option that was meant as a flag.
-std::string directory_name(std::string const& option, std::string const& v) {
-  return v.empty() || v.front() == '-' ? "option '" + option + "' needs a directory"
-                                       : std::string{};
-}
-
 nlohmann::json load_config(std::string const& path) {
   std::ifstream file{path};
   if (!file) throw std::runtime_error("cannot open config file: " + path);
@@ -316,12 +310,10 @@ int run(int argc, char** argv) {
                "allowed) is only a warning instead of an error");
   app.add_option("--output-dir", cli.output_dir,
                  "Resolve relative output_path entries against this existing "
-                 "directory instead of the working directory")
-      ->check([](std::string const& v) { return directory_name("--output-dir", v); });
+                 "directory instead of the working directory");
   app.add_option("--input-dir", cli.input_dir,
                  "Resolve relative input paths against this directory instead of "
-                 "the directory of the config file")
-      ->check([](std::string const& v) { return directory_name("--input-dir", v); });
+                 "the directory of the config file");
   app.add_flag("--list-types", list_types_flag,
                "Print every registered JSON \"type\" per registry as Markdown and "
                "exit; no other argument may be given");
@@ -372,6 +364,16 @@ int run(int argc, char** argv) {
     return app.exit(e) == 0 ? 0 : 2;   // help is 0, every usage error 2
   }
 
+  // CLI11 accepts "--check=true" on a flag: no flag takes a value.
+  for (int i = 1; i < argc; ++i)
+    for (auto const* parent : {&app, sub})
+      for (auto const* opt : parent->get_options())
+        if (opt->get_expected_max() == 0 && !opt->get_lnames().empty() &&
+            std::string_view{argv[i]}.starts_with("--" + opt->get_lnames().front() + "=")) {
+          std::cerr << "rvegen: flag '--" << opt->get_lnames().front() << "' takes no value\n";
+          return 2;
+        }
+
   // CLI11 drops an empty value (--output-dir=, --schema ""): look at argv.
   for (int i = 1; i < argc; ++i)
     for (char const* name : {"--output-dir", "--input-dir"})
@@ -379,6 +381,13 @@ int run(int argc, char** argv) {
         std::cerr << "rvegen: option '" << name << "' needs a directory\n";
         return 2;
       }
+  // A directory is not an option that was meant as a flag ("--output-dir -x").
+  for (auto const& [name, value] : {std::pair{"--output-dir", &cli.output_dir},
+                                    std::pair{"--input-dir", &cli.input_dir}})
+    if (!value->empty() && value->front() == '-') {
+      std::cerr << "rvegen: option '" << name << "' needs a directory\n";
+      return 2;
+    }
   bool empty_schema_type = false;
   for (int i = 1; i + 1 < argc; ++i)
     if (std::string_view{argv[i]} == "--schema" && argv[i + 1][0] == '\0')
