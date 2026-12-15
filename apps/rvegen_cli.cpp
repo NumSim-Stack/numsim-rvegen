@@ -70,7 +70,7 @@ void print_registry(char const* title, Registry const& reg) {
   std::cout << '\n';
 }
 
-int list_types() {
+exit_status list_types() {
   rvegen::register_all_types();
   print_registry("distributions (`distributions`)",
                  rvegen::distribution_registry_t<>::instance());
@@ -83,16 +83,16 @@ int list_types() {
                  rvegen::termination_registry_t<>::instance());
   print_registry("post-processes (`postprocess`)",
                  rvegen::post_process_registry_t<>::instance());
-  return EXIT_SUCCESS;
+  return exit_status::success;
 }
 
-int print_schema(std::optional<std::string> const& type) {
+exit_status print_schema(std::optional<std::string> const& type) {
   auto const schema = type ? rvegen::registry_schema(*type)
                            : rvegen::registry_schema();
   if (schema.empty())
     throw std::runtime_error("unknown type '" + *type + "' (see --list-types)");
   std::cout << schema.dump(2) << '\n';
-  return EXIT_SUCCESS;
+  return exit_status::success;
 }
 
 // What the command line says; the run functions below only read it.
@@ -175,7 +175,7 @@ std::string parse_sizes(std::string const& text, std::vector<double>& sizes) {
 }
 
 // "rvegen ensemble <config> --seeds N --sizes a,b,c ...".
-int run_ensemble(ensemble_args const& args) {
+exit_status run_ensemble(ensemble_args const& args) {
   rvegen::ensemble_options options;
   parse_sizes(args.sizes, options.sizes);
   options.gaps = !args.no_gaps;
@@ -233,10 +233,10 @@ int run_ensemble(ensemble_args const& args) {
     std::cerr << "rvegen: warning - " << missed << " of " << total
               << " runs did not reach their target (column \"reached\")\n";
   if (!args.out.quiet && !to_stdout) std::cout << "rvegen: wrote " << args.output << '\n';
-  return EXIT_SUCCESS;
+  return exit_status::success;
 }
 
-int run_config(cli_options const& cli) {
+exit_status run_config(cli_options const& cli) {
   auto const config = load_config(cli.config_path);
 
   // The shared pipeline (include/rvegen/pipeline.h) does registration,
@@ -272,7 +272,7 @@ int run_config(cli_options const& cli) {
   if (cli.check) {
     rvegen::check_config(config, opts);
     if (!cli.out.quiet) std::cout << "rvegen: config OK: " << cli.config_path << '\n';
-    return EXIT_SUCCESS;
+    return exit_status::success;
   }
 
   if (cli.out.progress) {
@@ -285,12 +285,12 @@ int run_config(cli_options const& cli) {
     opts.progress.emit_every = 25;
   }
   (void)rvegen::run_pipeline(config, opts);
-  return EXIT_SUCCESS;
+  return exit_status::success;
 }
 
 // Declares the options, parses argv and dispatches. A usage error returns
 // CLI11's exit code (2) after it printed the message.
-int run(int argc, char** argv) {
+exit_status run(int argc, char** argv) {
   CLI::App app{"rvegen - JSON-driven RVE (Representative Volume Element) generator",
                "rvegen"};
   app.footer(
@@ -368,8 +368,8 @@ int run(int argc, char** argv) {
   try {
     app.parse(argc, argv);
   } catch (CLI::ParseError const& e) {
-    if (app.exit(e) != 0) throw usage_error{};   // help succeeds
-    return EXIT_SUCCESS;
+    if (app.exit(e) != static_cast<int>(CLI::ExitCodes::Success)) throw usage_error{};
+    return exit_status::success;
   }
 
   // CLI11 accepts "--check=true" on a flag: no flag takes a value.
@@ -457,7 +457,7 @@ int run(int argc, char** argv) {
 
 int main(int argc, char** argv) {
   try {
-    return run(argc, argv);
+    return std::to_underlying(run(argc, argv));
   } catch (usage_error const&) {
     return std::to_underlying(exit_status::usage);
   } catch (std::exception const& e) {
