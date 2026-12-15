@@ -1238,6 +1238,10 @@ if(UNIX)
            COMMAND sh -c "\"$1\" --schema \"\"" sh $<TARGET_FILE:rvegen>)
   set_tests_properties(cli_usage_empty_schema_type PROPERTIES
     PASS_REGULAR_EXPRESSION "unknown type ''" LABELS "cli")
+  add_test(NAME cli_usage_empty_output_dir_argument
+           COMMAND sh -c "\"$1\" --output-dir \"\" \"$2\"" sh $<TARGET_FILE:rvegen> ${_cfg})
+  set_tests_properties(cli_usage_empty_output_dir_argument PROPERTIES
+    PASS_REGULAR_EXPRESSION "option '--output-dir' needs a directory" LABELS "cli")
 endif()
 endif() # TARGET rvegen
 

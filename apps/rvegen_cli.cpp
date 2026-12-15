@@ -374,10 +374,11 @@ int run(int argc, char** argv) {
           return 2;
         }
 
-  // CLI11 drops an empty value (--output-dir=, --schema ""): look at argv.
+  // CLI11 drops an empty value (--output-dir=, --output-dir ""): look at argv.
   for (int i = 1; i < argc; ++i)
     for (char const* name : {"--output-dir", "--input-dir"})
-      if (std::string{argv[i]} == std::string{name} + "=") {
+      if (std::string{argv[i]} == std::string{name} + "=" ||
+          (std::string{argv[i]} == name && i + 1 < argc && argv[i + 1][0] == '\0')) {
         std::cerr << "rvegen: option '" << name << "' needs a directory\n";
         return 2;
       }
