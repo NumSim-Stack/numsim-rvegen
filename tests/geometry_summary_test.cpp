@@ -88,8 +88,6 @@ bool valid_json(json const& j) {
 rvegen::pipeline_options quiet() {
   rvegen::pipeline_options opts;
   opts.run_postprocess = false;
-  opts.info = [](std::string const&) {};
-  opts.warn = [](std::string const&) {};
   return opts;
 }
 

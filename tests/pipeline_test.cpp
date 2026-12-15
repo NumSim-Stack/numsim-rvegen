@@ -20,6 +20,7 @@
 #include "rvegen/pipeline.h"
 #include "rvegen/rvegen.h"
 #include "rvegen/schema/schema_to_json.h"
+#include "log_lines.h"
 
 namespace {
 
@@ -54,10 +55,9 @@ json circles_config() {
 }
 
 void test_generate() {
-  std::vector<std::string> lines;
-  rvegen::pipeline_options opts;
-  opts.info = [&](std::string const& l) { lines.push_back(l); };
-  auto r = rvegen::run_pipeline(circles_config(), opts);
+  rvegen::testing::log_lines log;
+  auto const& lines = log.info;
+  auto r = rvegen::run_pipeline(circles_config(), log.options());
   REQUIRE(r.shapes.size() == 6);
   REQUIRE(r.seed == 5);
   REQUIRE(r.phases && r.phases->size() == 1);
@@ -123,9 +123,9 @@ void test_seed_and_warnings() {
   // Deterministic generator + shapes/termination + unknown key -> warnings.
   auto det = circles_config();
   det["generator"] = json{{"type", "voronoi_2d"}, {"n_seeds", 3}, {"seed", 1}};
-  std::vector<std::string> warns;
-  rvegen::pipeline_options o;
-  o.warn = [&](std::string const& w) { warns.push_back(w); };
+  rvegen::testing::log_lines log;
+  auto& warns = log.warn;
+  auto o = log.options();
   (void)rvegen::generate(det, o);
   auto has = [&](char const* t) {
     for (auto const& w : warns) if (w.find(t) != std::string::npos) return true;
@@ -175,9 +175,9 @@ void test_postprocess_validated_before_generation() {
       {json{{"type", "svg"}, {"canvas_width", 200},
             {"output_path", "pipeline_early.svg"}},
        json{{"type", "voxel"}, {"nx", 4}, {"ny", 4}, {"nz", 1}}});   // no output_path
-  std::vector<std::string> lines;
-  rvegen::pipeline_options opts;
-  opts.info = [&](std::string const& l) { lines.push_back(l); };
+  rvegen::testing::log_lines log;
+  auto const& lines = log.info;
+  auto opts = log.options();
   bool threw = false;
   std::string what;
   try { (void)rvegen::run_pipeline(cfg, opts); }
@@ -238,13 +238,15 @@ void test_check_config() {
   fs::create_directory(dir);
   auto message = [](json const& cfg, bool check_only,
                     std::vector<std::string>* info = nullptr) {
-    rvegen::pipeline_options o;
-    if (info) o.info = [info](std::string const& l) { info->push_back(l); };
+    rvegen::testing::log_lines log;
+    auto o = log.options();
+    std::string what;
     try {
       if (check_only) rvegen::check_config(cfg, o);
       else (void)rvegen::run_pipeline(cfg, o);
-    } catch (std::exception const& e) { return std::string{e.what()}; }
-    return std::string{};
+    } catch (std::exception const& e) { what = e.what(); }
+    if (info) *info = log.info;
+    return what;
   };
   auto has = [](std::string const& text, char const* needle) {
     return text.find(needle) != std::string::npos;
@@ -447,14 +449,14 @@ void test_check_config() {
   REQUIRE(rvegen::generate(skip, off).shapes.size() == 6);
 }
 
-// progress.cancel stops the run and no writer runs afterwards.
+// cancel stops the run and no writer runs afterwards.
 void test_cancel_stops_pipeline() {
   auto cfg = circles_config();
   std::filesystem::remove("pipeline_cancel.svg");
   cfg["postprocess"] = json::array({json{{"type", "svg"}, {"canvas_width", 200},
                                          {"output_path", "pipeline_cancel.svg"}}});
   rvegen::pipeline_options opts;
-  opts.progress.cancel = [] { return true; };
+  opts.cancel = [] { return true; };
   bool cancelled = false;
   try { (void)rvegen::run_pipeline(cfg, opts); }
   catch (rvegen::pipeline_cancelled const&) { cancelled = true; }
@@ -468,11 +470,13 @@ void test_cancel_stops_pipeline() {
        {"output_path", "pipeline_cancel_2.svg"}});
   std::filesystem::remove("pipeline_cancel_2.svg");
   bool stop = false;
+  numsim::log::logger late_log;
+  late_log.add_sink([&stop](numsim::log::record const& r) {
+    if (rvegen::text_line(r).find("post-process 'svg' done") != std::string::npos) stop = true;
+  });
   rvegen::pipeline_options late;
-  late.progress.cancel = [&stop] { return stop; };
-  late.info = [&stop](std::string const& line) {
-    if (line.find("post-process 'svg' done") != std::string::npos) stop = true;
-  };
+  late.cancel = [&stop] { return stop; };
+  late.log = late_log;
   cancelled = false;
   try { (void)rvegen::run_pipeline(cfg, late); }
   catch (rvegen::pipeline_cancelled const&) { cancelled = true; }
@@ -586,8 +590,7 @@ void test_paths_and_verbose_lines() {
                      "min_voxels_per_feature": 0,
                      "output_path": "paths_test_out.vox"}]
   })");
-  struct lines {
-    std::vector<std::string> info, warn, debug;
+  struct lines : rvegen::testing::log_lines {
     [[nodiscard]] static bool has(std::vector<std::string> const& v,
                                   std::string const& part) {
       for (auto const& l : v)
@@ -595,13 +598,7 @@ void test_paths_and_verbose_lines() {
       return false;
     }
   };
-  auto options = [](lines& l) {
-    rvegen::pipeline_options o;
-    o.info = [&l](std::string const& s) { l.info.push_back(s); };
-    o.warn = [&l](std::string const& s) { l.warn.push_back(s); };
-    o.debug = [&l](std::string const& s) { l.debug.push_back(s); };
-    return o;
-  };
+  auto options = [](lines& l) { return l.options(); };
   auto error_of = [](auto&& f) -> std::string {
     try {
       f();
@@ -721,7 +718,7 @@ void test_paths_and_verbose_lines() {
       if (allow) cfg["generator"]["allow_slow_backend"] = true;
       rvegen::pipeline_options o;
       int polls = 0;
-      o.progress.cancel = [&polls] { return ++polls > 40; };
+      o.cancel = [&polls] { return ++polls > 40; };
       try {
         (void)rvegen::run_pipeline(cfg, o);
       } catch (rvegen::pipeline_cancelled const&) {

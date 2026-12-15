@@ -381,7 +381,7 @@ measure_realisation(nlohmann::json const& config, std::uint64_t seed, double siz
   const std::size_t nx = cells(row.box[0]), ny = cells(row.box[1]);
   const std::size_t nz = dimension == 3 ? cells(row.box[2]) : 1;
   const auto nbins = std::max<std::size_t>(4, static_cast<std::size_t>(max_r / voxel));
-  cancel_fn const cancel = options.progress.cancel;
+  cancel_fn const cancel = options.cancel;
   const auto s2 = two_point_correlations(
       result.shapes, box, nx, ny, nz, nbins,
       ensemble_detail::wraps(config) ? two_point_boundary::periodic
@@ -439,7 +439,7 @@ run_ensemble(nlohmann::json const& config, ensemble_options const& options) {
   rows.reserve(options.sizes.size() * options.seeds.size());
   for (std::size_t i = 0; i < options.sizes.size(); ++i) {
     for (auto seed : options.seeds) {
-      if (options.pipeline.progress.cancel()) throw pipeline_cancelled{};
+      if (options.pipeline.cancel()) throw pipeline_cancelled{};
       options.on_run(options.sizes[i], seed);
       rows.push_back(measure_realisation(scaled[i], seed, options.sizes[i], grid, max_r,
                                          options.gaps, options.pipeline));

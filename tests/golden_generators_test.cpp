@@ -147,8 +147,6 @@ constexpr golden cases[] = {
 
 void run(golden const& g, bool contracted) {
   rvegen::pipeline_options opts;
-  opts.info = [](std::string const&) {};
-  opts.warn = [](std::string const&) {};
   const auto result = rvegen::generate(nlohmann::json::parse(g.config), opts);
   fnv h;
   for (auto const& s : result.shapes) {

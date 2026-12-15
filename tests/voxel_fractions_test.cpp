@@ -53,6 +53,7 @@
 #include "rvegen/postprocess/voxel_grid.h"
 #include "rvegen/postprocess/voxel_writer.h"
 #include "rvegen/postprocess/vtk_legacy_writer.h"
+#include "log_lines.h"
 
 namespace {
 
@@ -509,14 +510,7 @@ json read_example(std::string const& name) {
   return json::parse(in, nullptr, true, true);
 }
 
-struct lines {
-  std::vector<std::string> info, warn;
-  [[nodiscard]] rvegen::pipeline_options options() {
-    rvegen::pipeline_options o;
-    o.info = [this](std::string const& s) { info.push_back(s); };
-    o.warn = [this](std::string const& s) { warn.push_back(s); };
-    return o;
-  }
+struct lines : rvegen::testing::log_lines {
   [[nodiscard]] static std::string find(std::vector<std::string> const& v,
                                         std::string const& part) {
     for (auto const& l : v)

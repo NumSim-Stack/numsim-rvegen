@@ -489,7 +489,7 @@ void test_refusals() {
   // Cancelled: nothing half relaxed comes back.
   rvegen::pipeline_options opts;
   int polls = 0;
-  opts.progress.cancel = [&] { return ++polls > 400; };
+  opts.cancel = [&] { return ++polls > 400; };
   const auto m = message_of([&] {
     (void)rvegen::run_pipeline(config(2, constant(0.0144), 0.8, 3), opts);
   });

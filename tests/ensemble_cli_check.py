@@ -125,7 +125,7 @@ def main():
     r = run(os.path.join(a.work, "missing.json"), "--seeds", "1", "--sizes", "1")
     check(r.returncode == 66, "a missing config is exit 66")
     r = run(os.path.join(a.examples, "plain_weave.json"), "--seeds", "1", "--sizes", "1")
-    check(r.returncode == 78 and "nothing to study" in r.stderr,
+    check(r.returncode == 1 and "nothing to study" in r.stderr,
           f"a weave is refused with a reason: {r.returncode} {r.stderr[:80]!r}")
 
     # Nothing is written for a study that cannot run: an existing table stays.
@@ -134,10 +134,10 @@ def main():
         f.write("earlier\n")
     r = run(os.path.join(a.examples, "plain_weave.json"), "--seeds", "1",
             "--sizes", "1", "--output", keep)
-    check(r.returncode == 78 and open(keep).read() == "earlier\n",
+    check(r.returncode == 1 and open(keep).read() == "earlier\n",
           "a refused study leaves the output file alone")
     r = run(config, "--seeds", "2", "--sizes", "1,0.01", "--output", keep)
-    check(r.returncode == 78 and "falls below one" in r.stderr and
+    check(r.returncode == 1 and "falls below one" in r.stderr and
           open(keep).read() == "earlier\n",
           f"a size too small for one inclusion: {r.returncode} {r.stderr[:80]!r}")
     r = run(config, "--seeds", "2", "--first-seed", "4294967295", "--sizes", "1")

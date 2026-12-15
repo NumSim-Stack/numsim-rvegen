@@ -705,7 +705,6 @@ void test_periodic_images() {
     "termination": {"type": "number_of_inclusions", "target": 2}
   })");
   pipeline_options quiet;
-  quiet.warn = [](std::string const&) {};
   REQUIRE(run_pipeline(two, quiet).shapes.size() == 2);       // no gap: both fit
   two["generator"]["min_gap"] = 0.019;
   REQUIRE(run_pipeline(two, quiet).shapes.size() == 2);       // 0.02 apart

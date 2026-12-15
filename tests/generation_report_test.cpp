@@ -37,6 +37,7 @@
 #include "rvegen/termination/until_full.h"
 #include "rvegen/types.h"
 #include "rvegen/version.h"
+#include "log_lines.h"
 
 namespace {
 int failures = 0;
@@ -68,14 +69,7 @@ json config(std::string const& generator, json termination,
       {"termination", std::move(termination)}};
 }
 
-struct sinks {
-  std::vector<std::string> info, warn;
-  [[nodiscard]] rvegen::pipeline_options options() {
-    rvegen::pipeline_options o;
-    o.info = [this](std::string const& s) { info.push_back(s); };
-    o.warn = [this](std::string const& s) { warn.push_back(s); };
-    return o;
-  }
+struct sinks : rvegen::testing::log_lines {
   [[nodiscard]] static bool has(std::vector<std::string> const& v,
                                 std::string_view part) {
     for (auto const& l : v)

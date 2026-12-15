@@ -31,6 +31,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -51,10 +52,26 @@
 
 namespace {
 
-constexpr int exit_target = 1;   // --strict: the termination target was missed
 constexpr int exit_usage  = 64;  // EX_USAGE
 constexpr int exit_input  = 66;  // EX_NOINPUT
 constexpr int exit_config = 78;  // EX_CONFIG
+
+// What the stderr text sink shows: records from `min` up, the placement
+// lines only with --progress. `suffix` follows each warning line.
+struct text_view {
+  numsim::log::level min = numsim::log::level::info;
+  bool progress = false;
+  std::string suffix;
+};
+
+numsim::log::sink text_sink(text_view const& view) {
+  return [&view](numsim::log::record const& r) {
+    if (r.kind == rvegen::log_events::placement::kind ? !view.progress : r.lvl < view.min) return;
+    auto const line = rvegen::text_line(r);
+    if (line.empty()) return;
+    std::cerr << line << (r.kind == "diagnostic" ? view.suffix : "") << '\n';
+  };
+}
 
 void print_usage(char const* argv0, std::ostream& out = std::cerr) {
   out << "usage: " << argv0 << " [options] <config.json>\n"
@@ -101,14 +118,14 @@ void print_usage(char const* argv0, std::ostream& out = std::cerr) {
       << "                a misspelt section, which would be skipped); with\n"
       << "                this option it is only a warning. Keys starting\n"
       << "                with '_' are always allowed.\n\n"
-      << "  --progress    Emit live progress lines to stderr every 50\n"
+      << "  --progress    Emit live progress lines to stderr every 25\n"
       << "                accepted shapes — \"[progress] placed=X / N | φ=…\".\n"
       << "                Off by default so scripted output stays stable.\n\n"
       << "  --log FILE    Also write a numsim-log run log (JSON Lines, schema/\n"
       << "                rvegen-1.0.schema.json) to FILE: the stages, the\n"
-      << "                placement progress, warnings and the result. The\n"
-      << "                text on stdout and stderr is unchanged. Ignored by\n"
-      << "                --check. \"--log=FILE\" is the same.\n\n"
+      << "                placement progress, the lines of the run, warnings\n"
+      << "                and the result. Ignored by --check. \"--log=FILE\"\n"
+      << "                is the same.\n\n"
       << "  --list-types  Print every registered JSON \"type\" per registry as\n"
       << "                Markdown (README.md embeds this) and exit. No other\n"
       << "                argument may be given.\n\n"
@@ -167,7 +184,8 @@ int print_schema(std::optional<std::string> const& type) {
 }
 
 // "rvegen ensemble <config> --seeds N --sizes a,b,c ...".
-int run_ensemble_command(int argc, char** argv) {
+int run_ensemble_command(int argc, char** argv, numsim::log::logger& log,
+                         text_view& view) {
   std::string config_path, output = "ensemble.csv";
   rvegen::ensemble_options options;
   std::uint64_t n_seeds = 0, first_seed = 1;
@@ -259,10 +277,13 @@ int run_ensemble_command(int argc, char** argv) {
   options.on_run = [&](double size, std::uint64_t seed) {
     running_size = size;
     running_seed = seed;
+    std::ostringstream suffix;
+    suffix << " (size " << size << ", seed " << seed << ")";
+    view.suffix = suffix.str();
   };
-  options.pipeline.warn = [&](std::string const& line) {
-    std::cerr << line << " (size " << running_size << ", seed " << running_seed << ")\n";
-  };
+  // The runs' own lines are not shown, their warnings are.
+  view.min = numsim::log::level::warning;
+  options.pipeline.log = log;
   options.pipeline.input_dir = std::filesystem::path{config_path}.parent_path();
   if (options.pipeline.input_dir.empty()) options.pipeline.input_dir = ".";
   options.pipeline.input_cwd_fallback = true;
@@ -344,9 +365,9 @@ std::optional<int> run_standalone_option(int argc, char** argv) {
   return schema ? print_schema(type) : list_types();
 }
 
-int run(int argc, char** argv, numsim::log::logger& log) {
+int run(int argc, char** argv, numsim::log::logger& log, text_view& view) {
   if (argc >= 2 && std::string_view{argv[1]} == "ensemble")
-    return run_ensemble_command(argc, argv);
+    return run_ensemble_command(argc, argv, log, view);
   if (auto const rc = run_standalone_option(argc, argv)) return *rc;
   // Options may come before or after the config file.
   bool show_progress = false;
@@ -472,11 +493,10 @@ int run(int argc, char** argv, numsim::log::logger& log) {
   // assignment and post-processing all live in the library so the Python
   // bindings run exactly the same code.
   rvegen::pipeline_options opts;
-  if (!quiet)
-    opts.info = [](std::string const& line) { std::cout << line << '\n'; };
-  opts.warn = [](std::string const& line) { std::cerr << line << '\n'; };
-  if (verbose)
-    opts.debug = [](std::string const& line) { std::cout << line << '\n'; };
+  opts.log = log;
+  if (quiet) view.min = numsim::log::level::warning;
+  if (verbose) view.min = numsim::log::level::debug;
+  view.progress = show_progress;
 
   opts.strict_keys = !allow_unknown_keys;
   opts.strict_targets = strict;
@@ -511,31 +531,11 @@ int run(int argc, char** argv, numsim::log::logger& log) {
     return EXIT_SUCCESS;
   }
 
-  // Optional `--progress` hook: "[progress] placed=X / N | φ=…" lines on
-  // stderr, off by default to keep CLI output stable for scripting.
-  if (show_progress) {
-    opts.progress.on_progress = [](rvegen::progress_info info) {
-      std::cerr << "[progress] placed=" << info.shapes_placed;
-      if (info.shapes_target > 0) {
-        std::cerr << " / " << info.shapes_target;
-      }
-      if (info.volume_fraction > 0.0) {
-        std::cerr << " | φ=" << info.volume_fraction;
-      }
-      std::cerr << '\n';
-    };
-    // 25 is a compromise: fires often enough to show progress on the
-    // small example RVEs (~10–50 shapes) while not spamming the
-    // terminal on a 1000-shape run.
-    opts.progress.emit_every = 25;
-  }
-
   if (log_path) {
     log.add_sink(numsim::log::throttle(
         numsim::log::logger::jsonl_file(
             *log_path, numsim::log::make_header("rvegen", rvegen::version, {{"rvegen", "1.0"}})),
         std::chrono::milliseconds{500}, {"progress", "rvegen.placement"}));
-    opts.log = &log;
   }
   (void)rvegen::run_pipeline(config, opts);
 
@@ -545,24 +545,21 @@ int run(int argc, char** argv, numsim::log::logger& log) {
 } // namespace
 
 int main(int argc, char** argv) {
+  text_view view;
   numsim::log::logger log;
-  auto const stop = [&log](std::string const& reason, rvegen::generation_report const* report = nullptr) {
-    numsim::log::core::stop s{reason, {}, {}};
-    if (report && report->has_target) {
-      s.reached = report->achieved;
-      s.target = report->target;
-    }
-    log.emit(s, numsim::log::level::error);
-  };
+  log.add_sink(text_sink(view));
   try {
-    return run(argc, argv, log);
-  } catch (rvegen::target_not_reached const& e) {
-    stop(e.what(), &e.report);
-    std::cerr << "rvegen: error: target not reached - " << e.what() << '\n';
-    return exit_target;
+    return run(argc, argv, log, view);
   } catch (std::exception const& e) {
-    stop(e.what());
-    std::cerr << "rvegen: error: " << e.what() << '\n';
-    return exit_config;
+    numsim::log::core::stop stop{e.what(), {}, {}};
+    if (auto const* missed = dynamic_cast<rvegen::target_not_reached const*>(&e)) {
+      stop.reason = std::string{"target not reached - "} + e.what();
+      if (missed->report.has_target) {
+        stop.reached = missed->report.achieved;
+        stop.target = missed->report.target;
+      }
+    }
+    log.emit(stop, numsim::log::level::error);
+    return EXIT_FAILURE;
   }
 }

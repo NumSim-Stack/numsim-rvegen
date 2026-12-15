@@ -1,7 +1,8 @@
 // `rvegen --log FILE`: the numsim-log run log of a small run has the header,
 // the stage, placement, progress and result records with their required keys;
 // a jammed placement writes rve.volume_fraction_short, a missed count
-// rve.count_short; a strict miss ends with `stop` (error) and exit 1; a large
+// rve.count_short; a strict miss ends with `stop` (error, no warning before
+// it) and exit 1; the text on stderr is the run's lines; a large
 // placement writes a bounded number of records; no --log, no log file.
 //
 // Usage: rvegen_run_log_test <rvegen executable>
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <random>
 #include <string>
 #include <vector>
@@ -81,7 +83,13 @@ struct outcome {
   int code = -1;
   double seconds = 0;
   std::vector<json> log;
+  std::string out, err;   // stdout, stderr
 };
+
+std::string read_text(fs::path const &file) {
+  std::ifstream in{file};
+  return {std::istreambuf_iterator<char>{in}, {}};
+}
 
 std::vector<json> read_log(fs::path const &file) {
   std::vector<json> lines;
@@ -95,12 +103,15 @@ outcome run(std::string const &exe, fs::path const &dir, json const &cfg, bool w
   std::ofstream{dir / "cfg.json"} << cfg.dump();
   auto const cmd = "\"" + exe + "\" --output-dir \"" + dir.string() + "\"" +
                    (with_log ? " --log \"" + (dir / "run.jsonl").string() + "\"" : "") + " \"" +
-                   (dir / "cfg.json").string() + "\" > \"" + (dir / "out.txt").string() + "\" 2>&1";
+                   (dir / "cfg.json").string() + "\" > \"" + (dir / "out.txt").string() + "\" 2> \"" +
+                   (dir / "err.txt").string() + "\"";
   auto const t0 = std::chrono::steady_clock::now();
   outcome o;
   o.code = exit_code(std::system(cmd.c_str()));
   o.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   o.log = read_log(dir / "run.jsonl");
+  o.out = read_text(dir / "out.txt");
+  o.err = read_text(dir / "err.txt");
   return o;
 }
 
@@ -130,8 +141,14 @@ void check_records(std::vector<json> const &log) {
     else if (e == "diagnostic") REQUIRE(has(r, {"severity", "code", "message"}));
     else if (e == "result") REQUIRE(has(r, {"values"}) && has(r["values"], {"volume_fraction", "shape_count", "seed"}));
     else if (e == "stop") REQUIRE(has(r, {"reason"}));
+    else if (e == "message") REQUIRE(has(r, {"text"}) && (r["level"] == "info" || r["level"] == "debug"));
     else REQUIRE(false);
   }
+}
+
+// A missed target (not a writer's warning or "no postprocess entries").
+bool placement_diagnostic(json const &r) {
+  return r.value("event", "") == "diagnostic" && r.value("code", "").ends_with("_short");
 }
 
 std::size_t count(std::vector<json> const &log, std::string const &event) {
@@ -161,10 +178,14 @@ int main(int argc, char **argv) {
     REQUIRE((types == std::vector<std::string>{"voxel", "svg"}));
     REQUIRE(count(small.log, "rvegen.placement") >= 1);
     REQUIRE(count(small.log, "progress") >= 1);
-    REQUIRE(count(small.log, "diagnostic") == 0);
+    for (auto const &r : small.log) REQUIRE(!placement_diagnostic(r));
     REQUIRE(count(small.log, "result") == 1 && small.log.back()["event"] == "result");
     REQUIRE(small.log.back()["values"]["shape_count"] == 10 && small.log.back()["values"]["seed"] == 7);
     REQUIRE(fs::exists(dir.path / "a.vox"));
+    // The run's lines are the stderr text sink's; stdout stays empty.
+    REQUIRE(small.out.empty());
+    REQUIRE(small.err.find("rvegen: generated 10 shapes\n") != std::string::npos);
+    REQUIRE(small.err.find("rvegen: post-process 'svg' done\n") != std::string::npos);
   }
 
   {
@@ -175,12 +196,13 @@ int main(int argc, char **argv) {
     check_records(jam.log);
     std::size_t diag = 0;
     for (auto const &r : jam.log)
-      if (r.value("event", "") == "diagnostic") {
+      if (placement_diagnostic(r)) {
         ++diag;
         REQUIRE(r["code"] == "rve.volume_fraction_short" && r["level"] == "warning" && r["severity"] == "warning");
       }
     REQUIRE(diag == 1);
     REQUIRE(count(jam.log, "result") == 1);
+    REQUIRE(jam.err.find("rvegen: warning - volume_fraction: reached ") != std::string::npos);
   }
 
   {
@@ -190,7 +212,7 @@ int main(int argc, char **argv) {
     check_records(miss.log);
     std::size_t diag = 0;
     for (auto const &r : miss.log)
-      if (r.value("event", "") == "diagnostic") {
+      if (placement_diagnostic(r)) {
         ++diag;
         REQUIRE(r["code"] == "rve.count_short" && r["severity"] == "warning");
       }
@@ -199,24 +221,25 @@ int main(int argc, char **argv) {
   }
 
   {
-    // Strict: the diagnostic, then `stop` (error) with reached and target, exit 1, no result.
+    // Strict: `stop` (error) with reached and target, exit 1, no warning, no result.
     temp_dir dir{"strict"};
     auto const strict =
         run(exe, dir.path, config({{"type", "volume_fraction"}, {"target_fraction", 0.9}}, 300, true, true), true);
     REQUIRE(strict.code == 1);
     check_records(strict.log);
     REQUIRE(count(strict.log, "result") == 0);
-    REQUIRE(count(strict.log, "diagnostic") == 1);
-    REQUIRE(strict.log.size() >= 3);
-    if (strict.log.size() >= 3) {
-      auto const &diag = strict.log[strict.log.size() - 2];
+    for (auto const &r : strict.log) REQUIRE(!placement_diagnostic(r));
+    REQUIRE(strict.log.size() >= 2);
+    if (strict.log.size() >= 2) {
       auto const &stop = strict.log.back();
-      REQUIRE(diag.value("event", "") == "diagnostic" && diag["code"] == "rve.volume_fraction_short");
       REQUIRE(stop.value("event", "") == "stop" && stop["level"] == "error");
       REQUIRE(has(stop, {"reason", "reached", "target"}));
       REQUIRE(stop.value("target", 0.0) == 0.9 && stop.value("reached", 1.0) < 0.9);
     }
     REQUIRE(!fs::exists(dir.path / "a.vox"));
+    REQUIRE(strict.err.find("rvegen: error: target not reached - volume_fraction: reached ") !=
+            std::string::npos);
+    REQUIRE(strict.err.find("warning") == std::string::npos);
   }
 
   {

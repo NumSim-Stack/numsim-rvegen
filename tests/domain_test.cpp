@@ -152,8 +152,6 @@ void test_mixed_dimensions_fail_at_load() {
   rvegen::register_all_types();
   auto message = [](json const& cfg, bool check_only) {
     rvegen::pipeline_options o;
-    o.info = [](std::string const&) {};
-    o.warn = [](std::string const&) {};
     return invalid([&] {
       if (check_only) rvegen::check_config(cfg, o);
       else (void)rvegen::generate(cfg, o);
@@ -195,7 +193,6 @@ void test_mixed_dimensions_fail_at_load() {
   c["domain_box"] = {2.0, 1.0};
   c["shapes"] = json::array({circle_input});
   rvegen::pipeline_options o;
-  o.info = [](std::string const&) {};
   const auto r = rvegen::generate(c, o);
   REQUIRE(r.domain_box.is_2d() && r.domain_box.measure() == 2.0);
   REQUIRE(r.shapes.size() == 3);

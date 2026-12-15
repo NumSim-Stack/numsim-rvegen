@@ -274,7 +274,7 @@ void test_rows() {
         "scaling errors come before the first run");
   // Cancellation.
   rvegen::ensemble_options c;
-  c.pipeline.progress.cancel = [] { return true; };
+  c.pipeline.cancel = [] { return true; };
   bool cancelled = false;
   try {
     (void)rvegen::run_ensemble(base, c);

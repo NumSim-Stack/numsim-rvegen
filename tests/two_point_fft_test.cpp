@@ -349,8 +349,6 @@ rvegen::pipeline_result periodic_spheres() {
   })");
   rvegen::pipeline_options opts;
   opts.run_postprocess = false;
-  opts.info = [](std::string const&) {};
-  opts.warn = [](std::string const&) {};
   return rvegen::run_pipeline(config, opts);
 }
 
@@ -683,8 +681,6 @@ void test_post_process() {
                      "nx": 96, "ny": 96, "nbins": 16}]
   })");
   rvegen::pipeline_options opts;
-  opts.info = [](std::string const&) {};
-  opts.warn = [](std::string const&) {};
   auto run = [&] {
     std::remove(path.c_str());
     auto result = rvegen::run_pipeline(config, opts);

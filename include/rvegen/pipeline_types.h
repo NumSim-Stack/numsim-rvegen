@@ -24,6 +24,7 @@
 #include "generators/rve_generator_base.h"
 #include "phase/phase.h"
 #include "postprocess/post_process_base.h"
+#include "run_log.h"
 
 // Compiled mode (#133). Registering every built-in type instantiates every
 // generator, writer and distribution, so each translation unit that runs a
@@ -43,10 +44,6 @@
 #define RVEGEN_PIPELINE_INLINE inline
 #endif
 
-namespace numsim::log {
-class logger;
-}
-
 namespace rvegen {
 
 template <typename T>
@@ -59,8 +56,15 @@ class context;   // context.h
 void register_all_types();
 #endif
 
-// Thrown by generate() when `progress.cancel` reports true after the
-// generator returned: the (partial) result is dropped and no writer runs.
+// A logger without sinks: the default of pipeline_options::log. Do not add
+// sinks to it; pass a logger of your own instead.
+[[nodiscard]] inline numsim::log::logger& silent_logger() {
+  static numsim::log::logger log;
+  return log;
+}
+
+// Thrown by generate() when `cancel` reports true after the generator
+// returned: the (partial) result is dropped and no writer runs.
 struct pipeline_cancelled : std::runtime_error {
   pipeline_cancelled() : std::runtime_error{"rvegen: run cancelled"} {}
 };
@@ -68,21 +72,20 @@ struct pipeline_cancelled : std::runtime_error {
 struct pipeline_options {
   // Overrides the config's "seed" key when set (default 42 if neither).
   std::optional<std::uint64_t> seed;
-  progress_options progress;
+  // Polled during the placement and between post-processes; true stops the
+  // run (pipeline_cancelled). Not an event: a control input.
+  std::function<bool()> cancel = [] { return false; };
   // Run the config's "postprocess" entries (writers with output paths).
   bool run_postprocess = true;
-  // Line sinks. `info` gets CLI stdout lines (no trailing newline),
-  // `warn` the stderr warnings. Both default to no-ops.
-  std::function<void(std::string const&)> info = [](std::string const&) {};
-  std::function<void(std::string const&)> warn = [](std::string const&) {};
-  // Detail lines for a verbose run: where the seed came from, which
-  // parameters of a block took their default, how a relative path was
-  // resolved. Default: no-op.
-  std::function<void(std::string const&)> debug = [](std::string const&) {};
-  // Run log (numsim-core log/logger.h): the pipeline emits its stages, the
-  // placement progress, the diagnostics for a missed target and the result
-  // into it. Not owned; it must outlive the calls. nullptr: no log.
-  numsim::log::logger* log = nullptr;
+  // Everything the pipeline reports goes to this logger (numsim-core
+  // log/logger.h), the caller attaches the sinks: `message` lines (info;
+  // debug for the details of a verbose run: defaults used per block,
+  // resolved paths, the seed), `diagnostic` warnings, `stage` begin/end of
+  // "placement" and each "postprocess", `progress` and `rvegen.placement`
+  // during the placement, and `result` at the end of run_pipeline. Not
+  // owned; it must outlive the calls. rvegen::text_line (run_log.h) gives
+  // the line the CLI prints for a record.
+  std::reference_wrapper<numsim::log::logger> log{silent_logger()};
   // File paths in the config. A string parameter of a block whose key ends
   // in "_path" names a file: "output_path" of a post-process is written,
   // any other one ("mesh_path") is read.

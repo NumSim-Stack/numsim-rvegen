@@ -92,11 +92,12 @@ per run for studies over many seeds.
 a header (`rvegen`, its version, vocabularies `core` and `rvegen` 1.0), then
 `stage` records (placement, and each post-process with its `type`),
 `rvegen.placement` and `progress` (at most one of each per 0.5 s, plus the
-final ones), a `diagnostic` with code `rve.volume_fraction_short` or
-`rve.count_short` when the placement ends below the target, `result` (volume
-fraction, shape count, seed) and `stop` on failure. The schema of the `rvegen`
-vocabulary is `schema/rvegen-1.0.schema.json`; the text on stdout and stderr
-does not change.
+final ones), the lines of the run as `message` records, warnings as
+`diagnostic` (code `rve.volume_fraction_short` or `rve.count_short` when the
+placement ends below the target), `result` (volume fraction, shape count,
+seed) and `stop` on failure. The schema of the `rvegen` vocabulary is
+`schema/rvegen-1.0.schema.json`. The text on stderr is the same run log
+as readable lines.
 
 **Files and output.** A relative input path in a config (`mesh_path`) is
 resolved against the directory of the config file, so a config and its data
@@ -110,8 +111,8 @@ working directory, or against `--output-dir DIR` (an existing directory).
 ./build/rvegen --verbose examples/voronoi_3d.json            # + defaults used per block, resolved paths, seed
 ```
 
-`--quiet` silences the progress lines on stdout; warnings and errors still go
-to stderr.
+The lines of a run go to stderr. `--quiet` silences all but warnings and
+errors; `--progress` adds the placement progress.
 
 The compiler must provide C++23 `<print>` (GCC 14+, or Clang 17+ with a recent
 libc++/libstdc++). With a system default of GCC 13 the configure step stops at

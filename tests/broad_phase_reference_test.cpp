@@ -84,7 +84,6 @@ struct exhaustive_search {
 
 std::vector<placed> run(json const& cfg, bool exhaustive) {
   rvegen::pipeline_options quiet;
-  quiet.warn = [](std::string const&) {};
   const auto result = [&] {
     const exhaustive_search hook{exhaustive};
     return rvegen::run_pipeline(cfg, quiet);
