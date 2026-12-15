@@ -44,6 +44,7 @@
 #include "rvegen/io/stream_position.h"
 #include "rvegen/pipeline.h"
 #include "rvegen/registry/registry_types.h"
+#include "rvegen/run_log.h"
 #include "rvegen/schema/registry_schema.h"
 
 namespace {
@@ -101,6 +102,11 @@ void print_usage(char const* argv0, std::ostream& out = std::cerr) {
       << "  --progress    Emit live progress lines to stderr every 50\n"
       << "                accepted shapes — \"[progress] placed=X / N | φ=…\".\n"
       << "                Off by default so scripted output stays stable.\n\n"
+      << "  --log FILE    Also write a numsim-log run log (JSON Lines, schema/\n"
+      << "                rvegen-1.0.schema.json) to FILE: the stages, the\n"
+      << "                placement progress, warnings and the result. The\n"
+      << "                text on stdout and stderr is unchanged. Ignored by\n"
+      << "                --check. \"--log=FILE\" is the same.\n\n"
       << "  --list-types  Print every registered JSON \"type\" per registry as\n"
       << "                Markdown (README.md embeds this) and exit. No other\n"
       << "                argument may be given.\n\n"
@@ -349,12 +355,14 @@ int run(int argc, char** argv) {
   bool strict = false;
   std::optional<std::string> output_dir;
   std::optional<std::string> input_dir;
+  std::optional<std::string> log_path;
   char const* config_path = nullptr;
   bool options_ended = false;   // after "--" everything is a file name
   // "--name DIR" or "--name=DIR"; an empty or missing DIR is a usage error.
   auto directory_option = [&](std::string const& arg, int& i,
                               std::string_view name,
-                              std::optional<std::string>& value) -> int {
+                              std::optional<std::string>& value,
+                              std::string_view what = "a directory") -> int {
     std::string dir;
     if (arg.size() > name.size()) {
       dir = arg.substr(name.size() + 1);   // after "--name="
@@ -365,7 +373,7 @@ int run(int argc, char** argv) {
       dir = argv[++i];
     }
     if (dir.empty()) {
-      std::cerr << "rvegen: option '" << name << "' needs a directory\n\n";
+      std::cerr << "rvegen: option '" << name << "' needs " << what << "\n\n";
       print_usage(argv[0]);
       return exit_usage;
     }
@@ -417,6 +425,8 @@ int run(int argc, char** argv) {
       if (int rc = directory_option(arg, i, "--output-dir", output_dir)) return rc;
     } else if (is_option(arg, "--input-dir")) {
       if (int rc = directory_option(arg, i, "--input-dir", input_dir)) return rc;
+    } else if (is_option(arg, "--log")) {
+      if (int rc = directory_option(arg, i, "--log", log_path, "a file name")) return rc;
     } else if (arg.starts_with("--")) {
       std::cerr << "rvegen: unknown option '" << arg << "'\n\n";
       print_usage(argv[0]);
@@ -518,7 +528,12 @@ int run(int argc, char** argv) {
     opts.progress.emit_every = 25;
   }
 
-  (void)rvegen::run_pipeline(config, opts);
+  if (log_path) {
+    rvegen::run_log log{*log_path};
+    (void)log.run(config, opts);
+  } else {
+    (void)rvegen::run_pipeline(config, opts);
+  }
 
   return EXIT_SUCCESS;
 }

@@ -87,6 +87,16 @@ A `{"type": "run_summary", "output_path": "run.json"}` entry under
 rvegen version, the config, the shape count and the volume fraction, one file
 per run for studies over many seeds.
 
+**Run log.** `--log run.jsonl` also writes a
+[numsim-log](https://github.com/NumSim-Stack/numsim-core) run log (JSON Lines):
+a header (`rvegen`, its version, vocabularies `core` and `rvegen` 1.0), then
+`rvegen.stage` (placement, voxelisation, outputs), `rvegen.placement`,
+`progress`, a `diagnostic` with code `rve.volume_fraction_short` when the
+placement ends below the target fraction, `result` (volume fraction, shape
+count, seed) and `stop` on failure. The schema of the `rvegen` vocabulary is
+`schema/rvegen-1.0.schema.json`; the text on stdout and stderr does not change.
+The log needs numsim-core with `log/logger.h`.
+
 **Files and output.** A relative input path in a config (`mesh_path`) is
 resolved against the directory of the config file, so a config and its data
 can be run from anywhere. A relative `output_path` is resolved against the

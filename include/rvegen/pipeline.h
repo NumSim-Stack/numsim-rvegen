@@ -760,7 +760,9 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
       post_process_base<double>& p;
       ~detach() { p.set_log(nullptr); }
     } const detach_log{*pp};
+    opts.on_post_process(type, true);
     pp->run(result.shapes, result.domain_box);
+    opts.on_post_process(type, false);
     opts.info("rvegen: post-process '" + type + "' done");
     result.post_processes_run.push_back(std::move(type));
   }

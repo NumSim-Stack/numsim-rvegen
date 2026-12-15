@@ -727,6 +727,12 @@ add_test(NAME schema_cli_test
          COMMAND rvegen_schema_cli_test $<TARGET_FILE:rvegen>
                  ${CMAKE_CURRENT_SOURCE_DIR}/examples)
 
+# `rvegen --log FILE`: the numsim-log run log (#219).
+add_executable(rvegen_run_log_test tests/run_log_test.cpp)
+target_link_libraries(rvegen_run_log_test PRIVATE nlohmann_json::nlohmann_json)
+add_dependencies(rvegen_run_log_test rvegen)
+add_test(NAME run_log_test COMMAND rvegen_run_log_test $<TARGET_FILE:rvegen>)
+
 add_executable(rvegen_voronoi_robustness_test tests/voronoi_robustness_test.cpp)
 target_link_libraries(rvegen_voronoi_robustness_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME voronoi_robustness_test COMMAND rvegen_voronoi_robustness_test)
@@ -807,6 +813,9 @@ target_link_libraries(rvegen PRIVATE
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 install(TARGETS rvegen
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(FILES schema/rvegen-1.0.schema.json
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/rvegen
 )
 
 # `cmake --build build --target gallery` renders every config in examples/

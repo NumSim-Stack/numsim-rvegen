@@ -75,6 +75,10 @@ struct pipeline_options {
   // parameters of a block took their default, how a relative path was
   // resolved. Default: no-op.
   std::function<void(std::string const&)> debug = [](std::string const&) {};
+  // Called with the type of each post-process before (true) and after
+  // (false) it runs. Default: no-op.
+  std::function<void(std::string const&, bool)> on_post_process =
+      [](std::string const&, bool) {};
   // File paths in the config. A string parameter of a block whose key ends
   // in "_path" names a file: "output_path" of a post-process is written,
   // any other one ("mesh_path") is read.
