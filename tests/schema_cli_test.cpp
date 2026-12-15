@@ -94,10 +94,15 @@ struct scratch_files {
 };
 scratch_files const scratch;
 
+enum class exit_status : int { success = EXIT_SUCCESS, failure = EXIT_FAILURE, usage = 2 };
+
 struct run_result {
   int exit_code = -1;
   std::string out;
   std::string err;
+  bool succeeded() const { return exit_code == std::to_underlying(exit_status::success); }
+  bool failed() const { return exit_code == std::to_underlying(exit_status::failure); }
+  bool usage_error() const { return exit_code == std::to_underlying(exit_status::usage); }
 };
 
 std::string slurp(std::filesystem::path const& path) {
@@ -728,7 +733,7 @@ int main(int argc, char** argv) {
   std::string const cli = "\"" + std::string{argv[1]} + "\"";
 
   auto const all = run_cli(cli + " --schema");
-  if (all.exit_code != 0 || !all.err.empty())
+  if (!all.succeeded() || !all.err.empty())
     fail("--schema does not exit 0 silently", all);
   json schema;
   try {
@@ -775,11 +780,11 @@ int main(int argc, char** argv) {
   auto const one = run_cli(cli + " --schema circle_input");
   json expected = json::object();
   expected["shapes"]["circle_input"] = schema["shapes"]["circle_input"];
-  if (one.exit_code != 0 || !one.err.empty() ||
+  if (!one.succeeded() || !one.err.empty() ||
       json::parse(one.out, nullptr, false) != expected)
     fail("--schema circle_input", one);
   auto const joined = run_cli(cli + " --schema=circle_input");
-  if (joined.exit_code != 0 || !joined.err.empty() ||
+  if (!joined.succeeded() || !joined.err.empty() ||
       json::parse(joined.out, nullptr, false) != expected)
     fail("--schema=circle_input", joined);
 
@@ -793,7 +798,7 @@ int main(int argc, char** argv) {
         "--schema circle_input cfg.json", "--list-types --schema",
         "--list-types extra", "cfg.json --list-types", "--list-types --check"}) {
     auto const r = run_cli(cli + " " + args);
-    if (r.exit_code != 2 || !r.out.empty() || r.err.empty())
+    if (!r.usage_error() || !r.out.empty() || r.err.empty())
       fail(std::string{"'"} + args +
                "' must exit 2, print a message on standard error and nothing "
                "on standard output",
@@ -801,21 +806,21 @@ int main(int argc, char** argv) {
   }
   for (char const* args : {"--schema no_such_type_xyz", "--schema=no_such_type_xyz"}) {
     auto const r = run_cli(cli + " " + args);
-    if (r.exit_code != 1 || !r.out.empty() || line_count(r.err) != 1)
+    if (!r.failed() || !r.out.empty() || line_count(r.err) != 1)
       fail(std::string{"'"} + args + "' must exit 1 with one line on standard error", r);
   }
   auto const types = run_cli(cli + " --list-types");
-  if (types.exit_code != 0 || types.out.find("`circle_input`") == std::string::npos ||
+  if (!types.succeeded() || types.out.find("`circle_input`") == std::string::npos ||
       !types.err.empty())
     fail("--list-types", types);
 
   auto const help = run_cli(cli + " --help");
-  if (help.exit_code != 0 || !help.err.empty() ||
+  if (!help.succeeded() || !help.err.empty() ||
       help.out.find("--schema") == std::string::npos ||
       !has_token(help.out, "-h,--help") || !has_synopsis(help.out))
     fail("--help does not mention --schema and -h", help);
   auto const usage = run_cli(cli);
-  if (usage.exit_code != 2 || !has_token(usage.err, "-h,--help") ||
+  if (!usage.usage_error() || !has_token(usage.err, "-h,--help") ||
       !has_synopsis(usage.err))
     fail("the usage text does not list -h", usage);
 

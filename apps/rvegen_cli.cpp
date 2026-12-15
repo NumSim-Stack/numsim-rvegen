@@ -50,6 +50,11 @@
 
 namespace {
 
+enum class exit_status : int { success = EXIT_SUCCESS, failure = EXIT_FAILURE, usage = 2 };
+
+// Thrown after the message is printed; main maps it to exit_status::usage.
+struct usage_error {};
+
 template <typename Registry>
 void print_registry(char const* title, Registry const& reg) {
   auto names = reg.registered_types();
@@ -361,7 +366,8 @@ int run(int argc, char** argv) {
   try {
     app.parse(argc, argv);
   } catch (CLI::ParseError const& e) {
-    return app.exit(e) == 0 ? 0 : 2;   // help is 0, every usage error 2
+    if (app.exit(e) != 0) throw usage_error{};   // help succeeds
+    return EXIT_SUCCESS;
   }
 
   // CLI11 accepts "--check=true" on a flag: no flag takes a value.
@@ -371,7 +377,7 @@ int run(int argc, char** argv) {
         if (opt->get_expected_max() == 0 && !opt->get_lnames().empty() &&
             std::string_view{argv[i]}.starts_with("--" + opt->get_lnames().front() + "=")) {
           std::cerr << "rvegen: flag '--" << opt->get_lnames().front() << "' takes no value\n";
-          return 2;
+          throw usage_error{};
         }
 
   // CLI11 drops an empty value (--output-dir=, --output-dir ""): look at argv.
@@ -380,14 +386,14 @@ int run(int argc, char** argv) {
       if (std::string{argv[i]} == std::string{name} + "=" ||
           (std::string{argv[i]} == name && i + 1 < argc && argv[i + 1][0] == '\0')) {
         std::cerr << "rvegen: option '" << name << "' needs a directory\n";
-        return 2;
+        throw usage_error{};
       }
   // A directory is not an option that was meant as a flag ("--output-dir -x").
   for (auto const& [name, value] : {std::pair{"--output-dir", &cli.output_dir},
                                     std::pair{"--input-dir", &cli.input_dir}})
     if (!value->empty() && value->front() == '-') {
       std::cerr << "rvegen: option '" << name << "' needs a directory\n";
-      return 2;
+      throw usage_error{};
     }
   bool empty_schema_type = false;
   for (int i = 1; i + 1 < argc; ++i)
@@ -400,12 +406,12 @@ int run(int argc, char** argv) {
       if (opt->count() > 0 && opt->get_name() != "--help") {
         std::cerr << "rvegen: '" << opt->get_name()
                   << "' cannot be combined with ensemble; give options after it\n";
-        return 2;
+        throw usage_error{};
       }
     if (ens.first_seed > 4294967295ull ||
         ens.seeds - 1 > 4294967295ull - ens.first_seed) {
       std::cerr << "rvegen: ensemble seeds must stay <= 4294967295\n";
-      return 2;
+      throw usage_error{};
     }
     return run_ensemble(ens);
   }
@@ -424,14 +430,14 @@ int run(int argc, char** argv) {
                                                    : "--schema takes no other argument "
                                                      "than a type name")
                 << '\n';
-      return 2;
+      throw usage_error{};
     }
     if (list_types_flag) return list_types();
     if (std::any_of(argv + 1, argv + argc, [](char const* a) {
           return std::string_view{a} == "--schema=";
         })) {
       std::cerr << "rvegen: --schema= needs a type name\n";
-      return 2;
+      throw usage_error{};
     }
     return print_schema(empty_schema_type ? std::optional<std::string>{std::string{}}
                        : schema_type.empty() ? std::nullopt
@@ -440,7 +446,7 @@ int run(int argc, char** argv) {
 
   if (cli.config_path.empty()) {
     std::cerr << app.help();
-    return 2;
+    throw usage_error{};
   }
   return run_config(cli);
 }
@@ -450,10 +456,12 @@ int run(int argc, char** argv) {
 int main(int argc, char** argv) {
   try {
     return run(argc, argv);
+  } catch (usage_error const&) {
+    return std::to_underlying(exit_status::usage);
   } catch (std::exception const& e) {
     bool const target = dynamic_cast<rvegen::target_not_reached const*>(&e) != nullptr;
     std::cerr << "rvegen: error: " << (target ? "target not reached - " : "")
               << e.what() << '\n';
-    return 1;
+    return std::to_underlying(exit_status::failure);
   }
 }
