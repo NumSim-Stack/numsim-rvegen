@@ -93,10 +93,10 @@ public:
       const T ex = b[0] - a[0], ey = b[1] - a[1];
       const T len = std::hypot(ex, ey);
       if (!(len > T{0})) continue;
-      T far = T{0};
+      T reach = T{0};
       for (auto const& v : _vertices)
-        far = std::max(far, std::abs(ex * (v[1] - a[1]) - ey * (v[0] - a[0])));
-      width = std::min(width, far / len);
+        reach = std::max(reach, std::abs(ex * (v[1] - a[1]) - ey * (v[0] - a[0])));
+      width = std::min(width, reach / len);
     }
     return std::isfinite(width) ? width : T{0};
   }

@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "test_temp.h"
 #include "rvegen/distributions/constant_distribution.h"
 #include "rvegen/distributions/distribution_base.h"
 #include "rvegen/distributions/uniform_rotation.h"
@@ -349,7 +350,7 @@ void test_uniform_orientation_is_isotropic() {
   // Through the JSON registry path: orientation "uniform" + U(0,1).
   rvegen::register_all_distributions<>();
   rvegen::register_all_inputs<>();
-  const auto path = write_tet_stl("/tmp/rvegen_test_mesh_transform_iso.stl");
+  const auto path = write_tet_stl(test_temp_file("rvegen_test_mesh_transform_iso.stl"));
   std::mt19937 engine{12345};
   const auto dist_specs = nlohmann::json::parse(R"({
     "p": {"type": "constant", "value": 0.0},
@@ -414,7 +415,7 @@ void test_uniform_orientation_is_isotropic() {
 }
 
 void test_input_euler_and_scale() {
-  const auto path = write_tet_stl("/tmp/rvegen_test_mesh_transform_euler.stl");
+  const auto path = write_tet_stl(test_temp_file("rvegen_test_mesh_transform_euler.stl"));
   rvegen::constant_distribution<double> zero{0.0}, quarter{pi / 2}, two{2.0};
   rvegen::mesh_inclusion_input<double> input{path, zero, zero, zero};
   input.set_euler_zyz_orientation(quarter, zero, zero);
@@ -436,7 +437,7 @@ void test_input_euler_and_scale() {
 void test_input_rejects_unused_orientation_keys() {
   rvegen::register_all_distributions<>();
   rvegen::register_all_inputs<>();
-  const auto path = write_tet_stl("/tmp/rvegen_test_mesh_transform_keys.stl");
+  const auto path = write_tet_stl(test_temp_file("rvegen_test_mesh_transform_keys.stl"));
   std::mt19937 engine{1};
   const auto dist_specs = nlohmann::json::parse(R"({
     "p": {"type": "constant", "value": 0.0},

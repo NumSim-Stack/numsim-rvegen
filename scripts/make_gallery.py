@@ -109,6 +109,15 @@ class Tools:
     no_sandbox: bool = False
 
 
+def link_from(out_dir: Path, target: Path) -> str:
+    """`target` as a link relative to `out_dir`; absolute when the two are on
+    different Windows drives (no relative path exists)."""
+    try:
+        return Path(os.path.relpath(target, out_dir)).as_posix()
+    except ValueError:
+        return Path(target).resolve().as_posix()
+
+
 def run_tool(cmd: list[str], timeout: int, **kw) -> subprocess.CompletedProcess:
     """Run an external tool; on failure raise with the tail of its output."""
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
@@ -229,7 +238,7 @@ def planned_pngs(cfg: dict, slug: str) -> list[str]:
 
 
 def process(cfg_path: Path, slug: str, out_dir: Path, work_root: Path, tools: Tools) -> Result:
-    cfg = json.loads(cfg_path.read_text())
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     res = Result(cfg_path, cfg, slug=slug)
     stem = slug
     work = work_root / stem
@@ -783,7 +792,7 @@ def write_index(results: list[Result], out_dir: Path, gmsh_version: str | None =
         lines += [f"The `gmsh_geo` pictures were meshed with gmsh {gmsh_version}; other gmsh",
                   "versions mesh differently, so the element counts in their titles change.", ""]
     for res in sorted(results, key=lambda r: r.slug):
-        rel = os.path.relpath(res.config, out_dir)
+        rel = link_from(out_dir, res.config)
         lines.append(f"## {res.slug}")
         lines.append("")
         lines.append(f"[`{res.config.name}`]({rel}) · {describe(res.cfg, res.shapes)}")
@@ -805,7 +814,7 @@ def write_index(results: list[Result], out_dir: Path, gmsh_version: str | None =
             lines.append(f"- _skipped_ {note}")
         if res.skipped or res.failed:
             lines.append("")
-    (out_dir / "README.md").write_text("\n".join(lines))
+    (out_dir / "README.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -822,7 +831,7 @@ def check_index(configs: list[Path], out_dir: Path) -> list[str]:
         return [f"{readme} does not exist"]
     sections: dict[str, list[str]] = {}
     current = None
-    for line in readme.read_text().splitlines():
+    for line in readme.read_text(encoding="utf-8").splitlines():
         if line.startswith("## "):
             current = line[3:].strip()
             if current in sections:
@@ -840,7 +849,7 @@ def check_index(configs: list[Path], out_dir: Path) -> list[str]:
     expected_files: set[str] = set()
     for slug in sorted(set(entries) & set(sections)):
         path = entries[slug]
-        cfg = json.loads(path.read_text())
+        cfg = json.loads(path.read_text(encoding="utf-8"))
         body = sections[slug]
         pngs = planned_pngs(cfg, slug)
         expected_files.update(pngs)
@@ -864,7 +873,8 @@ def check_index(configs: list[Path], out_dir: Path) -> list[str]:
         if caption != want:
             problems.append(f"{slug}: caption differs from the _comment of {path.name}")
         info = next((ln for ln in body if ln.startswith("[`")), "")
-        head = f"[`{path.name}`]({os.path.relpath(path, out_dir)}) · {describe(cfg, None)}"
+        rel = link_from(out_dir, path)
+        head = f"[`{path.name}`]({rel}) · {describe(cfg, None)}"
         if not (info == head or info.startswith(head + " · ")):
             problems.append(f"{slug}: config summary line differs from the config ({path.name})")
     for f in sorted(out_dir.glob("*.png")):

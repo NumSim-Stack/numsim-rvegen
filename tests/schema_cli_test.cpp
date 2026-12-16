@@ -113,7 +113,12 @@ std::string slurp(std::filesystem::path const& path) {
 
 // Standard output, standard error and exit status of the command.
 run_result run_cli(std::string const& command) {
-  std::string const full = command + " 2>\"" + scratch.err.string() + "\"";
+  std::string full = command + " 2>\"" + scratch.err.string() + "\"";
+#ifdef _WIN32
+  // cmd /c drops the first and last quote of a line that starts with one;
+  // a quote pair around the whole line keeps the quoted program path intact.
+  full = "\"" + full + "\"";
+#endif
   run_result r;
   FILE* pipe = RVEGEN_POPEN(full.c_str(), "r");
   if (!pipe) return r;
@@ -527,15 +532,16 @@ void check_portable_bounds() {
   if (!rvegen::schema_to_json(p)["z"].contains("max"))
     fail("schema_to_json keeps both bounds of a range");
 
-  // The same at the other end: a 64-bit lowest is left out, a 32-bit one is not.
+  // The same at the other end: a 64-bit lowest is left out, a 32-bit one is not
+  // (long long: 64 bits on every platform, long is 32 bits on Windows).
   rvegen::parameter_controller_t q;
-  q.template insert<long>("l").template add<rvegen::max_only<0L>>();
+  q.template insert<long long>("l").template add<rvegen::max_only<0LL>>();
   q.template insert<int>("n").template add<rvegen::max_only<0>>();
   q.template insert<float>("f").template add<rvegen::min_only<0.0f>>();
   q.template insert<unsigned long long>("ull");
   json const k = rvegen::portable_schema_to_json(q);
   if (k["l"].contains("min") || k["l"].value("max", 1) != 0)
-    fail("long max_only: " + k["l"].dump());
+    fail("long long max_only: " + k["l"].dump());
   if (k["n"].value("min", 0LL) != -2147483648LL || k["n"].value("max", 1) != 0)
     fail("int max_only: " + k["n"].dump());
 

@@ -779,7 +779,7 @@ private:
     } else {
       // A plane through a vertex of the cell passes within roundoff of the
       // hint; the margin is the one the plane selection uses.
-      const T near = T{1024} * tol + T{1e-6} * scale();
+      const T near_tol = T{1024} * tol + T{1e-6} * scale();
       constexpr std::size_t few = 12;   // up to 220 triples at one point
       // The planes near each hint; neighbouring hints often share them.
       std::vector<std::vector<std::size_t>> sets;
@@ -787,7 +787,7 @@ private:
         std::vector<std::size_t> on;
         for (std::size_t k = 0; k < H; ++k) {
           const T s = hs[k].A * p[0] + hs[k].B * p[1] + hs[k].C * p[2] - hs[k].D;
-          if (std::abs(s) <= near) on.push_back(k);
+          if (std::abs(s) <= near_tol) on.push_back(k);
         }
         if (on.size() >= 3) sets.push_back(std::move(on));
       }

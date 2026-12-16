@@ -204,7 +204,10 @@ inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
     if (text.empty()) continue;   // the block's own check rejects it
     const std::filesystem::path given{text};
     if (given.is_absolute()) continue;
-    const auto resolved = dir / given;
+    // One spelling on every OS: the separators of the platform ("a/b" in the
+    // config becomes a\b on Windows), so messages and paths agree.
+    auto resolved = dir / given;
+    resolved.make_preferred();
     if (!output && opts.input_cwd_fallback) {
       // Before input_dir existed every path was relative to the working
       // directory. Keep such a setup running, but say so.

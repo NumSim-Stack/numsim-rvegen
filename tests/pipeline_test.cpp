@@ -635,7 +635,7 @@ void test_paths_and_verbose_lines() {
     REQUIRE(l.warn.empty());
     REQUIRE(lines::has(l.debug, "shapes[0] ('mesh_inclusion_input'): mesh_path "
                                 "'data/tet.stl' -> '" +
-                                    (cfg_dir / "data/tet.stl").string() + "'"));
+                                    fs::path{cfg_dir / "data/tet.stl"}.make_preferred().string() + "'"));
     REQUIRE(lines::has(l.debug, "postprocess[0] ('voxel'): output_path "
                                 "'paths_test_out.vox' -> '" +
                                     (out_dir / "paths_test_out.vox").string() +
