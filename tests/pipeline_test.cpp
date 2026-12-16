@@ -20,6 +20,12 @@
 #include "rvegen/pipeline.h"
 #include "rvegen/rvegen.h"
 #include "rvegen/schema/schema_to_json.h"
+#include "log_lines.h"
+
+namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
 
 namespace {
 
@@ -54,10 +60,9 @@ json circles_config() {
 }
 
 void test_generate() {
-  std::vector<std::string> lines;
-  rvegen::pipeline_options opts;
-  opts.info = [&](std::string const& l) { lines.push_back(l); };
-  auto r = rvegen::run_pipeline(circles_config(), opts);
+  rvegen::testing::log_lines log;
+  auto const& lines = log.info;
+  auto r = rvegen::run_pipeline(circles_config(), log.log);
   REQUIRE(r.shapes.size() == 6);
   REQUIRE(r.seed == 5);
   REQUIRE(r.phases && r.phases->size() == 1);
@@ -70,8 +75,8 @@ void test_generate() {
   // Seed override changes the layout; same seed reproduces it.
   rvegen::pipeline_options o2;
   o2.seed = 9;
-  auto a = rvegen::generate(circles_config(), o2);
-  auto b = rvegen::generate(circles_config(), o2);
+  auto a = rvegen::generate(circles_config(), silent_log, o2);
+  auto b = rvegen::generate(circles_config(), silent_log, o2);
   REQUIRE(a.seed == 9);
   REQUIRE(a.shapes[0]->get_middle_point() == b.shapes[0]->get_middle_point());
   REQUIRE(a.shapes[0]->get_middle_point() != r.shapes[0]->get_middle_point());
@@ -84,8 +89,8 @@ void test_postprocess_toggle() {
                                          {"output_path", "pipeline_test.svg"}}});
   rvegen::pipeline_options off;
   off.run_postprocess = false;
-  REQUIRE(rvegen::run_pipeline(cfg, off).post_processes_run.empty());
-  auto on = rvegen::run_pipeline(cfg);
+  REQUIRE(rvegen::run_pipeline(cfg, silent_log, off).post_processes_run.empty());
+  auto on = rvegen::run_pipeline(cfg, silent_log);
   REQUIRE(on.post_processes_run.size() == 1);
   REQUIRE(on.post_processes_run[0] == "svg");
 }
@@ -96,7 +101,7 @@ void test_seed_and_warnings() {
   // for every other mistyped config value).
   auto rejected = [](nlohmann::json const& cfg, rvegen::pipeline_options const& o,
                      char const* needle) {
-    try { (void)rvegen::generate(cfg, o); }
+    try { (void)rvegen::generate(cfg, silent_log, o); }
     catch (std::invalid_argument const& e) {
       return std::string{e.what()}.find(needle) != std::string::npos;
     }
@@ -123,10 +128,10 @@ void test_seed_and_warnings() {
   // Deterministic generator + shapes/termination + unknown key -> warnings.
   auto det = circles_config();
   det["generator"] = json{{"type", "voronoi_2d"}, {"n_seeds", 3}, {"seed", 1}};
-  std::vector<std::string> warns;
+  rvegen::testing::log_lines log;
+  auto& warns = log.warn;
   rvegen::pipeline_options o;
-  o.warn = [&](std::string const& w) { warns.push_back(w); };
-  (void)rvegen::generate(det, o);
+  (void)rvegen::generate(det, log.log, o);
   auto has = [&](char const* t) {
     for (auto const& w : warns) if (w.find(t) != std::string::npos) return true;
     return false;
@@ -141,7 +146,7 @@ void test_seed_and_warnings() {
     stale["generator"] = json{{"type", "voronoi_3d"}, {"n_seeds", 4},
                               {"backend", "in_house"}};
     warns.clear();
-    REQUIRE(!rvegen::generate(stale, o).shapes.empty());
+    REQUIRE(!rvegen::generate(stale, log.log, o).shapes.empty());
     REQUIRE(has("\"shapes\" is ignored"));
   }
   // An unknown top-level key is an error by default (#120), a warning with
@@ -151,18 +156,18 @@ void test_seed_and_warnings() {
   REQUIRE(rejected(det, o, "unknown top-level key 'bogus'; keys starting"));
   o.strict_keys = false;
   warns.clear();
-  (void)rvegen::generate(det, o);
+  (void)rvegen::generate(det, log.log, o);
   REQUIRE(has("unknown top-level key 'bogus' is ignored"));
   REQUIRE(!has("did you mean"));
   det.erase("bogus");
   det["post_process"] = json::array();
   warns.clear();
-  (void)rvegen::generate(det, o);
+  (void)rvegen::generate(det, log.log, o);
   REQUIRE(has("unknown top-level key 'post_process' is ignored (did you mean 'postprocess'?)"));
   det.erase("post_process");
   det["generator"]["n_seedz"] = 5;
   warns.clear();
-  (void)rvegen::generate(det, o);
+  (void)rvegen::generate(det, log.log, o);
   REQUIRE(has("unknown key 'n_seedz' for generator 'voronoi_2d'"));
 }
 
@@ -175,12 +180,12 @@ void test_postprocess_validated_before_generation() {
       {json{{"type", "svg"}, {"canvas_width", 200},
             {"output_path", "pipeline_early.svg"}},
        json{{"type", "voxel"}, {"nx", 4}, {"ny", 4}, {"nz", 1}}});   // no output_path
-  std::vector<std::string> lines;
+  rvegen::testing::log_lines log;
+  auto const& lines = log.info;
   rvegen::pipeline_options opts;
-  opts.info = [&](std::string const& l) { lines.push_back(l); };
   bool threw = false;
   std::string what;
-  try { (void)rvegen::run_pipeline(cfg, opts); }
+  try { (void)rvegen::run_pipeline(cfg, log.log, opts); }
   catch (std::exception const& e) { threw = true; what = e.what(); }
   REQUIRE(threw);
   REQUIRE(what.find("output_path") != std::string::npos);
@@ -190,12 +195,12 @@ void test_postprocess_validated_before_generation() {
   // Same for an unknown writer type and for a bad phase_assignment.
   cfg["postprocess"] = json::array({json{{"type", "no_such_writer"}}});
   threw = false;
-  try { (void)rvegen::run_pipeline(cfg, opts); } catch (std::exception const&) { threw = true; }
+  try { (void)rvegen::run_pipeline(cfg, log.log, opts); } catch (std::exception const&) { threw = true; }
   REQUIRE(threw && lines.empty());
   cfg = circles_config();
   cfg["phase_assignment"] = json{{"all_inclusions", "nope"}};
   threw = false;
-  try { (void)rvegen::run_pipeline(cfg, opts); } catch (std::exception const&) { threw = true; }
+  try { (void)rvegen::run_pipeline(cfg, log.log, opts); } catch (std::exception const&) { threw = true; }
   REQUIRE(threw && lines.empty());
 
   // generate() with run_postprocess = false does not build writers.
@@ -203,7 +208,7 @@ void test_postprocess_validated_before_generation() {
   cfg["postprocess"] = json::array({json{{"type", "voxel"}}});
   rvegen::pipeline_options off;
   off.run_postprocess = false;
-  REQUIRE(rvegen::run_pipeline(cfg, off).shapes.size() == 6);
+  REQUIRE(rvegen::run_pipeline(cfg, silent_log, off).shapes.size() == 6);
 }
 
 // #120: the whole config is validated before the first shape is placed, and
@@ -238,13 +243,15 @@ void test_check_config() {
   fs::create_directory(dir);
   auto message = [](json const& cfg, bool check_only,
                     std::vector<std::string>* info = nullptr) {
+    rvegen::testing::log_lines log;
     rvegen::pipeline_options o;
-    if (info) o.info = [info](std::string const& l) { info->push_back(l); };
+    std::string what;
     try {
-      if (check_only) rvegen::check_config(cfg, o);
-      else (void)rvegen::run_pipeline(cfg, o);
-    } catch (std::exception const& e) { return std::string{e.what()}; }
-    return std::string{};
+      if (check_only) rvegen::check_config(cfg, log.log, o);
+      else (void)rvegen::run_pipeline(cfg, log.log, o);
+    } catch (std::exception const& e) { what = e.what(); }
+    if (info) *info = log.info;
+    return what;
   };
   auto has = [](std::string const& text, char const* needle) {
     return text.find(needle) != std::string::npos;
@@ -442,21 +449,21 @@ void test_check_config() {
   rvegen::pipeline_options off;
   off.run_postprocess = false;
   bool threw = false;
-  try { rvegen::check_config(skip, off); } catch (std::exception const&) { threw = true; }
+  try { rvegen::check_config(skip, silent_log, off); } catch (std::exception const&) { threw = true; }
   REQUIRE(threw);
-  REQUIRE(rvegen::generate(skip, off).shapes.size() == 6);
+  REQUIRE(rvegen::generate(skip, silent_log, off).shapes.size() == 6);
 }
 
-// progress.cancel stops the run and no writer runs afterwards.
+// cancel stops the run and no writer runs afterwards.
 void test_cancel_stops_pipeline() {
   auto cfg = circles_config();
   std::filesystem::remove("pipeline_cancel.svg");
   cfg["postprocess"] = json::array({json{{"type", "svg"}, {"canvas_width", 200},
                                          {"output_path", "pipeline_cancel.svg"}}});
   rvegen::pipeline_options opts;
-  opts.progress.cancel = [] { return true; };
+  opts.cancel = [] { return true; };
   bool cancelled = false;
-  try { (void)rvegen::run_pipeline(cfg, opts); }
+  try { (void)rvegen::run_pipeline(cfg, silent_log, opts); }
   catch (rvegen::pipeline_cancelled const&) { cancelled = true; }
   REQUIRE(cancelled);
   REQUIRE(!std::filesystem::exists("pipeline_cancel.svg"));
@@ -468,13 +475,14 @@ void test_cancel_stops_pipeline() {
        {"output_path", "pipeline_cancel_2.svg"}});
   std::filesystem::remove("pipeline_cancel_2.svg");
   bool stop = false;
+  numsim::log::logger late_log;
+  late_log.add_sink([&stop](numsim::log::record const& r) {
+    if (rvegen::text_line(r).find("post-process 'svg' done") != std::string::npos) stop = true;
+  });
   rvegen::pipeline_options late;
-  late.progress.cancel = [&stop] { return stop; };
-  late.info = [&stop](std::string const& line) {
-    if (line.find("post-process 'svg' done") != std::string::npos) stop = true;
-  };
+  late.cancel = [&stop] { return stop; };
   cancelled = false;
-  try { (void)rvegen::run_pipeline(cfg, late); }
+  try { (void)rvegen::run_pipeline(cfg, late_log, late); }
   catch (rvegen::pipeline_cancelled const&) { cancelled = true; }
   REQUIRE(cancelled);
   REQUIRE(std::filesystem::exists("pipeline_cancel.svg"));      // finished
@@ -490,18 +498,18 @@ void test_voronoi_follows_pipeline_seed() {
   auto first_area = [&](std::uint64_t seed) {
     rvegen::pipeline_options o;
     o.seed = seed;
-    return rvegen::generate(cfg, o).shapes[0]->area();
+    return rvegen::generate(cfg, silent_log, o).shapes[0]->area();
   };
   REQUIRE(first_area(1) != first_area(2));
   REQUIRE(first_area(2) == first_area(2));
   cfg["seed"] = 3;   // top-level seed from the config works as well
-  auto a = rvegen::generate(cfg).shapes[0]->area();
+  auto a = rvegen::generate(cfg, silent_log).shapes[0]->area();
   cfg["seed"] = 4;
-  REQUIRE(a != rvegen::generate(cfg).shapes[0]->area());
+  REQUIRE(a != rvegen::generate(cfg, silent_log).shapes[0]->area());
   cfg["generator"]["seed"] = 11;   // explicit override: top-level seed irrelevant
-  auto b = rvegen::generate(cfg).shapes[0]->area();
+  auto b = rvegen::generate(cfg, silent_log).shapes[0]->area();
   cfg["seed"] = 3;
-  REQUIRE(b == rvegen::generate(cfg).shapes[0]->area());
+  REQUIRE(b == rvegen::generate(cfg, silent_log).shapes[0]->area());
 }
 
 // numsim-core must not print "using default" lines on its own (stdout is
@@ -514,7 +522,7 @@ void test_no_stdout_noise() {
   REQUIRE(saved >= 0 && fd >= 0);
   dup2(fd, 1);
   close(fd);
-  (void)rvegen::generate(circles_config());   // many defaulted keys
+  (void)rvegen::generate(circles_config(), silent_log);   // many defaulted keys
   std::fflush(stdout);
   dup2(saved, 1);
   close(saved);
@@ -586,21 +594,13 @@ void test_paths_and_verbose_lines() {
                      "min_voxels_per_feature": 0,
                      "output_path": "paths_test_out.vox"}]
   })");
-  struct lines {
-    std::vector<std::string> info, warn, debug;
+  struct lines : rvegen::testing::log_lines {
     [[nodiscard]] static bool has(std::vector<std::string> const& v,
                                   std::string const& part) {
       for (auto const& l : v)
         if (l.find(part) != std::string::npos) return true;
       return false;
     }
-  };
-  auto options = [](lines& l) {
-    rvegen::pipeline_options o;
-    o.info = [&l](std::string const& s) { l.info.push_back(s); };
-    o.warn = [&l](std::string const& s) { l.warn.push_back(s); };
-    o.debug = [&l](std::string const& s) { l.debug.push_back(s); };
-    return o;
   };
   auto error_of = [](auto&& f) -> std::string {
     try {
@@ -617,18 +617,18 @@ void test_paths_and_verbose_lines() {
   // they always were, so the mesh is not found.
   {
     lines l;
-    auto o = options(l);
-    const auto msg = error_of([&] { (void)rvegen::run_pipeline(cfg, o); });
+    rvegen::pipeline_options o;
+    const auto msg = error_of([&] { (void)rvegen::run_pipeline(cfg, l.log, o); });
     REQUIRE(msg.find("data/tet.stl") != std::string::npos);
     REQUIRE(!fs::exists(in_cwd));
   }
   // input_dir + output_dir.
   {
     lines l;
-    auto o = options(l);
+    rvegen::pipeline_options o;
     o.input_dir = cfg_dir;
     o.output_dir = out_dir;
-    const auto r = rvegen::run_pipeline(cfg, o);
+    const auto r = rvegen::run_pipeline(cfg, l.log, o);
     REQUIRE(r.shapes.size() == 3);
     REQUIRE(fs::exists(out_dir / "paths_test_out.vox"));
     REQUIRE(!fs::exists(in_cwd));
@@ -653,7 +653,7 @@ void test_paths_and_verbose_lines() {
     rvegen::pipeline_options o;
     o.input_dir = cfg_dir;
     o.output_dir = out_dir;
-    const auto r = rvegen::run_pipeline(cfg, o);
+    const auto r = rvegen::run_pipeline(cfg, silent_log, o);
     REQUIRE(r.shapes.size() == 3);
     REQUIRE(fs::exists(out_dir / "paths_test_out.vox"));
     fs::remove(out_dir / "paths_test_out.vox");
@@ -661,26 +661,26 @@ void test_paths_and_verbose_lines() {
   // An absolute path is never changed.
   {
     lines l;
-    auto o = options(l);
+    rvegen::pipeline_options o;
     o.input_dir = out_dir;   // the mesh is not here
     o.output_dir = out_dir;
     json abs = cfg;
     abs["shapes"][0]["mesh_path"] = (cfg_dir / "data/tet.stl").string();
     abs["postprocess"][0]["output_path"] = (tmp.path / "abs.vox").string();
-    REQUIRE(rvegen::run_pipeline(abs, o).shapes.size() == 3);
+    REQUIRE(rvegen::run_pipeline(abs, l.log, o).shapes.size() == 3);
     REQUIRE(fs::exists(tmp.path / "abs.vox"));
     REQUIRE(!lines::has(l.debug, "->"));
   }
   // check_config resolves the same way and writes nothing.
   {
     lines l;
-    auto o = options(l);
+    rvegen::pipeline_options o;
     o.input_dir = cfg_dir;
     o.output_dir = out_dir;
-    rvegen::check_config(cfg, o);
+    rvegen::check_config(cfg, l.log, o);
     REQUIRE(!fs::exists(out_dir / "paths_test_out.vox"));
     o.output_dir = tmp.path / "missing";
-    const auto msg = error_of([&] { rvegen::check_config(cfg, o); });
+    const auto msg = error_of([&] { rvegen::check_config(cfg, l.log, o); });
     REQUIRE(msg.find("postprocess[0] ('voxel')") != std::string::npos);
     REQUIRE(msg.find((tmp.path / "missing").string()) != std::string::npos);
     REQUIRE(msg.find("does not exist") != std::string::npos);
@@ -688,12 +688,12 @@ void test_paths_and_verbose_lines() {
   // A 3D tessellation says which backend made it (#123).
   {
     lines l;
-    auto o = options(l);
+    rvegen::pipeline_options o;
     (void)rvegen::run_pipeline(json::parse(R"({
       "domain_box": [1.0, 1.0, 1.0],
       "generator": {"type": "voronoi_3d", "n_seeds": 6, "backend": "in_house"},
       "postprocess": []
-    })"), o);
+    })"), l.log, o);
     REQUIRE(lines::has(l.info, "rvegen: voronoi_3d: tessellated with the "
                                "in-house backend"));
     REQUIRE(!lines::has(l.info, "this build has no Voro++"));   // asked for
@@ -702,7 +702,7 @@ void test_paths_and_verbose_lines() {
       "domain_box": [1.0, 1.0, 1.0],
       "generator": {"type": "voronoi_3d", "n_seeds": 6},
       "postprocess": []
-    })"), o);
+    })"), l.log, o);
     REQUIRE(lines::has(l.info, rvegen::voro_pp_available()
                                    ? "rvegen: voronoi_3d: tessellated with Voro++"
                                    : "this build has no Voro++"));
@@ -721,9 +721,9 @@ void test_paths_and_verbose_lines() {
       if (allow) cfg["generator"]["allow_slow_backend"] = true;
       rvegen::pipeline_options o;
       int polls = 0;
-      o.progress.cancel = [&polls] { return ++polls > 40; };
+      o.cancel = [&polls] { return ++polls > 40; };
       try {
-        (void)rvegen::run_pipeline(cfg, o);
+        (void)rvegen::run_pipeline(cfg, silent_log, o);
       } catch (rvegen::pipeline_cancelled const&) {
         return std::string{"cancelled"};
       } catch (std::exception const& e) {
@@ -738,11 +738,11 @@ void test_paths_and_verbose_lines() {
   // Parameters left to their default are listed per block, sorted.
   {
     lines l;
-    auto o = options(l);
+    rvegen::pipeline_options o;
     rvegen::check_config(json::parse(R"({
       "domain_box": [1.0, 1.0, 1.0],
       "generator": {"type": "voronoi_3d", "n_seeds": 4, "periodic": true}
-    })"), o);
+    })"), l.log, o);
     REQUIRE(lines::has(l.debug, "rvegen: seed 42 (default)"));
     REQUIRE(lines::has(l.debug, "rvegen: generator ('voronoi_3d'): default "
                                 "used for 'allow_slow_backend', 'backend', "
@@ -754,20 +754,20 @@ void test_paths_and_verbose_lines() {
     rvegen::check_config(json::parse(R"({
       "domain_box": [1.0, 1.0, 1.0], "seed": 4,
       "generator": {"type": "voronoi_3d", "n_seeds": 4}
-    })"), o);
+    })"), l.log, o);
     REQUIRE(lines::has(l.debug, "rvegen: seed 9 (given by the caller)"));
   }
   // generate() without writers, then run_post_processes(): the output path
   // is resolved there too.
   {
     lines l;
-    auto o = options(l);
+    rvegen::pipeline_options o;
     o.input_dir = cfg_dir;
     o.output_dir = out_dir;
     o.run_postprocess = false;
-    auto r = rvegen::generate(cfg, o);
+    auto r = rvegen::generate(cfg, l.log, o);
     REQUIRE(!fs::exists(out_dir / "paths_test_out.vox"));
-    rvegen::run_post_processes(cfg, r, o);
+    rvegen::run_post_processes(cfg, r, l.log, o);
     REQUIRE(fs::exists(out_dir / "paths_test_out.vox"));
     REQUIRE(!fs::exists(in_cwd));
     fs::remove(out_dir / "paths_test_out.vox");
@@ -789,25 +789,25 @@ void test_paths_and_verbose_lines() {
     fs::create_directories(cwd_data);
     write_tetrahedron(cwd_data / "tet.stl");
     lines l;
-    auto o = options(l);
+    rvegen::pipeline_options o;
     o.input_dir = cfg_dir;   // has data/tet.stl, not paths_test_cwd_data/
     o.output_dir = out_dir;
     json old_style = cfg;
     old_style["shapes"][0]["mesh_path"] = "paths_test_cwd_data/tet.stl";
     // Only on request: a caller that names the input directory gets an
     // error for a missing file, never a look-alike from somewhere else.
-    const auto msg = error_of([&] { (void)rvegen::run_pipeline(old_style, o); });
+    const auto msg = error_of([&] { (void)rvegen::run_pipeline(old_style, l.log, o); });
     REQUIRE(msg.find((cfg_dir / "paths_test_cwd_data" / "tet.stl").string()) !=
             std::string::npos);
     REQUIRE(l.warn.empty());
     o.input_cwd_fallback = true;
-    REQUIRE(rvegen::run_pipeline(old_style, o).shapes.size() == 3);
+    REQUIRE(rvegen::run_pipeline(old_style, l.log, o).shapes.size() == 3);
     REQUIRE(l.warn.size() == 1);
     REQUIRE(lines::has(l.warn, "exists relative to the working directory"));
     REQUIRE(lines::has(l.warn, "shapes[0] ('mesh_inclusion_input'): mesh_path"));
     // With the fallback on, a file that IS in input_dir still wins.
     l.warn.clear();
-    REQUIRE(rvegen::run_pipeline(cfg, o).shapes.size() == 3);
+    REQUIRE(rvegen::run_pipeline(cfg, l.log, o).shapes.size() == 3);
     REQUIRE(l.warn.empty());
   }
 }
@@ -821,8 +821,8 @@ void test_metadata_forms() {
     return cfg;
   };
   const json object = {{"batch", "A7"}, {"angle_deg", 42.5}};
-  const auto a = rvegen::generate(with_metadata(object));
-  const auto b = rvegen::generate(with_metadata(object.dump()));
+  const auto a = rvegen::generate(with_metadata(object), silent_log);
+  const auto b = rvegen::generate(with_metadata(object.dump()), silent_log);
   REQUIRE(a.shapes.size() == 6 && b.shapes.size() == 6);
   for (std::size_t i = 0; i < a.shapes.size() && i < b.shapes.size(); ++i) {
     REQUIRE(a.shapes[i]->info().json() == b.shapes[i]->info().json());
@@ -832,7 +832,7 @@ void test_metadata_forms() {
   for (auto const& bad : {json{1, 2}, json(5), json(true)}) {
     std::string msg;
     try {
-      (void)rvegen::generate(with_metadata(bad));
+      (void)rvegen::generate(with_metadata(bad), silent_log);
     } catch (std::exception const& e) {
       msg = e.what();
     }

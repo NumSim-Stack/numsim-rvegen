@@ -59,10 +59,11 @@ public:
   }
 
   [[nodiscard]] shape_vector
-  compute(input_vector& inputs,
+  place(input_vector& inputs,
           termination_base<T> const& termination,
           domain<value_type> const& domain_box,
-          progress_options const& opts = {}) override {
+          numsim::log::logger& log,
+          progress_options const& opts) override {
     this->clear_report();
     this->report_gaps(static_cast<double>(_gap.min_gap),
                       static_cast<double>(_gap.min_gap_relative),
@@ -77,6 +78,7 @@ public:
     std::size_t attempts = 0;
     std::size_t input_idx = 0;
     std::size_t last_emit = 0;
+    std::size_t primaries = 0;   // progress counts inclusions, not wraps
 
     // Broad phase: bucket grid over the accepted AABBs (#83). The
     // termination predicate only depends on `accepted`, so it is
@@ -169,16 +171,16 @@ public:
       // statistics) tells them apart by shape_base::is_primary().
       placed.insert(*primary, size);
       accepted.push_back(std::move(primary));
+      ++primaries;
       for (auto& w : wraps) {
         placed.insert(*w, size);
         accepted.push_back(std::move(w));
       }
 
-      if (accepted.size() - last_emit >= opts.emit_every) {
-        opts.on_progress({accepted.size(),
-                          termination.target_count(),
-                          filled(accepted)});
-        last_emit = accepted.size();
+      if (primaries - last_emit >= opts.emit_every) {
+        this->report_tick(log, {primaries, termination.target_count(),
+                              filled(accepted), termination.target_volume_fraction()});
+        last_emit = primaries;
       }
       done = termination.is_met(accepted, false, tally);
     }

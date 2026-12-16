@@ -33,10 +33,10 @@ More pictures, one per config in `examples/`, are in the
 
 ```bash
 # 1. Dependencies: Boost headers, Eigen, nlohmann_json (e.g. Debian/Ubuntu:
-#    libboost-dev libeigen3-dev nlohmann-json3-dev) and numsim-core >= 1.4,
+#    libboost-dev libeigen3-dev nlohmann-json3-dev) and numsim-core >= 1.7,
 #    installed to a prefix:
 git clone https://github.com/NumSim-Stack/numsim-core.git
-git -C numsim-core checkout v1.5.0
+git -C numsim-core checkout v1.7.0
 cmake -S numsim-core -B numsim-core/build -DCMAKE_CXX_COMPILER=g++-14 \
       -DNUMSIM_CORE_BUILD_TESTS=OFF -DNUMSIM_CORE_BUILD_EXAMPLES=OFF
 cmake --install numsim-core/build --prefix "$HOME/numsim-deps"
@@ -87,6 +87,21 @@ A `{"type": "run_summary", "output_path": "run.json"}` entry under
 rvegen version, the config, the shape count and the volume fraction, one file
 per run for studies over many seeds.
 
+**Run log.** `--log run.jsonl` also writes a
+[numsim-log](https://github.com/NumSim-Stack/numsim-core) run log (JSON Lines):
+a header (`rvegen`, its version, vocabularies `core` and `rvegen` 1.0), then
+`stage` records (placement, and each post-process with its `type`),
+`rvegen.placement` (placed, target, volume fraction and the share done
+`fraction` when there is a target; at most one per 0.5 s, plus the final
+one), the lines of the run as `message` records, warnings as
+`diagnostic` (code `rve.volume_fraction_short` or `rve.count_short` when the
+placement ends below the target), `result` (volume fraction, shape count,
+seed, the generation report) and `stop` on failure. `rvegen ensemble --log`
+adds a `realisation` stage (size, seed) and an `rvegen.ensemble_row` record
+(the table row) per run. The schema of the `rvegen` vocabulary is
+`schema/rvegen-1.0.schema.json`. The terminal shows the same records as
+text.
+
 **Files and output.** A relative input path in a config (`mesh_path`) is
 resolved against the directory of the config file, so a config and its data
 can be run from anywhere. A relative `output_path` is resolved against the
@@ -107,8 +122,8 @@ libc++/libstdc++). With a system default of GCC 13 the configure step stops at
 the `<print>` check, hence `-DCMAKE_CXX_COMPILER=g++-14` above.
 
 rvegen depends on [numsim-core](https://github.com/NumSim-Stack/numsim-core)
-1.4 or newer (older versions are not accepted).
-CMake first looks for its installed package (`find_package(numsim-core 1.4 CONFIG)`;
+1.7 or newer (older versions are not accepted).
+CMake first looks for its installed package (`find_package(numsim-core 1.7 CONFIG)`;
 set `CMAKE_PREFIX_PATH` to its install prefix) and falls back to a sibling
 checkout at `../../numsim-core/include` relative to this repository. If both
 exist the package wins; `-DCMAKE_DISABLE_FIND_PACKAGE_numsim-core=ON` forces

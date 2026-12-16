@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NumSim-Stack/numsim-rvegen/schema/rvegen-1.0.schema.json",
+  "title": "rvegen vocabulary 1.0: validate a record whose event is one of these kinds",
+  "oneOf": [
+    {
+      "properties": {
+        "event": { "const": "rvegen.placement" },
+        "placed": { "type": "integer", "minimum": 0 },
+        "target": { "type": "integer", "minimum": 1 },
+        "volume_fraction": { "type": "number", "minimum": 0 },
+        "fraction": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "required": ["event", "placed", "volume_fraction"]
+    },
+    {
+      "properties": {
+        "event": { "const": "rvegen.ensemble_row" },
+        "index": { "type": "integer", "minimum": 1 },
+        "total": { "type": "integer", "minimum": 1 },
+        "seed": { "type": "integer", "minimum": 0 },
+        "size": { "type": "number" },
+        "box": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "n_inclusions": { "type": "integer", "minimum": 0 },
+        "volume_fraction": { "type": "number" },
+        "voxel_fraction": { "type": "number" },
+        "reached": { "type": "boolean" },
+        "diameter_mean": { "type": "number" },
+        "diameter_std": { "type": "number" },
+        "orientation": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "gap_mean": { "type": "number" },
+        "s2_correlation_length": { "type": "number" },
+        "s2_integral_range": { "type": "number" }
+      },
+      "required": ["event", "index", "total", "seed", "size", "box", "n_inclusions",
+                   "volume_fraction", "voxel_fraction", "reached", "diameter_mean", "diameter_std"]
+    }
+  ]
+}

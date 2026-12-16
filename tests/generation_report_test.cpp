@@ -38,6 +38,12 @@
 #include "rvegen/termination/until_full.h"
 #include "rvegen/types.h"
 #include "rvegen/version.h"
+#include "log_lines.h"
+
+namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
 
 namespace {
 int failures = 0;
@@ -69,14 +75,7 @@ json config(std::string const& generator, json termination,
       {"termination", std::move(termination)}};
 }
 
-struct sinks {
-  std::vector<std::string> info, warn;
-  [[nodiscard]] rvegen::pipeline_options options() {
-    rvegen::pipeline_options o;
-    o.info = [this](std::string const& s) { info.push_back(s); };
-    o.warn = [this](std::string const& s) { warn.push_back(s); };
-    return o;
-  }
+struct sinks : rvegen::testing::log_lines {
   [[nodiscard]] static bool has(std::vector<std::string> const& v,
                                 std::string_view part) {
     for (auto const& l : v)
@@ -100,8 +99,7 @@ void test_report_matrix() {
       sinks s;
       const auto r = rvegen::generate(
           config(generator, {{"type", "number_of_inclusions"}, {"target", 8}},
-                 100000),
-          s.options());
+                 100000), s.log);
       auto const& rep = r.report;
       REQUIRE(rep.termination == "number_of_inclusions");
       REQUIRE(rep.has_target && !rep.target_missed());
@@ -121,8 +119,7 @@ void test_report_matrix() {
       sinks s;
       const auto r = rvegen::generate(
           config(generator, {{"type", "number_of_inclusions"}, {"target", 1000}},
-                 300),
-          s.options());
+                 300), s.log);
       auto const& rep = r.report;
       REQUIRE(rep.reason == stop_reason::max_attempts);
       REQUIRE(rep.target_missed());
@@ -142,8 +139,7 @@ void test_report_matrix() {
       sinks s;
       const auto r = rvegen::generate(
           config(generator,
-                 {{"type", "volume_fraction"}, {"target_fraction", 0.2}}, 100000),
-          s.options());
+                 {{"type", "volume_fraction"}, {"target_fraction", 0.2}}, 100000), s.log);
       auto const& rep = r.report;
       REQUIRE(rep.termination == "volume_fraction");
       REQUIRE(rep.reason == stop_reason::reached && !rep.target_missed());
@@ -161,8 +157,7 @@ void test_report_matrix() {
       sinks s;
       const auto r = rvegen::generate(
           config(generator,
-                 {{"type", "volume_fraction"}, {"target_fraction", 0.9}}, 400),
-          s.options());
+                 {{"type", "volume_fraction"}, {"target_fraction", 0.9}}, 400), s.log);
       auto const& rep = r.report;
       REQUIRE(rep.reason == stop_reason::max_attempts && rep.target_missed());
       REQUIRE(rep.attempts == 400);
@@ -199,11 +194,14 @@ void test_generator_reports() {
     {
       auto in = inputs();
       std::size_t placed = 0;
+      numsim::log::logger log;
+      log.add_sink([&](numsim::log::record const& r) {
+        if (r.kind == rvegen::log_events::placement::kind) placed = r.fields["placed"];
+      });
       rvegen::progress_options opts;
       opts.emit_every = 1;
-      opts.on_progress = [&](rvegen::progress_info i) { placed = i.shapes_placed; };
       opts.cancel = [&] { return placed >= 5; };
-      const auto shapes = gen.compute(in, twenty, box, opts);
+      const auto shapes = gen.compute(in, twenty, box, log, opts);
       REQUIRE(gen.last_report().has_value());
       auto const& rep = *gen.last_report();
       REQUIRE(rep.reason == stop_reason::cancelled);
@@ -216,7 +214,7 @@ void test_generator_reports() {
     // No inputs.
     {
       input_vector none;
-      const auto shapes = gen.compute(none, twenty, box);
+      const auto shapes = gen.compute(none, twenty, box, silent_log);
       REQUIRE(shapes.empty());
       auto const& rep = *gen.last_report();
       REQUIRE(rep.reason == stop_reason::no_inputs);
@@ -227,7 +225,7 @@ void test_generator_reports() {
     // A normal run replaces the report.
     {
       auto in = inputs();
-      const auto shapes = gen.compute(in, twenty, box);
+      const auto shapes = gen.compute(in, twenty, box, silent_log);
       auto const& rep = *gen.last_report();
       REQUIRE(rep.reason == stop_reason::reached && rep.achieved == 20.0);
     }
@@ -236,7 +234,7 @@ void test_generator_reports() {
     {
       auto in = inputs();
       rvegen::until_full<double> full;
-      const auto shapes = gen.compute(in, full, box);
+      const auto shapes = gen.compute(in, full, box, silent_log);
       auto const& rep = *gen.last_report();
       REQUIRE(rep.termination == "until_full");
       REQUIRE(!rep.has_target && !rep.target_missed());
@@ -272,8 +270,9 @@ public:
     return p;
   }
   [[nodiscard]] shape_vector
-  compute(input_vector& inputs, rvegen::termination_base<T> const&,
-          rvegen::domain<T> const&, rvegen::progress_options const& = {}) override {
+  place(input_vector& inputs, rvegen::termination_base<T> const&,
+        rvegen::domain<T> const&, numsim::log::logger&,
+        rvegen::progress_options const&) override {
     shape_vector out;
     for (std::size_t i = 0; i < _count; ++i) {
       auto s = inputs.at(0)->new_shape();
@@ -296,7 +295,7 @@ void test_unrecorded_and_stale_reports() {
   cfg["generator"] = {{"type", "test_silent"}, {"count", 3}};
   {
     sinks s;
-    const auto r = rvegen::generate(cfg, s.options());
+    const auto r = rvegen::generate(cfg, s.log);
     REQUIRE(r.shapes.size() == 3);
     REQUIRE(r.report.termination == "number_of_inclusions");
     REQUIRE(r.report.target == 5.0 && r.report.achieved == 3.0);
@@ -304,17 +303,17 @@ void test_unrecorded_and_stale_reports() {
     REQUIRE(r.report.attempts == 0);   // not known
     REQUIRE(sinks::has(s.warn, "rvegen: warning - number_of_inclusions: reached 3 of 5 "
                                "(max_attempts)"));
-    auto o = s.options();
+    rvegen::pipeline_options o;
     o.strict_targets = true;
     bool thrown = false;
-    try { (void)rvegen::generate(cfg, o); }
+    try { (void)rvegen::generate(cfg, s.log, o); }
     catch (rvegen::target_not_reached const&) { thrown = true; }
     REQUIRE(thrown);
   }
   cfg["generator"]["count"] = 5;
   {
     sinks s;
-    const auto r = rvegen::generate(cfg, s.options());
+    const auto r = rvegen::generate(cfg, s.log);
     REQUIRE(r.report.reason == stop_reason::reached && r.report.achieved == 5.0);
     REQUIRE(s.warn.empty());
     REQUIRE(sinks::has(s.info, "rvegen: number_of_inclusions: reached 5 of 5"));
@@ -340,12 +339,12 @@ void test_unrecorded_and_stale_reports() {
     auto* input = static_cast<failing_input*>(in.back().get());
     input->fail_at = 0;
     for (std::size_t i = 0; i < 2; ++i) ++input->made;   // distinct centres
-    (void)gen.compute(in, two, box);
+    (void)gen.compute(in, two, box, silent_log);
     REQUIRE(gen.last_report().has_value());
     input->made = 0;
     input->fail_at = 1;
     bool thrown = false;
-    try { (void)gen.compute(in, two, box); } catch (std::runtime_error const&) { thrown = true; }
+    try { (void)gen.compute(in, two, box, silent_log); } catch (std::runtime_error const&) { thrown = true; }
     REQUIRE(thrown);
     REQUIRE(!gen.last_report().has_value());
   };
@@ -405,11 +404,11 @@ void test_pipeline_strict() {
   // strict_targets: an exception carrying the report, and no output file.
   {
     sinks s;
-    auto o = s.options();
+    rvegen::pipeline_options o;
     o.strict_targets = true;
     bool thrown = false;
     try {
-      (void)rvegen::run_pipeline(missed, o);
+      (void)rvegen::run_pipeline(missed, s.log, o);
     } catch (rvegen::target_not_reached const& e) {
       thrown = true;
       REQUIRE(e.report.target == 0.9 && e.report.attempts == 400);
@@ -427,17 +426,17 @@ void test_pipeline_strict() {
     auto cfg = missed;
     cfg["strict"] = true;
     bool thrown = false;
-    try { (void)rvegen::run_pipeline(cfg); }
+    try { (void)rvegen::run_pipeline(cfg, silent_log); }
     catch (rvegen::target_not_reached const&) { thrown = true; }
     REQUIRE(thrown);
     REQUIRE(!fs::exists(out));
     cfg["strict"] = false;
-    REQUIRE(rvegen::run_pipeline(cfg).report.target_missed());
+    REQUIRE(rvegen::run_pipeline(cfg, silent_log).report.target_missed());
     REQUIRE(fs::exists(out));
     fs::remove(out);
     cfg["strict"] = "yes";
     std::string msg;
-    try { rvegen::check_config(cfg); } catch (std::invalid_argument const& e) { msg = e.what(); }
+    try { rvegen::check_config(cfg, silent_log); } catch (std::invalid_argument const& e) { msg = e.what(); }
     REQUIRE(msg.find("\"strict\" must be true or false") != std::string::npos);
   }
   // A strict run that reaches its target is an ordinary run.
@@ -445,15 +444,15 @@ void test_pipeline_strict() {
     rvegen::pipeline_options o;
     o.strict_targets = true;
     const auto r = rvegen::generate(
-        config("periodic", {{"type", "number_of_inclusions"}, {"target", 5}}, 100000), o);
+        config("periodic", {{"type", "number_of_inclusions"}, {"target", 5}}, 100000), silent_log, o);
     REQUIRE(primaries(r) == 5 && !r.report.target_missed());
   }
   // until_full: an info line, no warning, and no error when strict.
   {
     sinks s;
-    auto o = s.options();
+    rvegen::pipeline_options o;
     o.strict_targets = true;
-    const auto r = rvegen::generate(config("only_inside", {{"type", "until_full"}}, 300), o);
+    const auto r = rvegen::generate(config("only_inside", {{"type", "until_full"}}, 300), s.log, o);
     REQUIRE(!r.shapes.empty());
     REQUIRE(s.warn.empty());
     REQUIRE(sinks::has(s.info, "rvegen: until_full: stopped after 300 attempts (max_attempts)"));
@@ -461,11 +460,11 @@ void test_pipeline_strict() {
   // Deterministic generators have no target: no line at all.
   {
     sinks s;
-    auto o = s.options();
+    rvegen::pipeline_options o;
     o.strict_targets = true;
     const auto r = rvegen::generate(json::parse(R"({
       "domain_box": [1.0, 1.0, 0.0],
-      "generator": {"type": "voronoi_2d", "n_seeds": 6}})"), o);
+      "generator": {"type": "voronoi_2d", "n_seeds": 6}})"), s.log, o);
     REQUIRE(r.shapes.size() == 6);
     REQUIRE(r.report.termination.empty() && !r.report.target_missed());
     REQUIRE(r.report.reason == stop_reason::reached);
@@ -485,7 +484,7 @@ void test_run_summary() {
       {json{{"type", "run_summary"}, {"output_path", file.string()}}});
   rvegen::pipeline_options o;
   o.seed = 23;   // overrides the config's 17
-  const auto r = rvegen::run_pipeline(cfg, o);
+  const auto r = rvegen::run_pipeline(cfg, silent_log, o);
   REQUIRE(r.post_processes_run == std::vector<std::string>{"run_summary"});
   {   // closed before the file is removed: Windows cannot delete an open file
     std::ifstream in{file};
@@ -526,7 +525,7 @@ void test_run_summary() {
   // An empty path is rejected at validation, before any generation.
   cfg["postprocess"][0]["output_path"] = "";
   std::string msg;
-  try { rvegen::check_config(cfg); } catch (std::exception const& e) { msg = e.what(); }
+  try { rvegen::check_config(cfg, silent_log); } catch (std::exception const& e) { msg = e.what(); }
   REQUIRE(msg.find("postprocess[0] ('run_summary')") != std::string::npos);
   REQUIRE(msg.find("output_path is empty") != std::string::npos);
 }

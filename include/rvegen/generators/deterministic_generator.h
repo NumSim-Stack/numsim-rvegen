@@ -17,8 +17,8 @@
 //     only generators that sample (Voronoi) use it;
 //   * `opts.cancel` is polled once before the build and then once per
 //     yarn / cell inside it (generation_cancelled unwinds, no shapes);
-//     `opts.on_progress` is invoked once after it with
-//     shapes_placed == shapes_target.
+//     the final progress event (compute()) has the shapes built as its
+//     count target.
 //
 // Derived classes implement `build(domain_box)` only.
 
@@ -52,10 +52,11 @@ public:
   }
 
   [[nodiscard]] shape_vector
-  compute(input_vector& /*inputs*/,
+  place(input_vector& /*inputs*/,
           termination_base<T> const& /*termination*/,
           domain<T> const& domain_box,
-          progress_options const& opts = {}) final {
+          numsim::log::logger& /*log*/,
+          progress_options const& opts) final {
     this->clear_report();
     _notes.clear();
     if (opts.cancel()) {
@@ -71,12 +72,14 @@ public:
       return {};
     }
     this->record_report(stop_reason::reached);
-    progress_info info;
-    info.shapes_placed = shapes.size();
-    info.shapes_target = shapes.size();
-    info.volume_fraction = current_volume_fraction<T>(shapes, domain_box);
-    opts.on_progress(info);
     return shapes;
+  }
+
+  // Everything built is placed: the count target is the count.
+  [[nodiscard]] std::size_t
+  final_target(termination_base<T> const& /*termination*/,
+               std::size_t placed) const final {
+    return placed;
   }
 
 protected:

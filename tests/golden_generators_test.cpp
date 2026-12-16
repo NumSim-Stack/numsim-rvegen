@@ -32,6 +32,11 @@
 #include "rvegen/pipeline.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 bool dump = false;
@@ -147,9 +152,7 @@ constexpr golden cases[] = {
 
 void run(golden const& g, bool contracted) {
   rvegen::pipeline_options opts;
-  opts.info = [](std::string const&) {};
-  opts.warn = [](std::string const&) {};
-  const auto result = rvegen::generate(nlohmann::json::parse(g.config), opts);
+  const auto result = rvegen::generate(nlohmann::json::parse(g.config), silent_log, opts);
   fnv h;
   for (auto const& s : result.shapes) {
     h.add(static_cast<std::uint64_t>(s->is_primary() ? 1 : 0));

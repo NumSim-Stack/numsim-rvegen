@@ -19,6 +19,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 #define REQUIRE(cond)                                                          \
@@ -231,7 +236,7 @@ void test_aligned_through_the_pipeline() {
            {"rotation_dist", "angle"}}}},
         {"generator", {{"type", generator}, {"max_attempts", 100000}}},
         {"termination", {{"type", "number_of_inclusions"}, {"target", 40}}}};
-    const auto result = rvegen::run_pipeline(cfg);
+    const auto result = rvegen::run_pipeline(cfg, silent_log);
     std::vector<E const*> placed;
     for (auto const& s : result.shapes)
       if (auto const* e = dynamic_cast<E const*>(s.get())) placed.push_back(e);

@@ -47,6 +47,11 @@
 #include "rvegen/shapes/sphere.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -558,8 +563,8 @@ void test_generated_packs() {
     const bool periodic = r.config["generator"]["type"] == "periodic";
     auto with = r.config;
     with["generator"]["min_gap"] = r.gap;
-    auto const packed = run_pipeline(with);
-    auto const loose = run_pipeline(r.config);
+    auto const packed = run_pipeline(with, silent_log);
+    auto const loose = run_pipeline(r.config, silent_log);
     REQUIRE(!packed.shapes.empty() && !loose.shapes.empty());
     REQUIRE(!packed.report.target_missed());
     const D d_with = smallest_distance(packed.shapes, packed.domain_box,
@@ -646,7 +651,7 @@ void test_relative_gap() {
       cfg["distributions"]["x"] = {{"type", "uniform_real"}, {"a", 0.15}, {"b", 0.85}};
     cfg["generator"]["min_gap_relative"] = rel;
     cfg["generator"]["min_gap"] = 0.004;       // the larger of the two applies
-    auto const res = run_pipeline(cfg);
+    auto const res = run_pipeline(cfg, silent_log);
     auto const b = balls(res.shapes);
     REQUIRE(b.size() == res.shapes.size() && b.size() >= 40);
     const bool periodic = cfg["generator"]["type"] == "periodic";
@@ -705,12 +710,11 @@ void test_periodic_images() {
     "termination": {"type": "number_of_inclusions", "target": 2}
   })");
   pipeline_options quiet;
-  quiet.warn = [](std::string const&) {};
-  REQUIRE(run_pipeline(two, quiet).shapes.size() == 2);       // no gap: both fit
+  REQUIRE(run_pipeline(two, silent_log, quiet).shapes.size() == 2);       // no gap: both fit
   two["generator"]["min_gap"] = 0.019;
-  REQUIRE(run_pipeline(two, quiet).shapes.size() == 2);       // 0.02 apart
+  REQUIRE(run_pipeline(two, silent_log, quiet).shapes.size() == 2);       // 0.02 apart
   two["generator"]["min_gap"] = 0.021;
-  auto const refused = run_pipeline(two, quiet);
+  auto const refused = run_pipeline(two, silent_log, quiet);
   REQUIRE(refused.shapes.size() == 1);                        // B is too close
   REQUIRE(refused.report.target_missed());
   // The same through a corner: A near (0, 0), B near (1, 1).
@@ -718,12 +722,12 @@ void test_periodic_images() {
   two["distributions"]["yb"] = {{"type", "constant"}, {"value", 0.97}};
   two["shapes"][1]["pos_y_dist"] = "yb";                      // 0.0449 apart
   two["generator"]["min_gap"] = 0.044;
-  REQUIRE(run_pipeline(two, quiet).shapes.size() == 2);
+  REQUIRE(run_pipeline(two, silent_log, quiet).shapes.size() == 2);
   two["generator"]["min_gap"] = 0.046;
-  REQUIRE(run_pipeline(two, quiet).shapes.size() == 1);
+  REQUIRE(run_pipeline(two, silent_log, quiet).shapes.size() == 1);
   // In the non-periodic generators the two are 0.9 apart and both fit.
   two["generator"]["type"] = "only_inside";
-  REQUIRE(run_pipeline(two, quiet).shapes.size() == 2);
+  REQUIRE(run_pipeline(two, silent_log, quiet).shapes.size() == 2);
 
   // An inclusion and its own image: radius 0.49 in the unit box leaves
   // 0.02 between the circle and its copy one period away.
@@ -739,14 +743,14 @@ void test_periodic_images() {
     "generator": {"type": "periodic", "max_attempts": 4},
     "termination": {"type": "number_of_inclusions", "target": 1}
   })");
-  REQUIRE(run_pipeline(one, quiet).shapes.size() == 1);
+  REQUIRE(run_pipeline(one, silent_log, quiet).shapes.size() == 1);
   one["generator"]["min_gap"] = 0.019;
-  REQUIRE(run_pipeline(one, quiet).shapes.size() == 1);
+  REQUIRE(run_pipeline(one, silent_log, quiet).shapes.size() == 1);
   one["generator"]["min_gap"] = 0.021;
-  REQUIRE(run_pipeline(one, quiet).shapes.empty());
+  REQUIRE(run_pipeline(one, silent_log, quiet).shapes.empty());
   one["generator"]["min_gap"] = 0.0;
   one["generator"]["min_gap_relative"] = 0.03;                // 0.03 * 0.98
-  REQUIRE(run_pipeline(one, quiet).shapes.empty());
+  REQUIRE(run_pipeline(one, silent_log, quiet).shapes.empty());
 
   // Dense periodic packs over several seeds, every pair of the tiling
   // measured exactly: a gap this large against circles this size makes
@@ -758,7 +762,7 @@ void test_periodic_images() {
     cfg["distributions"]["r"] = {{"type", "uniform_real"}, {"a", 0.03}, {"b", 0.08}};
     cfg["termination"]["target"] = 30;
     cfg["generator"]["min_gap"] = 0.04;
-    auto const res = run_pipeline(cfg, quiet);
+    auto const res = run_pipeline(cfg, silent_log, quiet);
     auto const b = balls(res.shapes);
     for (std::size_t i = 0; i < b.size(); ++i) {
       if (!b[i].primary) continue;
@@ -833,13 +837,13 @@ void test_wall_gap() {
     int crossing = 0, crossing0 = 0;
     auto with = cfg;
     with["generator"]["wall_gap"] = g;
-    auto const res = run_pipeline(with);
+    auto const res = run_pipeline(with, silent_log);
     REQUIRE(res.shapes.size() >= 40);
     REQUIRE(count_bad(res, crossing) == 0);
     // Shapes still cross faces where the generator allows it...
     REQUIRE(gen == "only_inside" ? crossing == 0 : crossing > 0);
     // ...and without the key the same config does come too close to a face.
-    REQUIRE(count_bad(run_pipeline(cfg), crossing0) > 0);
+    REQUIRE(count_bad(run_pipeline(cfg, silent_log), crossing0) > 0);
     REQUIRE(res.report.wall_gap == g);
   }
 }
@@ -929,8 +933,8 @@ void test_zero_gap_is_unchanged() {
       zero["generator"]["min_gap"] = 0.0;
       zero["generator"]["min_gap_relative"] = 0.0;
       zero["generator"]["wall_gap"] = 0.0;
-      auto const a = run_pipeline(cfg);
-      auto const b = run_pipeline(zero);
+      auto const a = run_pipeline(cfg, silent_log);
+      auto const b = run_pipeline(zero, silent_log);
       REQUIRE(a.shapes.size() == b.shapes.size() && !a.shapes.empty());
       REQUIRE(fingerprint(a.shapes) == fingerprint(b.shapes));
       REQUIRE(a.report.attempts == b.report.attempts);
@@ -956,7 +960,7 @@ void test_schema_and_outputs() {
       cfg["generator"][key] = -0.01;
       bool threw = false;
       try {
-        (void)run_pipeline(cfg);
+        (void)run_pipeline(cfg, silent_log);
       } catch (std::exception const& e) {
         threw = std::string{e.what()}.find(key) != std::string::npos;
       }
@@ -989,7 +993,7 @@ void test_schema_and_outputs() {
   auto with = cfg;
   with["generator"]["min_gap"] = 0.02;
   with["generator"]["wall_gap"] = 0.01;
-  (void)run_pipeline(with);
+  (void)run_pipeline(with, silent_log);
   REQUIRE(slurp(dir / "a.geo").find("// placement: min_gap = 0.02, wall_gap = 0.01\n") !=
           std::string::npos);
   REQUIRE(slurp(dir / "a.vox").find("# placement: min_gap = 0.02, wall_gap = 0.01\n") !=
@@ -999,7 +1003,7 @@ void test_schema_and_outputs() {
   REQUIRE(summary.at("report").at("min_gap_relative") == 0.0);
   REQUIRE(summary.at("report").at("wall_gap") == 0.01);
 
-  (void)run_pipeline(cfg);                       // no gaps: no extra line
+  (void)run_pipeline(cfg, silent_log);                       // no gaps: no extra line
   REQUIRE(slurp(dir / "a.geo").find("placement:") == std::string::npos);
   REQUIRE(slurp(dir / "a.vox").find("placement:") == std::string::npos);
   REQUIRE(json::parse(slurp(dir / "a.json")).at("report").at("min_gap") == 0.0);

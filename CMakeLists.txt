@@ -96,7 +96,7 @@ endif()
 # tree (vcpkg / conda-forge / `find_package(rvegen)`) get
 # INSTALL_INTERFACE paths so the CMake config relocates correctly.
 #
-# numsim-core: rvegen depends on numsim-core (>= 1.4), found below through
+# numsim-core: rvegen depends on numsim-core (>= 1.7), found below through
 # its installed CMake package or, as a fallback, a sibling checkout. The
 # rvegen install does NOT bundle numsim-core headers - that would be a
 # relicensing concern and goes against single-source-of-truth packaging;
@@ -135,15 +135,16 @@ target_compile_features(rvegen_lib INTERFACE cxx_std_23)
 
 # numsim-core: prefer its installed CMake package (target
 # numsim-core::numsim-core, shipped since numsim-core ef6d2ac). Point
-# CMAKE_PREFIX_PATH / numsim-core_DIR at the install prefix. Version 1.4 is
-# the minimum: it has the object_registry a context can own (#187), and the
-# lazy static_indexing ids the shape-id guard needs; an older package is
-# treated as not found. If no package is found, fall back to a sibling
+# CMAKE_PREFIX_PATH / numsim-core_DIR at the install prefix. Version 1.7 is
+# the minimum: it has the run log (log/logger.h with stages and throttle) on
+# top of the object_registry a context can own and the lazy static_indexing
+# ids the shape-id guard needs; an older package is treated as not found. If
+# no package is found, fall back to a sibling
 # checkout (../../numsim-core/include) so the historical layout keeps working
 # (registry_types.h refuses an older one). When both exist the package wins;
 # if it is stale (e.g. an old install in /usr/local), configure with
 # -DCMAKE_DISABLE_FIND_PACKAGE_numsim-core=ON to use the sibling instead.
-find_package(numsim-core 1.4 CONFIG QUIET)
+find_package(numsim-core 1.7 CONFIG QUIET)
 set(RVEGEN_NUMSIM_CORE_FROM_PACKAGE OFF)
 set(_rvegen_core_sibling "${CMAKE_CURRENT_SOURCE_DIR}/../../numsim-core/include")
 if(numsim-core_FOUND)
@@ -157,12 +158,12 @@ if(numsim-core_FOUND)
   target_link_libraries(rvegen_lib INTERFACE numsim-core::numsim-core)
   set(RVEGEN_NUMSIM_CORE_FROM_PACKAGE ON)
 else()
-  if(EXISTS "${_rvegen_core_sibling}/numsim-core")
+  if(EXISTS "${_rvegen_core_sibling}/numsim-core/log/logger.h")
     message(STATUS "numsim-core: package not found, using sibling ${_rvegen_core_sibling}")
   else()
     message(WARNING
-      "numsim-core >= 1.4 not found: no CMake package (or one that is too "
-      "old) and no sibling checkout. "
+      "numsim-core >= 1.7 not found: no CMake package (or one that is too "
+      "old) and no sibling checkout with log/logger.h. "
       "Install numsim-core and set CMAKE_PREFIX_PATH, or add its include "
       "directory via CMAKE_CXX_FLAGS=-I<path>.")
   endif()
@@ -761,6 +762,12 @@ if(TARGET rvegen)
                    ${CMAKE_CURRENT_SOURCE_DIR}/examples)
 endif()
 
+# `rvegen --log FILE`: the numsim-log run log.
+add_executable(rvegen_run_log_test tests/run_log_test.cpp)
+target_link_libraries(rvegen_run_log_test PRIVATE nlohmann_json::nlohmann_json)
+add_dependencies(rvegen_run_log_test rvegen)
+add_test(NAME run_log_test COMMAND rvegen_run_log_test $<TARGET_FILE:rvegen>)
+
 add_executable(rvegen_voronoi_robustness_test tests/voronoi_robustness_test.cpp)
 target_link_libraries(rvegen_voronoi_robustness_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME voronoi_robustness_test COMMAND rvegen_voronoi_robustness_test)
@@ -833,6 +840,9 @@ install(TARGETS rvegen
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 endif()
+install(FILES schema/rvegen-1.0.schema.json
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/rvegen
+)
 
 # `cmake --build build --target gallery` renders every config in examples/
 # into docs/gallery/ (PNGs plus a README.md index). Not part of `all`:

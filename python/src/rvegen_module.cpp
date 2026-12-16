@@ -182,35 +182,36 @@ auto interruptible(F&& f) {
   }
 }
 
-// The `log` callable of rvegen.run() / rvegen.check(): gets each line as it
-// is produced. The pipeline may run with the GIL released, so every call
-// takes it. An exception raised by the callable is parked here (it must
-// not travel through the C++ pipeline, which would read it without the
-// GIL), failed() makes the run stop at its next cancel poll, and the
+// The sink of rvegen.run() / rvegen.check(): the `log` callable gets the
+// text line (rvegen::text_line) of each info message, and of each debug
+// message when verbose; warnings are collected and raised as UserWarning
+// once the run returned. The pipeline may run with the GIL released, so
+// every call takes it. An exception raised by the callable is parked here
+// (it must not travel through the C++ pipeline, which would read it without
+// the GIL), failed() makes the run stop at its next cancel poll, and the
 // binding rethrows it with rethrow_if_failed().
 class log_sink {
 public:
-  explicit log_sink(py::object callable) : _log{std::move(callable)} {
+  log_sink(py::object callable, bool verbose)
+      : _log{std::move(callable)}, _verbose{verbose} {
     if (!_log.is_none() && PyCallable_Check(_log.ptr()) == 0)
       throw py::type_error{"log must be a callable taking one str, or None"};
+    _logger.add_sink([this](numsim::log::record const& r) { receive(r); });
   }
+  log_sink(log_sink const&) = delete;
+  log_sink& operator=(log_sink const&) = delete;
 
-  // Routes the pipeline's lines to the callable (no-op for log=None).
-  void attach(rvegen::pipeline_options& opts, bool verbose) {
-    if (_log.is_none()) return;
-    auto emit = [this](std::string const& line) {
-      if (_error) return;
-      py::gil_scoped_acquire acquire;
-      try {
-        _log(line);
-      } catch (py::error_already_set& e) {
-        _error.emplace(std::move(e));
-      }
-    };
-    opts.info = emit;
-    if (verbose) opts.debug = emit;
-  }
+  // The run's logger, with this sink.
+  [[nodiscard]] numsim::log::logger& logger() noexcept { return _logger; }
   [[nodiscard]] bool failed() const noexcept { return _error.has_value(); }
+  // Call with the GIL held, after the run.
+  void raise_warnings() {
+    for (auto const& w : _warnings) {
+      // -W error turns the warning into an exception: propagate it.
+      if (PyErr_WarnEx(PyExc_UserWarning, w.c_str(), 1) < 0)
+        throw py::error_already_set();
+    }
+  }
   // Call with the GIL held.
   void rethrow_if_failed() {
     if (_error) {
@@ -221,7 +222,25 @@ public:
   }
 
 private:
+  void receive(numsim::log::record const& r) {
+    if (r.kind == "diagnostic" && r.lvl == numsim::log::level::warning) {
+      _warnings.push_back(rvegen::text_line(r));
+      return;
+    }
+    if (r.kind != "message" || _log.is_none() || _error) return;
+    if (r.lvl == numsim::log::level::debug && !_verbose) return;
+    py::gil_scoped_acquire acquire;
+    try {
+      _log(rvegen::text_line(r));
+    } catch (py::error_already_set& e) {
+      _error.emplace(std::move(e));
+    }
+  }
+
   py::object _log;
+  bool _verbose;
+  numsim::log::logger _logger;
+  std::vector<std::string> _warnings;
   std::optional<py::error_already_set> _error;
 };
 
@@ -821,23 +840,15 @@ PYBIND11_MODULE(_core, m) {
         opts.seed = seed;
         opts.strict_keys = strict;
         set_directories(opts, cfg, input_dir, output_dir);
-        log_sink sink{std::move(log)};
-        sink.attach(opts, verbose);
-        std::vector<std::string> warnings_out;
-        opts.warn = [&warnings_out](std::string const& w) {
-          warnings_out.push_back(w);
-        };
+        log_sink sink{std::move(log), verbose};
         try {
-          rvegen::check_config(cfg.json, opts);
+          rvegen::check_config(cfg.json, sink.logger(), opts);
         } catch (...) {
           sink.rethrow_if_failed();   // the log callable's exception first
           throw;
         }
         sink.rethrow_if_failed();
-        for (auto const& w : warnings_out) {
-          if (PyErr_WarnEx(PyExc_UserWarning, w.c_str(), 1) < 0)
-            throw py::error_already_set();
-        }
+        sink.raise_warnings();
       },
       py::arg("config"), py::arg("seed") = py::none(),
       py::arg("strict") = true, py::kw_only(),
@@ -863,21 +874,16 @@ PYBIND11_MODULE(_core, m) {
         opts.strict_keys = strict;
         opts.strict_targets = strict_targets;
         set_directories(opts, cfg, input_dir, output_dir);
-        log_sink sink{std::move(log)};
-        sink.attach(opts, verbose);
-        std::vector<std::string> warnings_out;   // surfaced as UserWarning below
-        opts.warn = [&warnings_out](std::string const& w) {
-          warnings_out.push_back(w);
-        };
+        log_sink sink{std::move(log), verbose};
         interrupt_watch watch;
         // A log callable that raised stops the run like Ctrl-C does.
-        opts.progress.cancel = [poll = watch.hook(), &sink]() {
+        opts.cancel = [poll = watch.hook(), &sink]() {
           return sink.failed() || poll();
         };
         rvegen::pipeline_result res;
         try {
           py::gil_scoped_release release;   // pure C++ until the result is built
-          res = rvegen::run_pipeline(cfg.json, opts);
+          res = rvegen::run_pipeline(cfg.json, sink.logger(), opts);
         } catch (rvegen::pipeline_cancelled const&) {
           sink.rethrow_if_failed();         // the log callable's exception
           watch.rethrow_if_interrupted();   // KeyboardInterrupt from Ctrl-C
@@ -887,11 +893,7 @@ PYBIND11_MODULE(_core, m) {
           throw;
         }
         sink.rethrow_if_failed();
-        for (auto const& w : warnings_out) {
-          // -W error turns the warning into an exception: propagate it.
-          if (PyErr_WarnEx(PyExc_UserWarning, w.c_str(), 1) < 0)
-            throw py::error_already_set();
-        }
+        sink.raise_warnings();
         run_result out;
         py::dict sm;
         sm["seed"] = res.seed;

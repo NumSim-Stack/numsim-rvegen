@@ -22,6 +22,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 int failures = 0;
 #define REQUIRE(cond)                                                    \
   do {                                                                   \
@@ -230,7 +235,7 @@ void test_periodic_generator_links() {
     "generator": {"type": "periodic", "max_attempts": 200000},
     "termination": {"type": "number_of_inclusions", "target": 25}
   })");
-  const auto r = rvegen::generate(cfg);
+  const auto r = rvegen::generate(cfg, silent_log);
   REQUIRE(primaries(r.shapes) == 25);
   REQUIRE(r.shapes.size() > 25);   // some cross a face
   double vol = 0.0;
@@ -272,7 +277,7 @@ void test_periodic_generator_far_centres() {
   };
   for (auto const& range : std::vector<std::array<double, 2>>{
            {-5.0, -3.0}, {3.25, 7.5}, {-0.5, 1.5}, {0.0, 1.0}}) {
-    const auto r = rvegen::generate(make(range[0], range[1]));
+    const auto r = rvegen::generate(make(range[0], range[1]), silent_log);
     double area = 0.0;
     for (auto const& s : r.shapes) {
       if (!s->is_primary()) continue;
@@ -300,7 +305,7 @@ void test_voronoi_pieces() {
                                {"n_seeds", 12}, {"periodic", true},
                                {"backend", "in_house"}}}};
     if (dim == 2) cfg["generator"].erase("backend");
-    const auto r = rvegen::generate(cfg);
+    const auto r = rvegen::generate(cfg, silent_log);
     REQUIRE(primaries(r.shapes) == 12);
     REQUIRE(r.shapes.size() > 12);
     REQUIRE(std::abs(rvegen::current_volume_fraction<double>(r.shapes, r.domain_box) - 1.0) < 1e-9);

@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <any>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -31,6 +32,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -42,6 +44,7 @@
 
 #include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
+#include <numsim-core/log/logger.h>
 
 #include "exit_status.h"
 #include "rvegen/ensemble.h"
@@ -49,6 +52,7 @@
 #include "rvegen/pipeline.h"
 #include "rvegen/registry/registry_types.h"
 #include "rvegen/schema/registry_schema.h"
+#include "rvegen/version.h"
 
 namespace {
 
@@ -56,6 +60,54 @@ using rvegen::cli::exit_status;
 
 // Thrown after the message is printed; main maps it to exit_status::usage.
 struct usage_error {};
+
+// What the terminal sink shows. Lines of the run go to stdout from `min` up,
+// warnings and errors to stderr, the placement lines only with --progress.
+struct text_view {
+  numsim::log::level min = numsim::log::level::info;
+  bool progress = false, rows = false;   // rows: the ensemble lines on stdout
+  nlohmann::json realisation;            // the ensemble run under way
+};
+
+numsim::log::sink text_sink(text_view& view) {
+  return [&view](numsim::log::record const& r) {
+    auto const& run = view.realisation;
+    if (r.kind == "stage" && r.fields.value("name", "") == "realisation") {
+      auto const phase = r.fields.value("phase", "");
+      if (phase == "fail")
+        std::cerr << "rvegen: ensemble stopped at size " << run.value("size", 0.0) << ", seed "
+                  << run.value("seed", std::uint64_t{0}) << "; "
+                  << run.value("index", std::size_t{1}) - 1 << " of "
+                  << run.value("total", std::size_t{0}) << " rows are in the table\n";
+      view.realisation = phase == "begin" ? r.fields : nlohmann::json{};
+      return;
+    }
+    bool const to_stdout = r.kind == "message" || r.kind == rvegen::log_events::ensemble_row::kind;
+    if (r.kind == "message" && r.lvl < view.min) return;
+    if (r.kind == rvegen::log_events::placement::kind && !view.progress) return;
+    if (r.kind == rvegen::log_events::ensemble_row::kind && !view.rows) return;
+    auto const line = rvegen::text_line(r);
+    if (line.empty()) return;
+    if (to_stdout) {
+      std::cout << line << '\n';
+    } else {
+      std::cerr << line;
+      if (r.kind == "diagnostic" && !run.is_null())
+        std::cerr << " (size " << run.value("size", 0.0) << ", seed "
+                  << run.value("seed", std::uint64_t{0}) << ')';
+      std::cerr << '\n';
+    }
+  };
+}
+
+// --log FILE: the JSON Lines run log, progress at most every 0.5 s.
+void add_log_file(numsim::log::logger& log, std::string const& path) {
+  if (path.empty()) return;
+  log.add_sink(numsim::log::throttle(
+      numsim::log::logger::jsonl_file(
+          path, numsim::log::make_header("rvegen", rvegen::version, {{"rvegen", "1.0"}})),
+      std::chrono::milliseconds{500}, {std::string{rvegen::log_events::placement::kind}}));
+}
 
 template <typename Registry>
 void print_registry(char const* title, Registry const& reg) {
@@ -99,6 +151,7 @@ exit_status print_schema(std::optional<std::string> const& type) {
 // Output settings shared by the main run and "ensemble".
 struct output_settings {
   bool quiet = false, verbose = false, progress = false;
+  std::string log_path;
 };
 
 struct cli_options {
@@ -122,6 +175,9 @@ void add_output_options(CLI::App& app, output_settings& out, bool full) {
                              full ? "Print nothing on success; warnings, errors and "
                                     "--progress still go to stderr"
                                   : "Print nothing on success");
+  app.add_option("--log", out.log_path,
+                 "Also write a numsim-log run log (JSON Lines, "
+                 "schema/rvegen-1.0.schema.json) to this file");
   if (!full) return;
   auto* verbose = app.add_flag("--verbose", out.verbose,
                                "Also print which parameters took their default, "
@@ -175,7 +231,9 @@ std::string parse_sizes(std::string const& text, std::vector<double>& sizes) {
 }
 
 // "rvegen ensemble <config> --seeds N --sizes a,b,c ...".
-exit_status run_ensemble(ensemble_args const& args) {
+exit_status run_ensemble(ensemble_args const& args, numsim::log::logger& log,
+                         text_view& view) {
+  add_log_file(log, args.out.log_path);
   rvegen::ensemble_options options;
   parse_sizes(args.sizes, options.sizes);
   options.gaps = !args.no_gaps;
@@ -187,67 +245,45 @@ exit_status run_ensemble(ensemble_args const& args) {
   auto config = load_config(args.config_path);
   // Nothing is written, and no file touched, for a study that cannot run.
   for (double size : options.sizes) (void)rvegen::scale_config(config, size);
-  double running_size = 0.0;
-  std::uint64_t running_seed = 0;
-  options.on_run = [&](double size, std::uint64_t seed) {
-    running_size = size;
-    running_seed = seed;
-  };
-  options.pipeline.warn = [&](std::string const& line) {
-    std::cerr << line << " (size " << running_size << ", seed " << running_seed << ")\n";
-  };
   options.pipeline.input_dir = std::filesystem::path{args.config_path}.parent_path();
   if (options.pipeline.input_dir.empty()) options.pipeline.input_dir = ".";
   options.pipeline.input_cwd_fallback = true;
 
-  std::ofstream file;
+  // The table is a sink of the run's rows; it owns the file, as the logger
+  // outlives this function.
   bool const to_stdout = args.output == "-";
+  auto file = std::make_shared<std::ofstream>();
   if (!to_stdout) {
-    file.open(args.output);
-    if (!file) throw std::runtime_error("cannot write " + args.output);
+    file->open(args.output);
+    if (!*file) throw std::runtime_error("cannot write " + args.output);
   }
-  std::ostream& out = to_stdout ? std::cout : file;
+  std::ostream& out = to_stdout ? std::cout : *file;
   rvegen::write_ensemble_header(out);
-  std::size_t const total = options.sizes.size() * options.seeds.size();
-  std::size_t done = 0, missed = 0;
-  options.on_row = [&](rvegen::ensemble_row const& row) {
-    rvegen::write_ensemble_row(out, row);
-    out.flush();
-    ++done;
-    if (!row.reached) ++missed;
-    if (!args.out.quiet && !to_stdout)
-      std::cout << "rvegen: ensemble " << done << " / " << total << ": size "
-                << row.size << ", seed " << row.seed << ", " << row.n_inclusions
-                << " inclusions, volume fraction " << row.volume_fraction << '\n';
-  };
-  try {
-    (void)rvegen::run_ensemble(config, options);
-  } catch (...) {
-    std::cerr << "rvegen: ensemble stopped at size " << running_size << ", seed "
-              << running_seed << "; " << done << " of " << total
-              << " rows are in the table\n";
-    throw;
-  }
+  log.add_sink([file, os = &out](numsim::log::record const& r) {
+    if (r.kind != rvegen::log_events::ensemble_row::kind) return;
+    rvegen::write_ensemble_row(*os, r.fields.get<rvegen::ensemble_row>());
+    os->flush();
+  });
+  // The runs' own lines are not shown; their warnings and the rows are.
+  view.min = numsim::log::level::warning;
+  view.rows = !args.out.quiet && !to_stdout;
+  (void)rvegen::run_ensemble(config, log, options);
   if (!out) throw std::runtime_error("writing " + args.output + " failed");
-  if (missed > 0)
-    std::cerr << "rvegen: warning - " << missed << " of " << total
-              << " runs did not reach their target (column \"reached\")\n";
   if (!args.out.quiet && !to_stdout) std::cout << "rvegen: wrote " << args.output << '\n';
   return exit_status::success;
 }
 
-exit_status run_config(cli_options const& cli) {
+exit_status run_config(cli_options const& cli, numsim::log::logger& log, text_view& view) {
+  add_log_file(log, cli.out.log_path);
   auto const config = load_config(cli.config_path);
 
   // The shared pipeline (include/rvegen/pipeline.h) does registration,
   // distributions, inputs, generator, phases and post-processing, so the
   // Python bindings run exactly the same code.
   rvegen::pipeline_options opts;
-  if (!cli.out.quiet)
-    opts.info = [](std::string const& line) { std::cout << line << '\n'; };
-  opts.warn = [](std::string const& line) { std::cerr << line << '\n'; };
-  if (cli.out.verbose)
-    opts.debug = [](std::string const& line) { std::cout << line << '\n'; };
+  if (cli.out.quiet) view.min = numsim::log::level::warning;
+  if (cli.out.verbose) view.min = numsim::log::level::debug;
+  view.progress = cli.out.progress;
   opts.strict_keys = !cli.allow_unknown_keys;
   opts.strict_targets = cli.strict;
 
@@ -270,27 +306,18 @@ exit_status run_config(cli_options const& cli) {
   }
 
   if (cli.check) {
-    rvegen::check_config(config, opts);
+    rvegen::check_config(config, log, opts);
     if (!cli.out.quiet) std::cout << "rvegen: config OK: " << cli.config_path << '\n';
     return exit_status::success;
   }
 
-  if (cli.out.progress) {
-    opts.progress.on_progress = [](rvegen::progress_info info) {
-      std::cerr << "[progress] placed=" << info.shapes_placed;
-      if (info.shapes_target > 0) std::cerr << " / " << info.shapes_target;
-      if (info.volume_fraction > 0.0) std::cerr << " | φ=" << info.volume_fraction;
-      std::cerr << '\n';
-    };
-    opts.progress.emit_every = 25;
-  }
-  (void)rvegen::run_pipeline(config, opts);
+  (void)rvegen::run_pipeline(config, log, opts);
   return exit_status::success;
 }
 
 // Declares the options, parses argv and dispatches. A usage error returns
 // CLI11's exit code (2) after it printed the message.
-exit_status run(int argc, char** argv) {
+exit_status run(int argc, char** argv, numsim::log::logger& log, text_view& view) {
   CLI::App app{"rvegen - JSON-driven RVE (Representative Volume Element) generator",
                "rvegen"};
   app.footer(
@@ -415,7 +442,7 @@ exit_status run(int argc, char** argv) {
       std::cerr << "rvegen: ensemble seeds must stay <= " << max_seed << '\n';
       throw usage_error{};
     }
-    return run_ensemble(ens);
+    return run_ensemble(ens, log, view);
   }
 
   // --list-types and --schema stand alone: anything else is a usage error,
@@ -450,20 +477,29 @@ exit_status run(int argc, char** argv) {
     std::cerr << app.help();
     throw usage_error{};
   }
-  return run_config(cli);
+  return run_config(cli, log, view);
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
+  text_view view;
+  numsim::log::logger log;
+  log.add_sink(text_sink(view));
   try {
-    return std::to_underlying(run(argc, argv));
+    return std::to_underlying(run(argc, argv, log, view));
   } catch (usage_error const&) {
     return std::to_underlying(exit_status::usage);
   } catch (std::exception const& e) {
-    bool const target = dynamic_cast<rvegen::target_not_reached const*>(&e) != nullptr;
-    std::cerr << "rvegen: error: " << (target ? "target not reached - " : "")
-              << e.what() << '\n';
+    numsim::log::core::stop stop{e.what(), {}, {}};
+    if (auto const* missed = dynamic_cast<rvegen::target_not_reached const*>(&e)) {
+      stop.reason = std::string{"target not reached - "} + e.what();
+      if (missed->report.has_target) {
+        stop.reached = missed->report.achieved;
+        stop.target = missed->report.target;
+      }
+    }
+    log.emit(stop, numsim::log::level::error);
     return std::to_underlying(exit_status::failure);
   }
 }

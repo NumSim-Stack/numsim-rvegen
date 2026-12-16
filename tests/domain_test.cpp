@@ -16,6 +16,11 @@
 #include "rvegen/pipeline.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 #define REQUIRE(cond)                                                    \
@@ -152,11 +157,9 @@ void test_mixed_dimensions_fail_at_load() {
   rvegen::register_all_types();
   auto message = [](json const& cfg, bool check_only) {
     rvegen::pipeline_options o;
-    o.info = [](std::string const&) {};
-    o.warn = [](std::string const&) {};
     return invalid([&] {
-      if (check_only) rvegen::check_config(cfg, o);
-      else (void)rvegen::generate(cfg, o);
+      if (check_only) rvegen::check_config(cfg, silent_log, o);
+      else (void)rvegen::generate(cfg, silent_log, o);
     });
   };
   for (bool check_only : {true, false}) {
@@ -195,8 +198,7 @@ void test_mixed_dimensions_fail_at_load() {
   c["domain_box"] = {2.0, 1.0};
   c["shapes"] = json::array({circle_input});
   rvegen::pipeline_options o;
-  o.info = [](std::string const&) {};
-  const auto r = rvegen::generate(c, o);
+  const auto r = rvegen::generate(c, silent_log, o);
   REQUIRE(r.domain_box.is_2d() && r.domain_box.measure() == 2.0);
   REQUIRE(r.shapes.size() == 3);
 }
