@@ -134,14 +134,26 @@ void test_tube_mitred_bends_keep_volume() {
     REQUIRE(std::abs(v[0]) < 2.0 && std::abs(v[1]) < 2.0 && std::abs(v[2]) < 2.0);
 }
 
+// The warnings a writer sends to its log, one line each.
+template <typename Writer>
+std::string warnings_of(Writer w, shapes_t const& s, rvegen::domain<double> const& box,
+                        std::ostream& out) {
+  std::string text;
+  numsim::log::logger log;
+  log.add_sink([&](numsim::log::record const& r) {
+    if (r.kind == "diagnostic") text += r.fields["message"].get<std::string>() + '\n';
+  });
+  w.set_log(log, "test");
+  w.write(out, s, box);
+  return text;
+}
+
 void test_2d_writer_message_for_3d_shape_and_large_output_warning() {
   shapes_t s;
   s.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.1));
   rvegen::reset_unrendered_warnings();
-  std::ostringstream eb, o;
-  auto* old = std::cerr.rdbuf(eb.rdbuf());
-  rvegen::svg_writer<double>{}.write(o, s, {1, 1, 0});
-  std::cerr.rdbuf(old);
+  std::ostringstream o;
+  std::ostringstream eb{warnings_of(rvegen::svg_writer<double>{}, s, {1, 1, 0}, o)};
   REQUIRE(eb.str().find("2D writer cannot draw a 3D shape") != std::string::npos);
   REQUIRE(eb.str().find("sphere") != std::string::npos);
   REQUIRE(eb.str().find("svg_3d") != std::string::npos);
@@ -151,17 +163,13 @@ void test_2d_writer_message_for_3d_shape_and_large_output_warning() {
   shapes_t many;
   for (int i = 0; i < 500001; ++i)
     many.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.001));
-  std::ostringstream e3, js;
-  old = std::cerr.rdbuf(e3.rdbuf());
-  rvegen::three_js_writer<double>{}.write(js, many, {1, 1, 1});
-  std::cerr.rdbuf(old);
+  std::ostringstream js;
+  std::ostringstream e3{warnings_of(rvegen::three_js_writer<double>{}, many, {1, 1, 1}, js)};
   REQUIRE(count_of(e3.str(), "three_js_writer: 500001 shapes") == 1);
   shapes_t few;
   few.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.1));
-  std::ostringstream e4, js2;
-  old = std::cerr.rdbuf(e4.rdbuf());
-  rvegen::three_js_writer<double>{}.write(js2, few, {1, 1, 1});
-  std::cerr.rdbuf(old);
+  std::ostringstream js2;
+  std::ostringstream e4{warnings_of(rvegen::three_js_writer<double>{}, few, {1, 1, 1}, js2)};
   REQUIRE(e4.str().empty());
 }
 

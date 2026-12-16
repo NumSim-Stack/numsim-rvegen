@@ -105,6 +105,9 @@ public:
   }
   void set_nbins(std::size_t nbins) noexcept { _nbins = nbins; }
   void set_output_path(std::string path) { _output_path = std::move(path); }
+  [[nodiscard]] std::string const& output_path() const noexcept override {
+    return _output_path;
+  }
   // nullopt: follow the generator of the run (see the header comment).
   void set_periodic(std::optional<bool> periodic) noexcept { _periodic = periodic; }
   void set_phase_correlations(bool on) noexcept { _phase_correlations = on; }

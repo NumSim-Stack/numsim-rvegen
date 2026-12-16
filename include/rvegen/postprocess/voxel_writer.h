@@ -99,7 +99,7 @@ public:
   [[nodiscard]] std::size_t nx() const noexcept { return _nx; }
   [[nodiscard]] std::size_t ny() const noexcept { return _ny; }
   [[nodiscard]] std::size_t nz() const noexcept { return _nz; }
-  [[nodiscard]] std::string const& output_path() const noexcept {
+  [[nodiscard]] std::string const& output_path() const noexcept override {
     return _output_path;
   }
 

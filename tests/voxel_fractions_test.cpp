@@ -1020,25 +1020,22 @@ void test_log_sink() {
   REQUIRE(!w.has_log());
   w.run(shapes, box);   // no sink: nothing to call, nothing thrown
   std::vector<std::string> info, warn;
-  const rvegen::post_process_log log{
-      [&](std::string const& s) { info.push_back(s); },
-      [&](std::string const& s) { warn.push_back(s); }};
-  w.set_log(&log);
+  numsim::log::logger log;
+  log.add_sink([&](numsim::log::record const& r) {
+    auto const text = rvegen::text_line(r);
+    (r.kind == "message" ? info : warn).push_back(text);
+  });
+  w.set_log(log, "voxel");
+  REQUIRE(w.has_log());
   w.run(shapes, box);
   REQUIRE(info.size() == 1 && warn.size() == 1);
-  REQUIRE(info[0].find("volume fraction of the inclusions 0.12 on the grid, "
-                       "0.1257 from the shape sizes (10 x 10 voxels)") == 0);
-  REQUIRE(warn[0].find("1 of 1 shape is less than 8 voxels across") == 0);
-  // A sink with one side only.
-  const rvegen::post_process_log only_warn{{}, [&](std::string const& s) {
-                                             warn.push_back(s);
-                                           }};
-  w.set_log(&only_warn);
+  REQUIRE(info[0].find("rvegen: post-process 'voxel': volume fraction of the inclusions "
+                       "0.12 on the grid, 0.1257 from the shape sizes (10 x 10 voxels)") == 0);
+  REQUIRE(warn[0].find("rvegen: warning - post-process 'voxel': 1 of 1 shape is less "
+                       "than 8 voxels across") == 0);
+  w.set_log(rvegen::silent_logger(), "voxel");
   w.run(shapes, box);
-  REQUIRE(info.size() == 1 && warn.size() == 2);
-  w.set_log(nullptr);
-  w.run(shapes, box);
-  REQUIRE(info.size() == 1 && warn.size() == 2);
+  REQUIRE(info.size() == 1 && warn.size() == 1);
   std::filesystem::remove("voxel_fractions_sink.vox");
 }
 

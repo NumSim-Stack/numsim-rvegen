@@ -95,7 +95,8 @@ a header (`rvegen`, its version, vocabularies `core` and `rvegen` 1.0), then
 final ones), the lines of the run as `message` records, warnings as
 `diagnostic` (code `rve.volume_fraction_short` or `rve.count_short` when the
 placement ends below the target), `result` (volume fraction, shape count,
-seed, the generation report) and `stop` on failure. `rvegen ensemble --log`
+seed, the generation report), `rvegen.file_written` (path, post-process
+type, bytes) per file and `stop` on failure. `rvegen ensemble --log`
 adds a `realisation` stage (size, seed) and an `rvegen.ensemble_row` record
 (the table row) per run. The schema of the `rvegen` vocabulary is
 `schema/rvegen-1.0.schema.json`. The terminal shows the same records as

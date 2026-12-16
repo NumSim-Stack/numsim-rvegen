@@ -241,7 +241,7 @@ public:
   }
   [[nodiscard]] bool recombine_quads() const noexcept { return _recombine_quads; }
 
-  [[nodiscard]] std::string const& output_path() const noexcept {
+  [[nodiscard]] std::string const& output_path() const noexcept override {
     return _output_path;
   }
 

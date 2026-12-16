@@ -127,7 +127,7 @@ public:
                                "' failed"};
   }
 
-  [[nodiscard]] std::string const& output_path() const noexcept {
+  [[nodiscard]] std::string const& output_path() const noexcept override {
     return _output_path;
   }
 

@@ -8,19 +8,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <numsim-core/log/logger.h>
+
 #include "../domain.h"
 #include "../phase/phase.h"
+#include "../run_log.h"
 #include "../shapes/shape_base.h"
 
 namespace rvegen {
-
-// Where a post-process sends what it has to say about its own output: a
-// fact worth a line (`info`) or something the user should look at (`warn`).
-// Either may be empty.
-struct post_process_log {
-  std::function<void(std::string const&)> info;
-  std::function<void(std::string const&)> warn;
-};
 
 // Polymorphic post-processing step.
 //
@@ -61,11 +56,21 @@ public:
   // outlive the next run().
   virtual void set_run_info(nlohmann::json const* /*info*/) noexcept {}
 
-  // Message sink for run() (#115). The pipeline attaches one that forwards
-  // to its info and warning lines; without a sink a post-process is silent.
-  // The pointer must outlive the next run(); nullptr detaches.
-  void set_log(post_process_log const* log) noexcept { _log = log; }
-  [[nodiscard]] bool has_log() const noexcept { return _log != nullptr; }
+  // The logger run() reports to, and the name its lines carry (#115). The
+  // pipeline sets its own; without one a post-process is silent. The logger
+  // must outlive the next run().
+  void set_log(numsim::log::logger& log, std::string name) {
+    _log = log;
+    _name = std::move(name);
+  }
+  [[nodiscard]] bool has_log() const noexcept { return &_log.get() != &silent_logger(); }
+  [[nodiscard]] numsim::log::logger& log() const noexcept { return _log.get(); }
+
+  // The file run() writes; empty for a post-process without one.
+  [[nodiscard]] virtual std::string const& output_path() const noexcept {
+    static std::string const none;
+    return none;
+  }
 
   // "min_gap = 0.02, wall_gap = 0.01": the minimum distances the placement
   // kept (#111), for a file header. Empty without run info and when no gap
@@ -102,16 +107,18 @@ public:
 
 protected:
   // For derived classes, from run(): one line each, without a prefix (the
-  // sink says which post-process is speaking).
+  // name of the post-process is added).
   void log_info(std::string const& line) const {
-    if (_log != nullptr && _log->info) _log->info(line);
+    _log.get().emit(numsim::log::core::message{"post-process '" + _name + "': " + line});
   }
   void log_warn(std::string const& line) const {
-    if (_log != nullptr && _log->warn) _log->warn(line);
+    _log.get().emit(numsim::log::core::diagnostic{
+        numsim::log::level::warning, "rve.postprocess", "post-process '" + _name + "': " + line, ""});
   }
 
 private:
-  post_process_log const* _log{nullptr};
+  std::reference_wrapper<numsim::log::logger> _log{silent_logger()};
+  std::string _name;
 };
 
 } // namespace rvegen

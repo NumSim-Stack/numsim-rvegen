@@ -11,7 +11,7 @@
 //
 // Shapes other than sphere/box (tubes, polygons, Voronoi cells, 2D shapes at
 // z=0, ...) are rendered through mesh_dispatcher as depth-sorted triangles.
-// Shapes with no mesh are skipped with ONE warning per type on std::cerr
+// Shapes with no mesh are skipped with ONE warning per type to the log
 // (see visualization/mesh_fallback.h).
 
 #include <algorithm>
@@ -66,7 +66,7 @@ public:
     return s;
   }
 
-  [[nodiscard]] std::string const& output_path() const noexcept {
+  [[nodiscard]] std::string const& output_path() const noexcept override {
     return _output_path;
   }
 
@@ -160,7 +160,7 @@ public:
     };
 
     // ~14 KB per tube: warn above ~50 MB (3500 shapes).
-    warn_large_output("svg_3d_writer", shapes.size(), 3500, 14000);
+    warn_large_output(this->log(), "svg_3d_writer", shapes.size(), 3500, 14000);
 
     std::size_t idx = 0;
     for (auto const& shape : shapes) {
@@ -224,7 +224,7 @@ public:
       } else {
         // Generic path: dispatcher mesh -> projected triangles, painter-sorted
         // per triangle, Lambert-shaded by the (outward) face normal.
-        auto const mesh = mesh_or_warn(*raw, "svg_3d_writer");
+        auto const mesh = mesh_or_warn(this->log(), *raw, "svg_3d_writer");
         using vec3 = gte::Vector3<value_type>;
         vec3 light{value_type{1}, value_type{2}, value_type{1.5}};
         gte::Normalize(light);

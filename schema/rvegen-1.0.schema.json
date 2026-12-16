@@ -14,6 +14,15 @@
     },
     {
       "properties": {
+        "event": { "const": "rvegen.file_written" },
+        "path": { "type": "string" },
+        "type": { "type": "string" },
+        "bytes": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["event", "path", "type", "bytes"]
+    },
+    {
+      "properties": {
         "event": { "const": "rvegen.ensemble_row" },
         "index": { "type": "integer", "minimum": 1 },
         "total": { "type": "integer", "minimum": 1 },
