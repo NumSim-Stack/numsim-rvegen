@@ -267,7 +267,7 @@ The Python submodules are named differently from the config sections:
 
 `rvegen --schema` takes nothing besides an optional type name (`--schema TYPE`
 or `--schema=TYPE`), and `rvegen --list-types` takes no argument at all: any
-other argument is a usage error (exit status 64) with nothing on standard
+other argument is a usage error (exit status 2) with nothing on standard
 output.
 
 `--verbose` names, per block, every parameter that took a declared default.
