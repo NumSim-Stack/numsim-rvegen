@@ -177,7 +177,7 @@ Code that counts must not look at where a centre lies:
 ## Adding a post-process
 
 Derive from `post_process_base<T>` (`postprocess/post_process_base.h`) and
-implement `run(shapes, domain_box) const`. A post-process owns its output
+implement `run(shapes, domain_box, numsim::log::logger& log) const`. A post-process owns its output
 file, so its schema normally has a required `output_path` (see
 `postprocess/voxel_writer.h`). Provide the constructor from
 `parameter_handler_t const&` and `parameters()`, and register it in
@@ -199,12 +199,13 @@ calls `validate` for all post-processes before the first shape is placed, and
 `rvegen --check` runs it without generating anything, so such a mistake does
 not cost a generation run. `validate` must not create or truncate a file.
 
-What a post-process has to say about its own output goes through
-`log_info(line)` and `log_warn(line)` of the base class, called from
-`run()`: the pipeline prints them as
-`rvegen: post-process '<type>': <line>` and as a warning. Used on its own,
-a post-process has no sink and the calls do nothing (`set_log` attaches
-one; `has_log()` tells whether a costly message is worth computing).
+What a post-process has to say about its own output goes to the `log`
+passed to `run()`, through `log_info(log, line)` and `log_warn(log, line)` of
+the base class: the CLI prints them as
+`rvegen: post-process '<type>': <line>` and as a warning (the pipeline sets
+the name with `set_name(type)`). A warning with its own code goes through
+`log_warning(log, code, text)`. A caller that wants a post-process silent
+passes a logger without sinks.
 
 A shape of your own may override `min_width()`, the smallest distance
 across it, which the voxel writers compare with the voxel size. The default

@@ -797,10 +797,10 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
     auto type = spec.at("type").get<std::string>();
     if (result.phases) pp->set_phases(&*result.phases);
     pp->set_run_info(&result.run_info);
-    pp->set_log(log, type);
+    pp->set_name(type);
     {
       numsim::log::core::scoped_stage stage{log, "postprocess", {{"type", type}}};
-      pp->run(result.shapes, result.domain_box);
+      pp->run(result.shapes, result.domain_box, log);
     }
     if (auto const& path = pp->output_path(); !path.empty()) {
       std::error_code ec;

@@ -150,7 +150,7 @@ void test_lazy_meshes_go_to_the_context() {
       std::vector<std::array<double, 3>>{{0.1, 0.5, 0.5}, {0.9, 0.5, 0.5}}, 0.05};
   {
     rvegen::context_scope scope{ctx};
-    REQUIRE(!rvegen::mesh_or_warn<double>(nullptr, tube, "context_test").empty());
+    REQUIRE(!rvegen::mesh_or_warn<double>(silent_log, tube, "context_test").empty());
   }
   REQUIRE(ctx.meshes().handles(tube));
   REQUIRE(rvegen::mesh_dispatcher<double>::instance().size() == global_before);

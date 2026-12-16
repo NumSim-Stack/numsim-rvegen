@@ -158,7 +158,8 @@ public:
   }
 
   void run(shape_vector const& shapes,
-           domain<value_type> const& domain_box) const override {
+           domain<value_type> const& domain_box,
+           numsim::log::logger& /*log*/) const override {
     validate(domain_box);
     // Everything that can refuse does so before the file exists.
     const auto grains = grain_orientations(shapes);

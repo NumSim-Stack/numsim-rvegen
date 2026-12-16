@@ -153,7 +153,8 @@ public:
   }
 
   void run(shape_vector const& shapes,
-           domain<value_type> const& domain_box) const override {
+           domain<value_type> const& domain_box,
+           numsim::log::logger& log) const override {
     validate(domain_box);
     std::ofstream out{_output_path};
     if (!out) {
@@ -163,14 +164,12 @@ public:
     const auto samples_of_id = write_counted(out, shapes, domain_box);
     out.close();
     if (_phases) write_phase_table_sidecar(_output_path, *_phases);
-    if (this->has_log()) {
-      report_voxel_sampling<value_type>(
-          shapes, domain_box, _nx, _ny, _nz, _subsamples,
-          static_cast<double>(_min_voxels), _phases, _phase_strict,
-          samples_of_id,
-          [this](std::string const& line) { this->log_info(line); },
-          [this](std::string const& line) { this->log_warn(line); });
-    }
+    report_voxel_sampling<value_type>(
+        shapes, domain_box, _nx, _ny, _nz, _subsamples,
+        static_cast<double>(_min_voxels), _phases, _phase_strict,
+        samples_of_id,
+        [&](std::string const& line) { this->log_info(log, line); },
+        [&](std::string const& line) { this->log_warn(log, line); });
   }
 
   // Stream-based emit. Public so tests and embedders can capture the output

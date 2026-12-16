@@ -1016,31 +1016,33 @@ void test_pipeline_lines_and_keys() {
   std::filesystem::remove("voxel_fractions_phases.vtk.phases.json");
 }
 
-// A writer used on its own says nothing, and one with a sink says it there.
+// A writer says what it has to say to the logger run() is given; one
+// without sinks keeps it silent.
 void test_log_sink() {
   const rvegen::domain<double> box{{1.0, 1.0, 0.0}};
   shape_vector shapes;
   shapes.push_back(make<rvegen::circle<double>>(0.5, 0.5, 0.2));
   rvegen::voxel_writer<double> w{10, 10, 1, "voxel_fractions_sink.vox"};
-  REQUIRE(!w.has_log());
-  w.run(shapes, box);   // no sink: nothing to call, nothing thrown
+  w.run(shapes, box, silent_log);   // no sink: nothing to call, nothing thrown
   std::vector<std::string> info, warn;
   numsim::log::logger log;
   log.add_sink([&](numsim::log::record const& r) {
     auto const text = rvegen::text_line(r);
     (r.kind == "message" ? info : warn).push_back(text);
   });
-  w.set_log(log, "voxel");
-  REQUIRE(w.has_log());
-  w.run(shapes, box);
+  w.set_name("voxel");
+  w.run(shapes, box, log);
   REQUIRE(info.size() == 1 && warn.size() == 1);
   REQUIRE(info[0].find("rvegen: post-process 'voxel': volume fraction of the inclusions "
                        "0.12 on the grid, 0.1257 from the shape sizes (10 x 10 voxels)") == 0);
   REQUIRE(warn[0].find("rvegen: warning - post-process 'voxel': 1 of 1 shape is less "
                        "than 8 voxels across") == 0);
-  w.clear_log();
-  w.run(shapes, box);
+  w.run(shapes, box, silent_log);
   REQUIRE(info.size() == 1 && warn.size() == 1);
+  // Without a name the lines say "post-process:".
+  rvegen::voxel_writer<double> unnamed{10, 10, 1, "voxel_fractions_sink.vox"};
+  unnamed.run(shapes, box, log);
+  REQUIRE(info.size() == 2 && info[1].find("rvegen: post-process: volume fraction") == 0);
   std::filesystem::remove("voxel_fractions_sink.vox");
 }
 

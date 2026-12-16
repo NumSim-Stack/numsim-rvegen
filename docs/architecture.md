@@ -20,7 +20,7 @@ generator->compute(inputs, *termination, domain_box)
     ▼
 vector<unique_ptr<shape_base<T>>>
     │
-    ▼  post_process->run(shapes, domain_box)   (one per "postprocess" entry)
+    ▼  post_process->run(shapes, domain_box, log)   (one per "postprocess" entry)
 .geo / .vox / .vtk / .svg / .html / .csv
 ```
 

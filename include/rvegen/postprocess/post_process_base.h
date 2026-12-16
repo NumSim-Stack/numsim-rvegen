@@ -56,17 +56,11 @@ public:
   // outlive the next run().
   virtual void set_run_info(nlohmann::json const* /*info*/) noexcept {}
 
-  // The logger run() reports to, and the name its lines carry (#115). The
-  // pipeline sets the run's logger; without one (or after clear_log()) a
-  // post-process is silent. The logger must outlive the next run().
-  void set_log(numsim::log::logger& log, std::string name) {
-    _log = &log;
-    _name = std::move(name);
-  }
-  void clear_log() noexcept { _log = nullptr; }
-  [[nodiscard]] bool has_log() const noexcept { return _log != nullptr; }
-  // Null without a logger.
-  [[nodiscard]] numsim::log::logger* log() const noexcept { return _log; }
+  // The name the post-process's lines carry ("post-process 'voxel': ...").
+  // The pipeline sets the config's type; without a name the lines read
+  // "post-process: ...".
+  void set_name(std::string name) { _name = std::move(name); }
+  [[nodiscard]] std::string const& name() const noexcept { return _name; }
 
   // The file run() writes; empty for a post-process without one.
   [[nodiscard]] virtual std::string const& output_path() const noexcept {
@@ -104,27 +98,34 @@ public:
   // implementations call it first, so the checks exist once.
   virtual void validate(domain<value_type> const& /*domain_box*/) const {}
 
+  // Writes the output. What the post-process has to say goes to `log`
+  // (#115); a caller that wants silence passes a logger without sinks.
   virtual void run(shape_vector const& shapes,
-                   domain<value_type> const& domain_box) const = 0;
+                   domain<value_type> const& domain_box,
+                   numsim::log::logger& log) const = 0;
 
 protected:
   // For derived classes, from run(): one line each, without a prefix (the
   // name of the post-process is added).
-  void log_info(std::string const& line) const {
-    if (_log) _log->emit(numsim::log::core::message{"post-process '" + _name + "': " + line});
+  void log_info(numsim::log::logger& log, std::string const& line) const {
+    log.emit(numsim::log::core::message{prefix() + line});
   }
-  void log_warn(std::string const& line) const {
-    log_warning("rve.postprocess", "post-process '" + _name + "': " + line);
+  void log_warn(numsim::log::logger& log, std::string const& line) const {
+    log_warning(log, "rve.postprocess", prefix() + line);
   }
   // A warning with its own code and text.
-  void log_warning(std::string code, std::string text) const {
-    if (_log)
-      _log->emit(numsim::log::core::diagnostic{numsim::log::level::warning, std::move(code),
-                                               std::move(text), ""});
+  static void log_warning(numsim::log::logger& log, std::string code,
+                          std::string text) {
+    log.emit(numsim::log::core::diagnostic{numsim::log::level::warning, std::move(code),
+                                           std::move(text), ""});
   }
 
 private:
-  numsim::log::logger* _log{nullptr};
+  [[nodiscard]] std::string prefix() const {
+    return _name.empty() ? std::string{"post-process: "}
+                         : "post-process '" + _name + "': ";
+  }
+
   std::string _name;
 };
 

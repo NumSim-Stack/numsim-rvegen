@@ -313,7 +313,7 @@ std::string run_statistics(std::string const& json, shape_vector const& shapes,
   auto pp = rvegen::build_from_json(registry, nlohmann::json::parse(json));
   REQUIRE(pp != nullptr);
   if (!pp) return {};
-  pp->run(shapes, box);
+  pp->run(shapes, box, silent_log);
   std::ifstream in{path};
   std::stringstream buf;
   buf << in.rdbuf();
@@ -479,7 +479,7 @@ void test_statistics_post_process_3d() {
   bool threw = false;
   if (pp) {
     try {
-      pp->run(shapes, {1.0, 1.0, 1.0});
+      pp->run(shapes, {1.0, 1.0, 1.0}, silent_log);
     } catch (std::runtime_error const& e) {
       threw = std::string{e.what()}.find("\"nz\"") != std::string::npos;
     }

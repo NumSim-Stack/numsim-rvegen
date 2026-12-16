@@ -225,7 +225,8 @@ public:
   }
 
   void run(shape_vector const& shapes,
-           domain<value_type> const& domain_box) const override {
+           domain<value_type> const& domain_box,
+           numsim::log::logger& log) const override {
     validate(domain_box);
     // Find three.js before the file is opened, so a missing one leaves no
     // file; the page itself is streamed, and a failed write removes it.
@@ -238,7 +239,7 @@ public:
       }
       bool ok = false;
       try {
-        write_page(out, shapes, domain_box, modules);
+        write_page(out, shapes, domain_box, modules, log);
         out.close();
         ok = !out.fail();
       } catch (...) {
@@ -256,8 +257,9 @@ public:
 
   void write(std::ostream& out,
              shape_vector const& shapes,
-             domain<value_type> const& domain_box) const {
-    write_page(out, shapes, domain_box, load_modules());
+             domain<value_type> const& domain_box,
+             numsim::log::logger& log) const {
+    write_page(out, shapes, domain_box, load_modules(), log);
   }
 
 private:
@@ -269,7 +271,8 @@ private:
 
   void write_page(std::ostream& out, shape_vector const& shapes,
                   domain<value_type> const& domain_box,
-                  std::pair<std::string, std::string> const& modules) const {
+                  std::pair<std::string, std::string> const& modules,
+                  numsim::log::logger& log) const {
     using namespace three_js_detail;
     // Non-finite extents (which the domain type does not let through) would
     // be `inf` / `nan` in the script: write 0 instead.
@@ -317,7 +320,7 @@ private:
     // wheel), 255 grey for shapes without a phase in a run with phases.
     constexpr unsigned palette_size = 10, no_phase = 255;
     if (phase_names.size() > no_phase)
-      this->log_warning("rve.colours_repeat",
+      this->log_warning(log, "rve.colours_repeat",
           "three_js_writer: " + std::to_string(phase_names.size()) +
               " phases; colours repeat after the first " + std::to_string(no_phase));
     auto colour_of = [&](shape_base<value_type> const& s, std::size_t idx) -> unsigned {
@@ -368,7 +371,7 @@ private:
         rects.colour.u8(c);
         ++rects.count;
       } else {
-        auto const mesh = mesh_or_warn(this->log(), *raw, "three_js_writer");
+        auto const mesh = mesh_or_warn(log, *raw, "three_js_writer");
         if (!mesh.empty()) {
           auto& m = meshes[c];
           if (mesh.verts.size() > std::size_t{0xffffffffu} - m.verts)
@@ -387,9 +390,9 @@ private:
 
     // A browser handles a few hundred thousand instances; past that, or
     // with tens of millions of mesh triangles, expect it to struggle.
-    warn_large_output(this->log(), "three_js_writer", shapes.size(), 500000, 30);
+    warn_large_output(log, "three_js_writer", shapes.size(), 500000, 30);
     if (triangles > 20'000'000)
-      this->log_warning("rve.large_output",
+      this->log_warning(log, "rve.large_output",
           "three_js_writer: " + std::to_string(triangles) +
               " mesh triangles; the browser may be slow or fail to open the page");
 

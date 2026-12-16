@@ -509,7 +509,7 @@ void test_run_summary() {
 
   // Outside the pipeline the writer still records what the shapes say.
   rvegen::run_summary_writer<double> direct{file.string()};
-  direct.run(r.shapes, r.domain_box);
+  direct.run(r.shapes, r.domain_box, silent_log);
   std::ifstream in2{file};
   const json d = json::parse(in2);
   REQUIRE(d.at("n_shapes") == r.shapes.size());

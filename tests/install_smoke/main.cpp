@@ -26,7 +26,8 @@ int main() {
   shapes.emplace_back(std::make_unique<rvegen::circle<double>>(c));
   rvegen::svg_writer<double> writer{};   // default ctor — no output_path
   std::stringstream out;
-  writer.write(out, shapes, {1.0, 1.0, 0.0});
+  numsim::log::logger log;   // no sinks: the writer stays silent
+  writer.write(out, shapes, {1.0, 1.0, 0.0}, log);
   if (out.str().empty()) return 3;
 
   std::cout << "install_smoke: PASS\n";

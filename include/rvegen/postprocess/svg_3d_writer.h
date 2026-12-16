@@ -78,19 +78,21 @@ public:
   }
 
   void run(shape_vector const& shapes,
-           domain<value_type> const& domain_box) const override {
+           domain<value_type> const& domain_box,
+           numsim::log::logger& log) const override {
     validate(domain_box);
     std::ofstream out{_output_path};
     if (!out) {
       throw std::runtime_error{
           "svg_3d_writer: cannot open '" + _output_path + "' for writing"};
     }
-    write(out, shapes, domain_box);
+    write(out, shapes, domain_box, log);
   }
 
   void write(std::ostream& out,
              shape_vector const& shapes,
-             domain<value_type> const& domain_box) const {
+             domain<value_type> const& domain_box,
+             numsim::log::logger& log) const {
     using std::sqrt;
     const auto Lx = domain_box[0];
     const auto Ly = domain_box[1];
@@ -160,7 +162,7 @@ public:
     };
 
     // ~14 KB per tube: warn above ~50 MB (3500 shapes).
-    warn_large_output(this->log(), "svg_3d_writer", shapes.size(), 3500, 14000);
+    warn_large_output(log, "svg_3d_writer", shapes.size(), 3500, 14000);
 
     std::size_t idx = 0;
     for (auto const& shape : shapes) {
@@ -224,7 +226,7 @@ public:
       } else {
         // Generic path: dispatcher mesh -> projected triangles, painter-sorted
         // per triangle, Lambert-shaded by the (outward) face normal.
-        auto const mesh = mesh_or_warn(this->log(), *raw, "svg_3d_writer");
+        auto const mesh = mesh_or_warn(log, *raw, "svg_3d_writer");
         using vec3 = gte::Vector3<value_type>;
         vec3 light{value_type{1}, value_type{2}, value_type{1.5}};
         gte::Normalize(light);

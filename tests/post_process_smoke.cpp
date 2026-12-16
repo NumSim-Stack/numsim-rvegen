@@ -19,6 +19,7 @@
 namespace {
 
 int failures = 0;
+numsim::log::logger silent_log;
 
 #define REQUIRE(cond)                                                          \
   do {                                                                         \
@@ -45,7 +46,7 @@ void test_direct_voxelize() {
       4, 4, 1, "post_process_smoke_direct.vox"};
 
   auto shapes = make_one_circle_rve();
-  pp.run(shapes, {1.0, 1.0, 0.0});
+  pp.run(shapes, {1.0, 1.0, 0.0}, silent_log);
 
   std::ifstream in{pp.output_path()};
   REQUIRE(in.is_open());
@@ -99,7 +100,7 @@ void test_registry_build_from_json() {
   REQUIRE(pp != nullptr);
 
   auto shapes = make_one_circle_rve();
-  pp->run(shapes, {1.0, 1.0, 0.0});
+  pp->run(shapes, {1.0, 1.0, 0.0}, silent_log);
 
   std::ifstream in{"post_process_smoke_registry.vox"};
   REQUIRE(in.is_open());

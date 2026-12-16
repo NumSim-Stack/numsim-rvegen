@@ -113,7 +113,8 @@ public:
   }
 
   void run(shape_vector const& shapes,
-           domain<value_type> const& domain_box) const override {
+           domain<value_type> const& domain_box,
+           numsim::log::logger& /*log*/) const override {
     validate(domain_box);
     const auto text = summary(shapes, domain_box).dump(2);
     std::ofstream out{_output_path};

@@ -134,7 +134,7 @@ void test_full_pipeline_from_json() {
   }
 
   // ---- run post-process: writes file to disk ----------------------------
-  post_proc->run(shapes, domain_box);
+  post_proc->run(shapes, domain_box, silent_log);
   std::ifstream voxel_file{"full_registry_smoke.vox"};
   REQUIRE(voxel_file.is_open());
   std::stringstream voxel_buf;
@@ -159,7 +159,7 @@ void test_alternate_post_process() {
   rvegen::post_process_base<double>::shape_vector shapes;
   shapes.emplace_back(std::make_unique<rvegen::circle<double>>(0.5, 0.5, 0.1));
 
-  writer->run(shapes, {1.0, 1.0, 0.0});
+  writer->run(shapes, {1.0, 1.0, 0.0}, silent_log);
   std::ifstream geo_file{"full_registry_smoke_alt.geo"};
   REQUIRE(geo_file.is_open());
   std::stringstream geo_buf;

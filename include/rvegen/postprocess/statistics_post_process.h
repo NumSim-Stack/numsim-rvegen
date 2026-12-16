@@ -188,7 +188,8 @@ public:
   }
 
   void run(shape_vector const& shapes,
-           domain<value_type> const& domain_box) const override {
+           domain<value_type> const& domain_box,
+           numsim::log::logger& /*log*/) const override {
     validate(domain_box);
     const bool is_3d = domain_box.is_3d();
     const double phi = volume_fraction_in_domain(shapes, domain_box);

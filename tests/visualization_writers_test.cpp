@@ -34,6 +34,9 @@ int failures = 0;
 
 using shapes_t = rvegen::three_js_writer<double>::shape_vector;
 
+// For the writers whose warnings a test does not read.
+numsim::log::logger silent_log;
+
 // Value of `key: <number>` in the emitted JS (first occurrence after `view`).
 double js_number(std::string const& txt, std::string const& key) {
   const auto v = txt.find("const view");
@@ -143,8 +146,7 @@ std::string warnings_of(Writer w, shapes_t const& s, rvegen::domain<double> cons
   log.add_sink([&](numsim::log::record const& r) {
     if (r.kind == "diagnostic") text += r.fields["message"].get<std::string>() + '\n';
   });
-  w.set_log(log, "test");
-  w.write(out, s, box);
+  w.write(out, s, box, log);
   return text;
 }
 
@@ -216,7 +218,7 @@ void test_camera_scales_with_domain() {
     shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(
         0.5 * L, 0.5 * L, 0.5 * L, 0.1 * L));
     std::ostringstream os;
-    rvegen::three_js_writer<double>{}.write(os, shapes, {L, 2 * L, 0.5 * L});
+    rvegen::three_js_writer<double>{}.write(os, shapes, {L, 2 * L, 0.5 * L}, silent_log);
     const auto txt = os.str();
     const double half_diag = 0.5 * L * std::sqrt(1 + 4 + 0.25);
     const auto c = js_vec(txt, "center");
@@ -303,10 +305,10 @@ void test_degenerate_domain_and_thin_zoom() {
   // A zero box cannot be built any more (the domain type rejects it); the
   // smallest thing a writer can meet is a tiny one.
   bool rejected = false;
-  try { rvegen::three_js_writer<double>{}.write(os, shapes, {0, 0, 0}); }
+  try { rvegen::three_js_writer<double>{}.write(os, shapes, {0, 0, 0}, silent_log); }
   catch (std::invalid_argument const&) { rejected = true; }
   REQUIRE(rejected && os.str().empty());
-  rvegen::three_js_writer<double>{}.write(os, shapes, {1e-12, 1e-12, 0});
+  rvegen::three_js_writer<double>{}.write(os, shapes, {1e-12, 1e-12, 0}, silent_log);
   const auto z = os.str();
   REQUIRE(z.find("nan") == std::string::npos && z.find("inf") == std::string::npos);
   REQUIRE(js_number(z, "distance") > 0 && js_number(z, "near") > 0);
@@ -315,7 +317,7 @@ void test_degenerate_domain_and_thin_zoom() {
   // Anisotropic 1000 x 1 x 1: can zoom to the thin dimension, not only to
   // 5 % of the framing distance.
   std::ostringstream os2;
-  rvegen::three_js_writer<double>{}.write(os2, shapes, {1000, 1, 1});
+  rvegen::three_js_writer<double>{}.write(os2, shapes, {1000, 1, 1}, silent_log);
   const auto t = os2.str();
   REQUIRE(js_number(t, "minDistance") < 0.02 * js_number(t, "distance"));
   REQUIRE(js_number(t, "minDistance") >= 1.5 * js_number(t, "near"));
@@ -336,7 +338,7 @@ void test_custom_registration_keeps_builtins() {
   shapes.emplace_back(std::make_unique<rvegen::polyline_tube<double>>(
       std::vector<std::array<double, 3>>{{0.1, 0.5, 0.5}, {0.9, 0.5, 0.5}}, 0.05));
   std::ostringstream js;
-  rvegen::three_js_writer<double>{}.write(js, shapes, {1, 1, 1});
+  rvegen::three_js_writer<double>{}.write(js, shapes, {1, 1, 1}, silent_log);
   REQUIRE(js.str().find("{ colour: ") != std::string::npos);
 }
 
@@ -369,7 +371,7 @@ void test_concurrent_writers_auto_register() {
             std::vector<std::array<double, 3>>{{0.1, 0.5, 0.5}, {0.9, 0.5, 0.5}},
             0.05));
         std::ostringstream js;
-        rvegen::three_js_writer<double>{}.write(js, s, {1, 1, 1});
+        rvegen::three_js_writer<double>{}.write(js, s, {1, 1, 1}, silent_log);
         if (js.str().find("{ colour: ") == std::string::npos) ++bad;
       }
     });
@@ -431,7 +433,7 @@ void test_instances_round_trip() {
   shapes.emplace_back(std::make_unique<rvegen::rectangle<double>>(0.5, 0.4, 0.2, 0.1));
   shapes.emplace_back(std::make_unique<rvegen::box<double>>(0.5, 0.5, 0.5, 0.2, 0.1, 0.3));
   std::ostringstream os;
-  rvegen::three_js_writer<double>{}.write(os, shapes, {1, 1, 1});
+  rvegen::three_js_writer<double>{}.write(os, shapes, {1, 1, 1}, silent_log);
   const auto txt = os.str();
   const auto sp = floats_of(unbase64(js_field(txt, "spheres", "data")));
   REQUIRE(sp.size() == 12);
@@ -465,7 +467,7 @@ void test_instances_round_trip() {
   }
   many.emplace_back(nullptr);   // skipped, not counted
   std::ostringstream os2;
-  rvegen::three_js_writer<double>{}.write(os2, many, {1, 1, 1});
+  rvegen::three_js_writer<double>{}.write(os2, many, {1, 1, 1}, silent_log);
   std::vector<unsigned char> want_c;
   for (unsigned char k = 0; k < 12; ++k) want_c.push_back(k);
   REQUIRE(unbase64(js_field(os2.str(), "spheres", "colour")) == want_c);
@@ -478,17 +480,16 @@ void test_large_rve_size() {
   for (int i = 0; i < 100000; ++i)
     shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(
         (i % 50) / 50.0, (i / 50 % 50) / 50.0, (i / 2500) / 40.0, 0.008));
-  std::ostringstream cdn, embed, err;
-  auto* old = std::cerr.rdbuf(err.rdbuf());
-  rvegen::three_js_writer<double>{}.write(cdn, shapes, {1, 1, 1});
-  rvegen::three_js_writer<double>{"", rvegen::three_js_writer<double>::source::embed}.write(
-      embed, shapes, {1, 1, 1});
-  std::cerr.rdbuf(old);
+  std::ostringstream cdn, embed;
+  auto const err =
+      warnings_of(rvegen::three_js_writer<double>{}, shapes, {1, 1, 1}, cdn) +
+      warnings_of(rvegen::three_js_writer<double>{"", rvegen::three_js_writer<double>::source::embed},
+                  shapes, {1, 1, 1}, embed);
   std::cout << "100000 spheres: " << cdn.str().size() / 1024 << " KB, embedded "
             << embed.str().size() / 1024 << " KB\n";
   REQUIRE(cdn.str().size() < 4u * 1024 * 1024);
   REQUIRE(embed.str().size() < 10u * 1024 * 1024);
-  REQUIRE(err.str().empty());
+  REQUIRE(err.empty());
   const auto e = embed.str();
   REQUIRE(e.find("unpkg.com/three") == std::string::npos);
   REQUIRE(count_of(e, "data:text/javascript;base64,") == 2);
@@ -508,7 +509,7 @@ void test_embed_needs_three_js() {
   bool threw = false;
   try {
     writer{page.string(), writer::source::embed, (dir / "nowhere").string()}.run(shapes,
-                                                                                 {1, 1, 1});
+                                                                                 {1, 1, 1}, silent_log);
   } catch (std::runtime_error const& e) {
     threw = std::string{e.what()}.find("three_js_dir") != std::string::npos;
   }
@@ -516,7 +517,7 @@ void test_embed_needs_three_js() {
   // A directory with the two files is used as given.
   std::ofstream{dir / "three.module.min.js"} << "export const REVISION = 'test';";
   std::ofstream{dir / "OrbitControls.js"} << "export class OrbitControls {}";
-  writer{page.string(), writer::source::embed, dir.string()}.run(shapes, {1, 1, 1});
+  writer{page.string(), writer::source::embed, dir.string()}.run(shapes, {1, 1, 1}, silent_log);
   std::ifstream in{page};
   std::stringstream all;
   all << in.rdbuf();
