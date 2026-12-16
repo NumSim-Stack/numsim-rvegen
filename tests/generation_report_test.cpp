@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -534,13 +535,20 @@ void test_version() {
 }  // namespace
 
 int main() {
-  test_report_matrix();
-  test_generator_reports();
-  test_unrecorded_and_stale_reports();
-  test_summary_text();
-  test_pipeline_strict();
-  test_run_summary();
-  test_version();
+  // An exception must say what it was; escaping main it only kills the
+  // process with an exit code and no text.
+  try {
+    test_report_matrix();
+    test_generator_reports();
+    test_unrecorded_and_stale_reports();
+    test_summary_text();
+    test_pipeline_strict();
+    test_run_summary();
+    test_version();
+  } catch (std::exception const& e) {
+    std::cerr << "uncaught exception: " << e.what() << "\n";
+    return EXIT_FAILURE;
+  }
   if (failures) { std::cerr << failures << " failure(s)\n"; return EXIT_FAILURE; }
   std::cout << "generation_report_test OK\n";
   return EXIT_SUCCESS;

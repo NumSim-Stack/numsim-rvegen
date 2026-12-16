@@ -109,6 +109,15 @@ class Tools:
     no_sandbox: bool = False
 
 
+def link_from(out_dir: Path, target: Path) -> str:
+    """`target` as a link relative to `out_dir`; absolute when the two are on
+    different Windows drives (no relative path exists)."""
+    try:
+        return Path(os.path.relpath(target, out_dir)).as_posix()
+    except ValueError:
+        return Path(target).resolve().as_posix()
+
+
 def run_tool(cmd: list[str], timeout: int, **kw) -> subprocess.CompletedProcess:
     """Run an external tool; on failure raise with the tail of its output."""
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
@@ -783,7 +792,7 @@ def write_index(results: list[Result], out_dir: Path, gmsh_version: str | None =
         lines += [f"The `gmsh_geo` pictures were meshed with gmsh {gmsh_version}; other gmsh",
                   "versions mesh differently, so the element counts in their titles change.", ""]
     for res in sorted(results, key=lambda r: r.slug):
-        rel = Path(os.path.relpath(res.config, out_dir)).as_posix()
+        rel = link_from(out_dir, res.config)
         lines.append(f"## {res.slug}")
         lines.append("")
         lines.append(f"[`{res.config.name}`]({rel}) · {describe(res.cfg, res.shapes)}")
@@ -864,7 +873,7 @@ def check_index(configs: list[Path], out_dir: Path) -> list[str]:
         if caption != want:
             problems.append(f"{slug}: caption differs from the _comment of {path.name}")
         info = next((ln for ln in body if ln.startswith("[`")), "")
-        rel = Path(os.path.relpath(path, out_dir)).as_posix()
+        rel = link_from(out_dir, path)
         head = f"[`{path.name}`]({rel}) · {describe(cfg, None)}"
         if not (info == head or info.startswith(head + " · ")):
             problems.append(f"{slug}: config summary line differs from the config ({path.name})")

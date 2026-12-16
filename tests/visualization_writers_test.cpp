@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -540,20 +541,27 @@ void test_embed_needs_three_js() {
 } // namespace
 
 int main() {
-  test_instances_round_trip();
-  test_large_rve_size();
-  test_embed_needs_three_js();
-  test_degenerate_domain_and_thin_zoom();
-  test_custom_registration_keeps_builtins();
-  test_warning_uses_readable_type_name();
-  test_concurrent_writers_auto_register();
-  test_tube_winding_outward();
-  test_tube_repeated_vertex_and_reversal();
-  test_tube_mitred_bends_keep_volume();
-  test_2d_writer_message_for_3d_shape_and_large_output_warning();
-  test_camera_scales_with_domain();
-  test_tube_rendered_via_dispatcher();
-  test_unrenderable_shape_warns_once();
+  // An exception must say what it was; escaping main it only kills the
+  // process with an exit code and no text.
+  try {
+    test_instances_round_trip();
+    test_large_rve_size();
+    test_embed_needs_three_js();
+    test_degenerate_domain_and_thin_zoom();
+    test_custom_registration_keeps_builtins();
+    test_warning_uses_readable_type_name();
+    test_concurrent_writers_auto_register();
+    test_tube_winding_outward();
+    test_tube_repeated_vertex_and_reversal();
+    test_tube_mitred_bends_keep_volume();
+    test_2d_writer_message_for_3d_shape_and_large_output_warning();
+    test_camera_scales_with_domain();
+    test_tube_rendered_via_dispatcher();
+    test_unrenderable_shape_warns_once();
+  } catch (std::exception const& e) {
+    std::cerr << "uncaught exception: " << e.what() << "\n";
+    return EXIT_FAILURE;
+  }
   if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
   std::cout << "visualization_writers_test OK\n";
   return 0;
