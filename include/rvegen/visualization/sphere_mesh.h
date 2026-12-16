@@ -18,7 +18,7 @@ namespace detail {
 // and translates). Triangle counts:
 //   level 0 → 20 tris (raw icosahedron)
 //   level 1 → 80 tris
-//   level 2 → 320 tris (Tessera preview default)
+//   level 2 → 320 tris (viewer preview default)
 //   level 3 → 1280 tris
 template <typename T>
 struct icosphere_unit {
@@ -100,7 +100,7 @@ build_unit_icosphere(unsigned subdivisions) {
 } // namespace detail
 
 // Convert a sphere to a triangle mesh. Default subdivision level 2 yields 320
-// triangles — preview quality, what Tessera renders in the viewport. Per-vertex
+// triangles — preview quality, what a VTK viewer renders in the viewport. Per-vertex
 // normals are populated (smooth shading is what users expect for spheres).
 template <typename T>
 [[nodiscard]] inline triangle_mesh<T>

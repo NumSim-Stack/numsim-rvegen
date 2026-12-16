@@ -105,7 +105,7 @@ void test_cancel_halts_generator() {
 
 void test_progress_carries_termination_target_count() {
   // number_of_inclusions termination should surface its target count
-  // through progress_info::shapes_target every callback. Tessera reads
+  // through progress_info::shapes_target every callback. A GUI reads
   // this to render "X / N" in the progress bar.
   std::mt19937 engine{11};
   rvegen::uniform_real_distribution<double> pos_x{0.05, 0.95, engine};
@@ -172,7 +172,7 @@ void test_progress_target_unknown_for_until_full() {
   REQUIRE(!shapes.empty());
 
   // until_full leaves both progress targets at zero — the consumer
-  // (Tessera's progress bar) should display count-only when it sees this.
+  // (a GUI progress bar) should display count-only when it sees this.
   REQUIRE(termination.target_count() == 0);
   REQUIRE(termination.target_volume_fraction() == 0.0);
   for (auto const& snap : snapshots) {

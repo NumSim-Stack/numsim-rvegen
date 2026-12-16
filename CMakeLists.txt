@@ -389,7 +389,7 @@ endif()
 
 # ---------------------------------------------------------------------------
 # Tests. Gated on BUILD_TESTING (CTest convention) so consumers that pull
-# rvegen via add_subdirectory (e.g. Tessera) can disable rvegen's tests
+# rvegen via add_subdirectory (e.g. a VTK viewer) can disable rvegen's tests
 # from registering into the parent CTest database with `set(BUILD_TESTING
 # OFF CACHE BOOL "" FORCE)` before add_subdirectory().
 # ---------------------------------------------------------------------------
