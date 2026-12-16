@@ -1,7 +1,7 @@
 // Audits every parameter schema across all rvegen registries to make sure
 // new types don't slip in without GUI metadata. Asserts:
 //
-//   * Every field has a description_label policy attached — Tessera form
+//   * Every field has a description_label policy attached — GUI form
 //     widgets surface this as a tooltip, and error messages reference it.
 //   * Every INTEGRAL numeric field has at least one of: a range policy
 //     (range<>, min_only<>, max_only<>) or a unit_label policy. Qt's
@@ -137,7 +137,7 @@ void audit(Registry& reg, std::string const& registry_name) {
 // Shapes are constructed via *_input registries rather than having their
 // own top-level registry, so the registry-walking audit above never
 // reaches them. Audit them directly via the static parameters() method
-// every shape declares — Tessera will read these for the per-shape edit
+// every shape declares — a GUI will read these for the per-shape edit
 // panel and the missing metadata used to be a silent gap.
 template <typename Shape>
 void audit_shape(std::string const& type_name) {

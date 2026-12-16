@@ -245,8 +245,8 @@ void test_non_axisymmetric_is_rejected_unless_allowed() {
   // Axisymmetric input (any frame) and a slightly non-axisymmetric one
   // below the tolerance are accepted without the flag.
   REQUIRE(std::isfinite(bg{axisymmetric({0, 0, 1}, 0.7), engine}.residual()));
-  bg near{a2_3d{0.6, 0.2 + 0.004, 0.2 - 0.004, 0, 0, 0}, engine};
-  REQUIRE(near.residual() < bg::default_projection_tolerance);
+  bg nearby{a2_3d{0.6, 0.2 + 0.004, 0.2 - 0.004, 0, 0, 0}, engine};
+  REQUIRE(nearby.residual() < bg::default_projection_tolerance);
   // Same on the JSON path, including the optional key and the schema.
   rvegen::register_all_direction_distributions<>();
   auto& reg = rvegen::direction_distribution_registry_t<>::instance();

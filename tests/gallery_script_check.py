@@ -46,9 +46,15 @@ def run(args: list[str]) -> subprocess.CompletedProcess:
     return proc
 
 
-def write_exe(path: Path, text: str) -> str:
-    path.write_text(text)
-    path.chmod(0o755)
+def write_exe(path: Path, text: str, cmd_text: str = "") -> str:
+    """A fake tool. Windows cannot start a #! script (WinError 193), so there
+    it is a .cmd file with the body `cmd_text` instead."""
+    if sys.platform == "win32":
+        path = path.with_suffix(".cmd")
+        path.write_text(cmd_text)
+    else:
+        path.write_text(text)
+        path.chmod(0o755)
     return str(path)
 
 
@@ -82,19 +88,22 @@ def check_garbage(a, ex: Path, tmp: Path, errors: list[str]) -> None:
         errors.append("a mesh without a matrix group is accepted")
 
     # End to end: renderers that exit 0 but write garbage.
-    liar = write_exe(tmp / "gmsh_liar", "#!/bin/sh\necho 'Error   : Unknown Entity 3'\nexit 0\n")
+    liar = write_exe(tmp / "gmsh_liar", "#!/bin/sh\necho 'Error   : Unknown Entity 3'\nexit 0\n",
+                    "@echo Error   : Unknown Entity 3\r\n@exit /b 0\r\n")
     p = run(["--rvegen", a.rvegen, "--out", str(tmp / "liar"), "--browser", "none",
              "--gmsh", liar, "-j", "1", str(ex / "periodic_circles.json")])
     if p.returncode == 0 or "FAILED periodic_circles.geo" not in p.stdout:
         errors.append("gmsh that exits 0 after an Error line is accepted")
 
-    shot = write_exe(tmp / "browser_blank", f"""#!{sys.executable}
-import sys
+    shot_py = """import sys
 from PIL import Image
 for arg in sys.argv:
     if arg.startswith("--screenshot="):
         Image.new("RGB", (64, 48), (240, 240, 240)).save(arg.split("=", 1)[1])
-""")
+"""
+    (tmp / "browser_blank.py").write_text(shot_py)
+    shot = write_exe(tmp / "browser_blank", f"#!{sys.executable}\n" + shot_py,
+                     f'@"{sys.executable}" "%~dp0browser_blank.py" %*\r\n')
     p = run(["--rvegen", a.rvegen, "--out", str(tmp / "blankshot"), "--browser", shot,
              "--gmsh", "none", "-j", "1", str(ex / "mixed_3d.json")])
     if p.returncode == 0 or "blank" not in p.stdout:
@@ -148,7 +157,10 @@ def main() -> int:
         tmp = Path(tmp)
 
         # 1. `false` stands in for a gmsh that is installed but broken.
-        false = shutil.which("false")
+        if sys.platform == "win32":
+            false = write_exe(tmp / "gmsh_fails", "", "@exit /b 1\r\n")
+        else:
+            false = shutil.which("false")
         if false is None:
             errors.append("no `false` binary to stand in for a failing gmsh")
         else:

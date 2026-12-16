@@ -7,7 +7,7 @@
 namespace rvegen {
 
 // Lightweight triangle-mesh POD produced by `to_mesh(shape)` and consumed by
-// out-of-tree visualizers (e.g. Tessera's VTK renderer). The library itself
+// out-of-tree visualizers (e.g. a VTK viewer). The library itself
 // stays renderer-agnostic — this struct is the boundary type.
 //
 // `verts`   — vertex positions in world coordinates.

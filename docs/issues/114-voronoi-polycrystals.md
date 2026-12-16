@@ -96,5 +96,5 @@ Implementation work requires:
   on; gated behind `RVEGEN_WITH_VORONOI=ON`.
 - ~300 LOC of tests.
 
-Estimated 3–5 days of focused work. Worth tackling once Tessera is
+Estimated 3–5 days of focused work. Worth tackling once a VTK viewer is
 past prototype and the metals/alloys community shows interest.

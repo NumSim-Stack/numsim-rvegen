@@ -149,7 +149,7 @@ public:
 
     // NB: do NOT name this lambda `emit` — Qt's QtCore defines `emit` as an
     // empty macro to dress up signal calls (`emit signal()`), which mangles
-    // any local with that name when Tessera (a Qt 6 + VTK app) includes
+    // any local with that name when a Qt 6 + VTK app includes
     // rvegen headers after a Qt header.
     auto add_item = [&](value_type d, std::string xml) {
       items.push_back({d, std::move(xml)});

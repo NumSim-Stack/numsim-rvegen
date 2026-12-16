@@ -22,7 +22,7 @@
 //     vector<double> packing or a separate config form).
 //   * weave_generator that produces N interlocked tubes.
 //   * to_mesh(polyline_tube) — Frenet-frame ring extrusion for
-//     Tessera VTK rendering.
+//     VTK rendering in a viewer.
 //   * Precise collision_details(polyline_tube, X) overloads — falls
 //     back to AABB overlap until then.
 

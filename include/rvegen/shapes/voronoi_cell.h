@@ -111,12 +111,12 @@ public:
   [[nodiscard]] T min_width() const override {
     T width = std::numeric_limits<T>::infinity();
     for (auto const& plane : _face_planes) {
-      T far = T{0};
+      T reach = T{0};
       for (auto const& v : _vertices)
-        far = std::max(far, plane.offset - (plane.normal[0] * v[0] +
+        reach = std::max(reach, plane.offset - (plane.normal[0] * v[0] +
                                             plane.normal[1] * v[1] +
                                             plane.normal[2] * v[2]));
-      width = std::min(width, far);
+      width = std::min(width, reach);
     }
     return std::isfinite(width) ? width : T{0};
   }

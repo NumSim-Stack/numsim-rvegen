@@ -75,7 +75,7 @@ public:
   void set_target(std::size_t n) noexcept { _target = n; }
 
   // Surface the configured count for the generator's progress callback —
-  // Tessera's progress bar displays "X / N" when this is non-zero.
+  // A GUI progress bar displays "X / N" when this is non-zero.
   [[nodiscard]] std::size_t target_count() const noexcept override {
     return _target;
   }

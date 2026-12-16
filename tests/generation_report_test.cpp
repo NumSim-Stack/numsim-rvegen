@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -485,33 +486,38 @@ void test_run_summary() {
   o.seed = 23;   // overrides the config's 17
   const auto r = rvegen::run_pipeline(cfg, silent_log, o);
   REQUIRE(r.post_processes_run == std::vector<std::string>{"run_summary"});
-  std::ifstream in{file};
-  REQUIRE(in.good());
-  const json j = json::parse(in);
-  REQUIRE(j.at("rvegen_version") == rvegen::version);
-  REQUIRE(j.at("seed") == 23);
-  REQUIRE(j.at("config") == cfg);           // as given, seed 17 included
-  REQUIRE(j.at("domain_box") == json({1.0, 1.0, 0.0}));
-  REQUIRE(j.at("n_shapes") == r.shapes.size());
-  REQUIRE(j.at("n_inclusions") == primaries(r));
-  REQUIRE(j.at("n_inclusions").get<std::size_t>() < r.shapes.size());   // copies exist
-  REQUIRE(std::abs(j.at("volume_fraction").get<double>() -
-                   rvegen::current_volume_fraction<double>(r.shapes, r.domain_box)) < 1e-15);
-  auto const& rep = j.at("report");
-  REQUIRE(rep.at("termination") == "volume_fraction");
-  REQUIRE(rep.at("has_target") == true);
-  REQUIRE(rep.at("target") == 0.9);
-  REQUIRE(rep.at("achieved").get<double>() == r.report.achieved);
-  REQUIRE(rep.at("attempts") == 400 && rep.at("max_attempts") == 400);
-  REQUIRE(rep.at("stop_reason") == "max_attempts");
-  REQUIRE(rep.at("target_reached") == false);
+  {   // closed before the file is removed: Windows cannot delete an open file
+    std::ifstream in{file};
+    REQUIRE(in.good());
+    const json j = json::parse(in);
+    REQUIRE(j.at("rvegen_version") == rvegen::version);
+    REQUIRE(j.at("seed") == 23);
+    REQUIRE(j.at("config") == cfg);           // as given, seed 17 included
+    REQUIRE(j.at("domain_box") == json({1.0, 1.0, 0.0}));
+    REQUIRE(j.at("n_shapes") == r.shapes.size());
+    REQUIRE(j.at("n_inclusions") == primaries(r));
+    REQUIRE(j.at("n_inclusions").get<std::size_t>() < r.shapes.size());   // copies exist
+    REQUIRE(std::abs(j.at("volume_fraction").get<double>() -
+                     rvegen::current_volume_fraction<double>(r.shapes, r.domain_box)) < 1e-15);
+    auto const& rep = j.at("report");
+    REQUIRE(rep.at("termination") == "volume_fraction");
+    REQUIRE(rep.at("has_target") == true);
+    REQUIRE(rep.at("target") == 0.9);
+    REQUIRE(rep.at("achieved").get<double>() == r.report.achieved);
+    REQUIRE(rep.at("attempts") == 400 && rep.at("max_attempts") == 400);
+    REQUIRE(rep.at("stop_reason") == "max_attempts");
+    REQUIRE(rep.at("target_reached") == false);
+  }
   fs::remove(file);
 
   // Outside the pipeline the writer still records what the shapes say.
   rvegen::run_summary_writer<double> direct{file.string()};
   direct.run(r.shapes, r.domain_box, silent_log);
-  std::ifstream in2{file};
-  const json d = json::parse(in2);
+  json d;
+  {
+    std::ifstream in2{file};
+    d = json::parse(in2);
+  }
   REQUIRE(d.at("n_shapes") == r.shapes.size());
   REQUIRE(!d.contains("seed") && !d.contains("report") && !d.contains("config"));
   fs::remove(file);
@@ -533,13 +539,20 @@ void test_version() {
 }  // namespace
 
 int main() {
-  test_report_matrix();
-  test_generator_reports();
-  test_unrecorded_and_stale_reports();
-  test_summary_text();
-  test_pipeline_strict();
-  test_run_summary();
-  test_version();
+  // An exception must say what it was; escaping main it only kills the
+  // process with an exit code and no text.
+  try {
+    test_report_matrix();
+    test_generator_reports();
+    test_unrecorded_and_stale_reports();
+    test_summary_text();
+    test_pipeline_strict();
+    test_run_summary();
+    test_version();
+  } catch (std::exception const& e) {
+    std::cerr << "uncaught exception: " << e.what() << "\n";
+    return EXIT_FAILURE;
+  }
   if (failures) { std::cerr << failures << " failure(s)\n"; return EXIT_FAILURE; }
   std::cout << "generation_report_test OK\n";
   return EXIT_SUCCESS;

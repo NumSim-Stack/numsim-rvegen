@@ -30,7 +30,7 @@ public:
   void make_bounding_box() override { /* min/max over centerline ± radius */ }
 };
 
-// Mesh side (for Tessera viewport):
+// Mesh side (for a VTK viewer):
 template <typename T>
 triangle_mesh<T> to_mesh(polyline_tube<T> const& t) {
   // Frenet-frame ring extrusion: at each centerline point compute a
