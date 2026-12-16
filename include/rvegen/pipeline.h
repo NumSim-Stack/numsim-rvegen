@@ -202,12 +202,15 @@ defaults_line(std::string const& label, std::vector<std::string> const& keys) {
   return line;
 }
 
+// Whether resolving the paths reports what it did to the run's logger.
+enum class path_lines : bool { quiet, report };
+
 // Resolves the "*_path" parameters of one block in place (see
-// pipeline_options::input_dir / output_dir). `log` null: no lines.
+// pipeline_options::input_dir / output_dir).
 inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
                                 bool is_post_process,
                                 pipeline_options const& opts,
-                                numsim::log::logger* log) {
+                                numsim::log::logger& log, path_lines lines) {
   if (!block.is_object()) return;
   for (auto& [key, value] : block.items()) {
     if (!value.is_string() || !key.ends_with("_path")) continue;
@@ -225,8 +228,8 @@ inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
       std::error_code ec;
       if (!std::filesystem::exists(resolved, ec) &&
           std::filesystem::exists(given, ec)) {
-        if (log)
-          warn(*log, "rve.input_cwd_fallback", label + key + " '" + text +
+        if (lines == path_lines::report)
+          warn(log, "rve.input_cwd_fallback", label + key + " '" + text +
                     "' was not found in '" + dir.string() +
                     "' (relative input paths are resolved against the "
                     "directory of the config file) but exists relative to "
@@ -235,8 +238,8 @@ inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
       }
     }
     value = resolved.string();
-    if (log)
-      say(*log, label + key + " '" + text + "' -> '" + resolved.string() + "'",
+    if (lines == path_lines::report)
+      say(log, label + key + " '" + text + "' -> '" + resolved.string() + "'",
           numsim::log::level::debug);
   }
 }
@@ -245,7 +248,7 @@ inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
 // kind are left alone (they are rejected right after).
 [[nodiscard]] inline nlohmann::json
 resolve_paths(nlohmann::json const& config, pipeline_options const& opts,
-              numsim::log::logger* log) {
+              numsim::log::logger& log, path_lines lines) {
   nlohmann::json out = config;
   if (!out.is_object()) return out;
   for (char const* section : {"distributions", "direction_distributions"}) {
@@ -253,7 +256,7 @@ resolve_paths(nlohmann::json const& config, pipeline_options const& opts,
       for (auto& [name, spec] : it->items())
         resolve_block_paths(spec,
                             block_label(std::string{section} + "." + name, spec),
-                            false, opts, log);
+                            false, opts, log, lines);
   }
   for (char const* section : {"shapes", "postprocess"}) {
     auto const it = out.find(section);
@@ -264,13 +267,14 @@ resolve_paths(nlohmann::json const& config, pipeline_options const& opts,
       resolve_block_paths(
           spec,
           block_label(std::string{section} + "[" + std::to_string(i) + "]", spec),
-          pp, opts, log);
+          pp, opts, log, lines);
       ++i;
     }
   }
   for (char const* section : {"generator", "termination"}) {
     if (auto const it = out.find(section); it != out.end())
-      resolve_block_paths(*it, block_label(section, *it), false, opts, log);
+      resolve_block_paths(*it, block_label(section, *it), false, opts, log,
+                          lines);
   }
   return out;
 }
@@ -420,16 +424,14 @@ RVEGEN_PIPELINE_INLINE void build_post_processes(nlohmann::json const& config,
 
 namespace detail {
 
-// Primary shapes placed and their volume fraction of the domain.
+// Primary shapes placed and the volume fraction they give the RVE, counted
+// as the final rvegen.placement event, the volume_fraction termination and
+// run_summary count it (current_volume_fraction).
 inline std::pair<std::size_t, double> placed_summary(pipeline_result const& r) {
   std::size_t count = 0;
-  double measure = 0.0;
-  for (auto const& s : r.shapes) {
-    if (!s->is_primary()) continue;
-    ++count;
-    measure += static_cast<double>(s->measure());
-  }
-  return {count, measure / static_cast<double>(r.domain_box.measure())};
+  for (auto const& s : r.shapes)
+    if (s && s->is_primary()) ++count;
+  return {count, current_volume_fraction<double>(r.shapes, r.domain_box)};
 }
 
 // Steps 1-7b. With `check_only` it returns after the validation part,
@@ -450,7 +452,8 @@ generate_impl(nlohmann::json const& given_config, numsim::log::logger& log,
   // copied; everything below reads `config`.
   std::optional<nlohmann::json> resolved;
   if (!opts.input_dir.empty() || !opts.output_dir.empty())
-    resolved.emplace(resolve_paths(given_config, opts, &log));
+    resolved.emplace(resolve_paths(given_config, opts, log,
+                                   path_lines::report));
   nlohmann::json const& config = resolved ? *resolved : given_config;
   // Unknown top-level keys first: a misspelt section name is the mistake
   // that silently drops a whole part of the run.
@@ -779,8 +782,9 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
     if (opts.input_dir.empty() && opts.output_dir.empty())
       build_post_processes(config, result, log, opts);
     else
-      build_post_processes(detail::resolve_paths(config, opts, nullptr), result,
-                           log, opts);
+      build_post_processes(
+          detail::resolve_paths(config, opts, log, detail::path_lines::quiet),
+          result, log, opts);
   }
   auto writers = std::move(result.pending_post_processes);
   result.pending_post_processes.clear();

@@ -122,14 +122,20 @@ The JSON can use `"type": "my_input"` as soon as step 3 is in place.
 ## Adding a generator
 
 Derive from `rve_generator_base<T>` (`generators/rve_generator_base.h`) and
-implement `compute(inputs, termination, domain_box, progress_options const&)`,
-returning the accepted shapes. Provide a constructor from
+override the protected
+`place(inputs, termination, domain_box, numsim::log::logger& log, progress_options const& opts)`,
+returning the accepted shapes. Callers use the public, non-virtual
+`compute(...)` with the same arguments: it runs `place()` and then emits the
+final progress state (`rvegen.placement`, primary shapes only) to `log` once.
+A generator that builds a known number of shapes overrides
+`final_target(termination, placed)` to give that number as the count target
+of the final event (see `generators/deterministic_generator.h`). Provide a constructor from
 `parameter_handler_t const&` and a static `parameters()` (see
 `generators/random_generator.h`). Register it in `registry/register_generators.h`
 with `register_type<...>(generator_registry_t<T>::instance(), "name")`
 and add the call to `register_all_generators()`.
 
-Call `clear_report()` first in `compute()`, and before every `return` call
+Call `clear_report()` first in `place()`, and before every `return` call
 `record_report(termination, accepted, count_all, attempts, max_attempts, reason)`
 with the reason it stopped (`stop_reason::reached`, `max_attempts`,
 `cancelled`, `no_inputs`). The pipeline prints the report, warns about a missed
@@ -144,13 +150,19 @@ same accounting as `is_met()`; one that never stops by itself returns
 A generator asks its termination after every accepted shape, so a criterion
 that walks all accepted shapes each time makes a run cost the square of the
 number of inclusions. Keep one `termination_tally<T>` per criterion and
-`compute()` call (a tally is not shared between criteria) and
+`place()` call (a tally is not shared between criteria) and
 ask with `termination.is_met(accepted, count_all, tally)`; a criterion that
 adds something up per shape overrides that overload and looks only at the
 shapes after `tally.seen` (see `volume_fraction`). The default falls back to
-the pass over all shapes, so a criterion without a tally keeps working. For a
-progress callback use `running_volume_fraction<T>` instead of
-`current_volume_fraction()`.
+the pass over all shapes, so a criterion without a tally keeps working.
+
+Progress: every `opts.emit_every` placements, call
+`report_tick(log, progress_info{placed, target, volume_fraction, target_fraction})`
+(a tick equal to the previous one is dropped), and stop when `opts.cancel()`
+returns true. Count primary shapes and take the volume fraction from
+`running_volume_fraction<T>` rather than `current_volume_fraction()`, so a
+tick does not walk all shapes. Do not report the final state yourself;
+`compute()` does.
 
 ## Periodic copies
 

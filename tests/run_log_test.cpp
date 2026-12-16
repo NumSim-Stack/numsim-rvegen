@@ -207,6 +207,29 @@ int main(int argc, char **argv) {
   }
 
   {
+    // random_generator places shapes centred outside the box; the result
+    // gives the same count and volume fraction as the final placement event.
+    temp_dir dir{"outside"};
+    auto cfg = config({{"type", "number_of_inclusions"}, {"target", 30}}, 100000, false);
+    cfg["generator"]["type"] = "random";
+    cfg["distributions"]["x"]["a"] = -0.3;
+    cfg["distributions"]["x"]["b"] = 1.3;
+    auto const out = run(exe, dir.path, cfg, true);
+    REQUIRE(out.code == 0);
+    check_records(out.log);
+    json last;
+    for (auto const &r : out.log)
+      if (r.value("event", "") == "rvegen.placement") last = r;
+    auto const res = find(out.log, "result")["values"];
+    REQUIRE(!last.is_null() && !res.is_null());
+    if (!last.is_null() && !res.is_null()) {
+      REQUIRE(last["placed"] == 30 && res["shape_count"] == 30);
+      REQUIRE(last["volume_fraction"].get<double>() == res["volume_fraction"].get<double>());
+      REQUIRE(res["volume_fraction"].get<double>() > 0.0);
+    }
+  }
+
+  {
     temp_dir dir{"jam"};
     auto const jam =
         run(exe, dir.path, config({{"type", "volume_fraction"}, {"target_fraction", 0.9}}, 300), true);

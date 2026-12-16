@@ -15,7 +15,9 @@ parameter_handler_t       (typed values, extracted from JSON)
 unique_ptr<Base>          (concrete type chosen by JSON name)
     │
     ▼  pipeline orchestration
-generator->compute(inputs, *termination, domain_box)
+generator->compute(inputs, *termination, domain_box, log, progress)
+    │                     (runs the generator's place(); progress and the
+    │                      final state go to log as rvegen.placement)
     │
     ▼
 vector<unique_ptr<shape_base<T>>>
