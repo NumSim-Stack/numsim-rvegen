@@ -21,6 +21,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -59,7 +64,7 @@ void test_random_counts_shapes_outside_the_box() {
 
   auto n_term = make_termination(
       R"({"type":"number_of_inclusions","target":20})");
-  auto shapes = gen.compute(inputs, *n_term, unit_box);
+  auto shapes = gen.compute(inputs, *n_term, unit_box, silent_log);
   // Old code counted only in-box centres, so it ran on to ~20 in-box
   // shapes (hundreds in total). Every accepted shape counts now.
   REQUIRE(shapes.size() == 20);
@@ -75,7 +80,7 @@ void test_random_counts_shapes_outside_the_box() {
   inputs2.push_back(std::make_unique<circle_input<D>>(qx, qy, qr));
   auto v_term = make_termination(
       R"({"type":"volume_fraction","target_fraction":0.05})");
-  auto shapes2 = gen.compute(inputs2, *v_term, unit_box);
+  auto shapes2 = gen.compute(inputs2, *v_term, unit_box, silent_log);
   // Far more shapes than the target area alone needs (0.05 / ~0.002 = 25).
   REQUIRE(shapes2.size() > 100);
   D in_box = 0;
@@ -110,7 +115,7 @@ void test_random_counts_shapes_outside_the_box() {
   only_inside_generator<D>::input_vector inputs3;
   inputs3.push_back(std::make_unique<circle_input<D>>(sx, sy, sr));
   only_inside_generator<D> oi{100'000};
-  auto shapes3 = oi.compute(inputs3, *n_term, unit_box);
+  auto shapes3 = oi.compute(inputs3, *n_term, unit_box, silent_log);
   REQUIRE(shapes3.size() == 20);
 }
 
@@ -294,7 +299,7 @@ void compare_with_reference(bool inside, D lo_x, D hi_x) {
     termination_base<D>* t = nullptr;
     number_of_inclusions<D> term{target};
     t = &term;
-    auto shapes = gen.compute(inputs, *t, unit_box);
+    auto shapes = gen.compute(inputs, *t, unit_box, silent_log);
     std::vector<std::array<D, 3>> out;
     for (auto const& s : shapes) out.push_back(s->get_middle_point());
     return out;
@@ -322,7 +327,7 @@ void test_periodic_wraps_still_checked() {
   periodic_generator<D> gen{30'000};
   auto term = make_termination(
       R"({"type":"number_of_inclusions","target":60})");
-  auto shapes = gen.compute(inputs, *term, unit_box);
+  auto shapes = gen.compute(inputs, *term, unit_box, silent_log);
   REQUIRE(!shapes.empty());
   // No pair among primaries + wraps may collide precisely.
   auto& d = collision_dispatcher<D>::instance();

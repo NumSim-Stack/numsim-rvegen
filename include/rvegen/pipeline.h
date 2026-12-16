@@ -17,8 +17,8 @@
 // runs only that part. `generate()` stops after the phase step;
 // `run_post_processes()` runs the writers built by generate(). Everything the
 // pipeline reports ("generated N shapes", warnings, stages, progress) goes to
-// `pipeline_options::log`; the caller attaches the sinks, so embedders stay
-// silent by default.
+// the logger every entry point takes; the caller owns it and attaches the
+// sinks (none: a silent run).
 
 // The options, result and exceptions are in pipeline_types.h. In compiled
 // mode (#133) this header is only that one: the entry points are declared
@@ -179,13 +179,13 @@ post_process_label(nlohmann::json const& spec, std::size_t index) {
 }
 
 // A line of the run: info, or debug for the details of a verbose run.
-inline void say(pipeline_options const& opts, std::string text,
+inline void say(numsim::log::logger& log, std::string text,
                 numsim::log::level lvl = numsim::log::level::info) {
-  opts.log.get().emit(numsim::log::core::message{std::move(text)}, lvl);
+  log.emit(numsim::log::core::message{std::move(text)}, lvl);
 }
 
-inline void warn(pipeline_options const& opts, std::string code, std::string text) {
-  opts.log.get().emit(numsim::log::core::diagnostic{
+inline void warn(numsim::log::logger& log, std::string code, std::string text) {
+  log.emit(numsim::log::core::diagnostic{
       numsim::log::level::warning, std::move(code), std::move(text), ""});
 }
 
@@ -203,10 +203,11 @@ defaults_line(std::string const& label, std::vector<std::string> const& keys) {
 }
 
 // Resolves the "*_path" parameters of one block in place (see
-// pipeline_options::input_dir / output_dir). `log` = false: no lines.
+// pipeline_options::input_dir / output_dir). `log` null: no lines.
 inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
                                 bool is_post_process,
-                                pipeline_options const& opts, bool log) {
+                                pipeline_options const& opts,
+                                numsim::log::logger* log) {
   if (!block.is_object()) return;
   for (auto& [key, value] : block.items()) {
     if (!value.is_string() || !key.ends_with("_path")) continue;
@@ -225,7 +226,7 @@ inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
       if (!std::filesystem::exists(resolved, ec) &&
           std::filesystem::exists(given, ec)) {
         if (log)
-          warn(opts, "rve.input_cwd_fallback", label + key + " '" + text +
+          warn(*log, "rve.input_cwd_fallback", label + key + " '" + text +
                     "' was not found in '" + dir.string() +
                     "' (relative input paths are resolved against the "
                     "directory of the config file) but exists relative to "
@@ -235,7 +236,7 @@ inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
     }
     value = resolved.string();
     if (log)
-      say(opts, label + key + " '" + text + "' -> '" + resolved.string() + "'",
+      say(*log, label + key + " '" + text + "' -> '" + resolved.string() + "'",
           numsim::log::level::debug);
   }
 }
@@ -244,7 +245,7 @@ inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
 // kind are left alone (they are rejected right after).
 [[nodiscard]] inline nlohmann::json
 resolve_paths(nlohmann::json const& config, pipeline_options const& opts,
-              bool log) {
+              numsim::log::logger* log) {
   nlohmann::json out = config;
   if (!out.is_object()) return out;
   for (char const* section : {"distributions", "direction_distributions"}) {
@@ -294,12 +295,13 @@ Registry const& registry_for(Registry type_registries<double>::* of,
 template <typename Registry, typename... Args>
 auto build_block(Registry type_registries<double>::* of,
                  nlohmann::json const& spec, std::string const& label,
-                 pipeline_options const& opts, Args&... extra_ctor_args) {
+                 pipeline_options const& opts, numsim::log::logger& log,
+                 Args&... extra_ctor_args) {
   return build_from_json_reported(
       registry_for(of, spec, opts), spec,
       [](std::string const&, std::string const&) {},
       [&](std::string const&, std::vector<std::string> const& keys) {
-        say(opts, defaults_line(label, keys), numsim::log::level::debug);
+        say(log, defaults_line(label, keys), numsim::log::level::debug);
       },
       extra_ctor_args...);
 }
@@ -388,10 +390,11 @@ void with_context(std::string const& where, F&& f) {
 } // namespace detail
 
 // Builds the config's "postprocess" writers into `result` (no output yet).
-// The paths in `config` are used as they are; `opts` only receives the
+// The paths in `config` are used as they are; `log` only receives the
 // verbose lines.
 RVEGEN_PIPELINE_INLINE void build_post_processes(nlohmann::json const& config,
                                  pipeline_result& result,
+                                 numsim::log::logger& log,
                                  pipeline_options const& opts = {}) {
   result.pending_post_processes.clear();
   result.post_processes_built = true;
@@ -409,7 +412,7 @@ RVEGEN_PIPELINE_INLINE void build_post_processes(nlohmann::json const& config,
     }
     detail::with_context(where, [&] {
       result.pending_post_processes.push_back(detail::build_block(
-          &type_registries<double>::post_processes, spec, where, opts));
+          &type_registries<double>::post_processes, spec, where, opts, log));
     });
     ++index;
   }
@@ -432,8 +435,8 @@ inline std::pair<std::size_t, double> placed_summary(pipeline_result const& r) {
 // Steps 1-7b. With `check_only` it returns after the validation part,
 // before compute(): nothing is generated.
 [[nodiscard]] inline pipeline_result
-generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
-              bool check_only) {
+generate_impl(nlohmann::json const& given_config, numsim::log::logger& log,
+              pipeline_options const& opts, bool check_only) {
   register_all_types();
   const context_scope<double> scope{opts.context};
   pipeline_result out;
@@ -447,7 +450,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   // copied; everything below reads `config`.
   std::optional<nlohmann::json> resolved;
   if (!opts.input_dir.empty() || !opts.output_dir.empty())
-    resolved.emplace(resolve_paths(given_config, opts, true));
+    resolved.emplace(resolve_paths(given_config, opts, &log));
   nlohmann::json const& config = resolved ? *resolved : given_config;
   // Unknown top-level keys first: a misspelt section name is the mistake
   // that silently drops a whole part of the run.
@@ -464,7 +467,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
           (hint.empty() ? std::string{} : " (did you mean '" + hint + "'?)") +
           "; keys starting with '_' are ignored"};
     }
-    warn(opts, "rve.unknown_key", "unknown top-level key '" + key +
+    warn(log, "rve.unknown_key", "unknown top-level key '" + key +
               "' is ignored" +
               (hint.empty() ? std::string{} : " (did you mean '" + hint + "'?)"));
   }
@@ -510,7 +513,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
         std::to_string(out.seed));
   }
   std::mt19937 engine{static_cast<std::uint32_t>(out.seed)};
-  say(opts, "seed " + std::to_string(out.seed) + " (" + seed_source + ")",
+  say(log, "seed " + std::to_string(out.seed) + " (" + seed_source + ")",
       numsim::log::level::debug);
 
   // Distributions.
@@ -519,7 +522,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
     for (auto const& [name, spec] : config.at("distributions").items()) {
       auto dist = build_block(&type_registries<double>::distributions, spec,
                               block_label("distributions." + name, spec), opts,
-                              engine);
+                              log, engine);
       dists.emplace(name, std::shared_ptr<distribution_base<double>>{
                               std::move(dist)});
     }
@@ -538,7 +541,8 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
       }
       auto dir = build_block(
           &type_registries<double>::direction_distributions, spec,
-          block_label("direction_distributions." + name, spec), opts, engine);
+          block_label("direction_distributions." + name, spec), opts, log,
+          engine);
       dists.emplace(
           name, std::make_shared<direction_distribution_holder<double>>(
                     std::shared_ptr<direction_distribution_base<double>>{
@@ -574,7 +578,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
     inputs.push_back(build_block(
         &type_registries<double>::inputs, spec,
         block_label("shapes[" + std::to_string(shape_index) + "]", spec), opts,
-        dists));
+        log, dists));
     // A planar shape in a 3D box (or a solid in a 2D one) has no meaning:
     // its area and the box volume do not add up to a fraction. Reported
     // below, once it is known that the generator uses "shapes" at all.
@@ -595,7 +599,7 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   // generation instead of after it. (set_phases happens at run time: `out`
   // may still be moved.)
   if (opts.run_postprocess || check_only) {
-    build_post_processes(config, out, opts);
+    build_post_processes(config, out, log, opts);
     check_output_paths(config);
   }
 
@@ -640,11 +644,11 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
                    config.at("generator"), opts),
       config.at("generator"),
       [&](std::string const& type, std::string const& key) {
-        warn(opts, "rve.unknown_key",
+        warn(log, "rve.unknown_key",
              "unknown key '" + key + "' for generator '" + type + "' is ignored");
       },
       [&](std::string const&, std::vector<std::string> const& keys) {
-        say(opts, defaults_line(block_label("generator", config.at("generator")), keys),
+        say(log, defaults_line(block_label("generator", config.at("generator")), keys),
             numsim::log::level::debug);
       });
   auto* const det_gen =
@@ -656,10 +660,10 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   if (deterministic) {
     auto const gtype = config.at("generator").value("type", std::string{"?"});
     if (config.contains("shapes") && !config.at("shapes").empty())
-      warn(opts, "rve.ignored_section",
+      warn(log, "rve.ignored_section",
            "generator '" + gtype + "' is deterministic: \"shapes\" is ignored");
     if (config.contains("termination"))
-      warn(opts, "rve.ignored_section",
+      warn(log, "rve.ignored_section",
            "generator '" + gtype + "' is deterministic: \"termination\" is ignored");
     termination = std::make_unique<number_of_inclusions<double>>(std::size_t{1});
   } else {
@@ -674,31 +678,25 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
     termination = build_block(
         &type_registries<double>::terminations, config.at("termination"),
         block_label("termination", config.at("termination")), opts,
-        out.domain_box);
+        log, out.domain_box);
   }
   if (check_only) return out;
 
   // The generator reports its progress to the log every 25 shapes; sinks
   // decide how often it is shown (the CLI's --log file throttles by time).
-  auto& lg = opts.log.get();
+  // compute() adds the final state.
   progress_options progress;
   progress.cancel = opts.cancel;
-  progress.log = lg;
   progress.emit_every = 25;
   {
-    numsim::log::core::scoped_stage placement{lg, "placement"};
-    out.shapes = generator->compute(inputs, *termination, out.domain_box, progress);
+    numsim::log::core::scoped_stage placement{log, "placement"};
+    out.shapes = generator->compute(inputs, *termination, out.domain_box, log, progress);
     if (opts.cancel()) throw pipeline_cancelled{};
-    if (!deterministic) {   // the final state; a deterministic one reported it
-      auto const [count, fraction] = placed_summary(out);
-      report_progress(progress, {count, termination->target_count(), fraction,
-                                 termination->target_volume_fraction()});
-    }
   }
-  say(opts, "generated " + std::to_string(out.shapes.size()) + " shape" +
+  say(log, "generated " + std::to_string(out.shapes.size()) + " shape" +
                 (out.shapes.size() == 1 ? "" : "s"));
   if (det_gen) {
-    for (auto const& line : det_gen->notes()) say(opts, line);
+    for (auto const& line : det_gen->notes()) say(log, line);
   }
   // A generator also returns when it exhausts max_attempts: the report
   // says what was reached. A generator that records none (a custom one)
@@ -715,11 +713,11 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   }
   if (auto const line = out.report.summary(); !line.empty()) {
     if (!out.report.target_missed()) {
-      say(opts, line);
+      say(log, line);
     } else {
       if (strict_targets) throw target_not_reached{out.report};
       auto const& kind = out.report.termination;
-      warn(opts,
+      warn(log,
            kind == "volume_fraction"        ? "rve.volume_fraction_short"
            : kind == "number_of_inclusions" ? "rve.count_short"
                                             : "rve.target_short",
@@ -731,43 +729,47 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   // post-process through post_process_base::set_phases.
   if (assignment) {
     const auto assigned = assignment->apply(out.shapes);
-    say(opts, "phase_assignment tagged " + std::to_string(assigned) + " shape" +
+    say(log, "phase_assignment tagged " + std::to_string(assigned) + " shape" +
                   (assigned == 1 ? "" : "s"));
   }
   auto const [count, fraction] = placed_summary(out);
-  lg.emit(numsim::log::core::result{{{"volume_fraction", fraction},
-                                     {"shape_count", count},
-                                     {"seed", out.seed},
-                                     {"report", report_to_json(out.report)}}});
+  log.emit(numsim::log::core::result{{{"volume_fraction", fraction},
+                                    {"shape_count", count},
+                                    {"seed", out.seed},
+                                    {"report", report_to_json(out.report)}}});
   return out;
 }
 
 } // namespace detail
 
-// Steps 1-7b: everything up to (and including) phase assignment.
+// Steps 1-7b: everything up to (and including) phase assignment. The run
+// reports to `log` (see run_pipeline in pipeline_types.h).
 [[nodiscard]] RVEGEN_PIPELINE_INLINE pipeline_result
-generate(nlohmann::json const& config, pipeline_options const& opts = {}) {
-  return detail::generate_impl(config, opts, false);
+generate(nlohmann::json const& config, numsim::log::logger& log,
+         pipeline_options const& opts = {}) {
+  return detail::generate_impl(config, log, opts, false);
 }
 
 // Validation only (#120): builds every distribution, input, writer, the
 // generator and the termination, parses phases and the phase assignment and
 // checks the output directories, exactly as a run does, then stops. Places
 // no shape and writes no file. Throws on the first problem; warnings go to
-// `opts.log`. Writers are validated whatever `opts.run_postprocess` says.
+// `log`. Writers are validated whatever `opts.run_postprocess` says.
 RVEGEN_PIPELINE_INLINE void check_config(nlohmann::json const& config,
+                         numsim::log::logger& log,
                          pipeline_options const& opts = {}) {
-  (void)detail::generate_impl(config, opts, true);
+  (void)detail::generate_impl(config, log, opts, true);
 }
 
 // Step 8: the config's "postprocess" entries, each owning its sink.
 RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
                                pipeline_result& result,
+                               numsim::log::logger& log,
                                pipeline_options const& opts = {}) {
   register_all_types();
   const context_scope<double> scope{opts.context};
   if (!config.contains("postprocess")) {
-    detail::warn(opts, "rve.no_postprocess",
+    detail::warn(log, "rve.no_postprocess",
                  "no \"postprocess\" entries in config; nothing was written.");
     return;
   }
@@ -775,10 +777,10 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
   // resolved yet either (no lines: generate() has reported them).
   if (!result.post_processes_built) {
     if (opts.input_dir.empty() && opts.output_dir.empty())
-      build_post_processes(config, result, opts);
+      build_post_processes(config, result, log, opts);
     else
-      build_post_processes(detail::resolve_paths(config, opts, false), result,
-                           opts);
+      build_post_processes(detail::resolve_paths(config, opts, nullptr), result,
+                           log, opts);
   }
   auto writers = std::move(result.pending_post_processes);
   result.pending_post_processes.clear();
@@ -795,25 +797,26 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
     auto type = spec.at("type").get<std::string>();
     if (result.phases) pp->set_phases(&*result.phases);
     pp->set_run_info(&result.run_info);
-    pp->set_log(opts.log.get(), type);
+    pp->set_log(log, type);
     {
-      numsim::log::core::scoped_stage stage{opts.log.get(), "postprocess", {{"type", type}}};
+      numsim::log::core::scoped_stage stage{log, "postprocess", {{"type", type}}};
       pp->run(result.shapes, result.domain_box);
     }
     if (auto const& path = pp->output_path(); !path.empty()) {
       std::error_code ec;
       auto const bytes = std::filesystem::file_size(path, ec);
-      opts.log.get().emit(log_events::file_written{path, type, ec ? 0 : bytes});
+      log.emit(log_events::file_written{path, type, ec ? 0 : bytes});
     }
-    detail::say(opts, "post-process '" + type + "' done");
+    detail::say(log, "post-process '" + type + "' done");
     result.post_processes_run.push_back(std::move(type));
   }
 }
 
 [[nodiscard]] RVEGEN_PIPELINE_INLINE pipeline_result
-run_pipeline(nlohmann::json const& config, pipeline_options const& opts = {}) {
-  auto result = generate(config, opts);
-  if (opts.run_postprocess) run_post_processes(config, result, opts);
+run_pipeline(nlohmann::json const& config, numsim::log::logger& log,
+             pipeline_options const& opts = {}) {
+  auto result = generate(config, log, opts);
+  if (opts.run_postprocess) run_post_processes(config, result, log, opts);
   return result;
 }
 

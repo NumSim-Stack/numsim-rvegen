@@ -103,8 +103,6 @@ struct ensemble_options {
   std::size_t grid{0};
   // Mean nearest-neighbour gap: an all-pairs search, the slowest column.
   bool gaps{true};
-  // Its `log` also gets, per realisation, a "realisation" stage (size,
-  // seed, index, total) and an rvegen.ensemble_row record after it.
   pipeline_options pipeline{};
 };
 
@@ -367,12 +365,12 @@ periodic_gap_mean(std::vector<std::unique_ptr<shape_base<T>>> const& shapes,
 [[nodiscard]] inline ensemble_row
 measure_realisation(nlohmann::json const& config, std::uint64_t seed, double size,
                     std::size_t grid_at_size_1, double max_r, bool gaps,
-                    pipeline_options options) {
+                    numsim::log::logger& log, pipeline_options options) {
   options.seed = seed;
   options.run_postprocess = false;
   // The gap statistics below use the run's context too, not only generate().
   const context_scope<double> scope{options.context};
-  auto result = generate(config, options);
+  auto result = generate(config, log, options);
   ensemble_row row;
   row.seed = seed;
   row.size = size;
@@ -451,9 +449,12 @@ measure_realisation(nlohmann::json const& config, std::uint64_t seed, double siz
 }
 
 // All sizes times all seeds, sizes in the order given, each with every
-// seed. Throws what scale_config and the pipeline throw.
+// seed. Throws what scale_config and the pipeline throw. `log` gets each
+// run's records and, per realisation, a "realisation" stage (size, seed,
+// index, total) and an rvegen.ensemble_row record after it.
 [[nodiscard]] inline std::vector<ensemble_row>
-run_ensemble(nlohmann::json const& config, ensemble_options const& options) {
+run_ensemble(nlohmann::json const& config, numsim::log::logger& log,
+             ensemble_options const& options) {
   if (options.seeds.empty() || options.sizes.empty())
     throw std::runtime_error{"ensemble: at least one seed and one size are needed"};
   // Scale everything first: a config that cannot be scaled fails before
@@ -477,7 +478,6 @@ run_ensemble(nlohmann::json const& config, ensemble_options const& options) {
   const double smallest = *std::min_element(options.sizes.begin(), options.sizes.end());
   const double max_r = 0.5 * shortest * smallest;
 
-  auto& lg = options.pipeline.log.get();
   std::size_t const total = options.sizes.size() * options.seeds.size();
   std::size_t missed = 0;
   std::vector<ensemble_row> rows;
@@ -487,18 +487,18 @@ run_ensemble(nlohmann::json const& config, ensemble_options const& options) {
       if (options.pipeline.cancel()) throw pipeline_cancelled{};
       {
         numsim::log::core::scoped_stage stage{
-            lg, "realisation",
+            log, "realisation",
             {{"size", options.sizes[i]}, {"seed", seed}, {"index", rows.size() + 1},
              {"total", total}}};
         rows.push_back(measure_realisation(scaled[i], seed, options.sizes[i], grid, max_r,
-                                           options.gaps, options.pipeline));
+                                           options.gaps, log, options.pipeline));
       }
-      lg.emit(log_events::ensemble_row{rows.size(), total, rows.back()});
+      log.emit(log_events::ensemble_row{rows.size(), total, rows.back()});
       if (!rows.back().reached) ++missed;
     }
   }
   if (missed > 0)
-    lg.emit(numsim::log::core::diagnostic{
+    log.emit(numsim::log::core::diagnostic{
         numsim::log::level::warning, "rve.ensemble_target_short",
         std::to_string(missed) + " of " + std::to_string(total) +
             " runs did not reach their target (column \"reached\")",

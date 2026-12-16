@@ -20,6 +20,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 #define REQUIRE(cond)                                                          \
@@ -653,7 +658,7 @@ void test_pipeline_keys() {
   using nlohmann::json;
   auto run = [](json generator, std::array<double, 3> box = {1.0, 1.0, 0.14}) {
     json cfg{{"domain_box", box}, {"generator", std::move(generator)}};
-    return rvegen::run_pipeline(cfg);
+    return rvegen::run_pipeline(cfg, silent_log);
   };
   json flat{{"type", "weave"}, {"n_warp_yarns", 4}, {"n_weft_yarns", 4},
             {"yarn_width", 0.2}, {"yarn_thickness", 0.06}, {"amplitude", 0.04}};

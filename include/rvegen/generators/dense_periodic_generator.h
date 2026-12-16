@@ -111,9 +111,10 @@ public:
   }
 
   [[nodiscard]] shape_vector
-  compute(input_vector& inputs, termination_base<T> const& termination,
+  place(input_vector& inputs, termination_base<T> const& termination,
           domain<value_type> const& domain_box,
-          progress_options const& opts = {}) override {
+          numsim::log::logger& log,
+          progress_options const& opts) override {
     this->clear_report();
     this->report_gaps(static_cast<double>(_gap.min_gap),
                       static_cast<double>(_gap.min_gap_relative),
@@ -232,6 +233,9 @@ public:
     std::vector<char> gone(n, 0);
     std::size_t sweep = 0;
     bool was_cancelled = false;
+    const double extent = static_cast<double>(domain_box[0]) *
+                          static_cast<double>(domain_box[1]) *
+                          (dims == 3 ? static_cast<double>(domain_box[2]) : 1.0);
     // Sweeps until no pair is too close or the budget is used up.
     auto relax = [&](std::size_t budget) {
       for (std::size_t done = 0; done < budget; ++done, ++sweep) {
@@ -271,7 +275,12 @@ public:
           }
         }
         if (sweep % 256 == 0) {
-          report_progress(opts, {n - _info.removed, termination.target_count(), 0.0, 0.0});
+          // The inclusions kept and their fraction, as compute() counts them.
+          double kept = 0.0;
+          for (std::size_t i = 0; i < n; ++i)
+            if (!gone[i]) kept += static_cast<double>(accepted[i]->measure());
+          this->report_tick(log, {n - _info.removed, termination.target_count(),
+                                  kept / extent, termination.target_volume_fraction()});
         }
       }
       return false;
@@ -421,7 +430,6 @@ public:
         out.push_back(std::move(w));
       }
     }
-    report_progress(opts, {out.size(), termination.target_count(), 0.0, 0.0});
     this->record_report(termination, out, false, _info.iterations,
                         relaxed_in_time ? _max_iterations : 2 * _max_iterations,
                         all_drawn && relaxed_in_time ? stop_reason::reached

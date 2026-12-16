@@ -90,6 +90,11 @@
 #include "rvegen/shapes/sphere.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 int constructed = 0;
@@ -371,7 +376,7 @@ int main() {
         rvegen::number_of_inclusions<double> one{1};
         std::array<double, 3> const dom{1.0, 1.0,
                                         type == "voronoi_2d" ? 0.0 : 0.4};
-        if (gen->compute(none, one, dom).empty())
+        if (gen->compute(none, one, dom, silent_log).empty())
           throw std::runtime_error("no shapes built");
       });
     }
@@ -386,7 +391,7 @@ int main() {
       auto gen = rvegen::build_from_json(reg, cfg);
       rvegen::rve_generator_base<double>::input_vector none;
       rvegen::number_of_inclusions<double> one{1};
-      if (gen->compute(none, one, {1.0, 1.0, 1.0}).empty())
+      if (gen->compute(none, one, {1.0, 1.0, 1.0}, silent_log).empty())
         throw std::runtime_error("no shapes built");
     });
   }

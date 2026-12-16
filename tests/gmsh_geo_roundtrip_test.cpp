@@ -52,6 +52,11 @@
 #include "rvegen/termination/number_of_inclusions.h"
 #include "rvegen/termination/volume_fraction.h"
 
+namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
 #ifndef RVEGEN_GMSH_EXECUTABLE
 #error "RVEGEN_GMSH_EXECUTABLE must be defined"
 #endif
@@ -316,7 +321,7 @@ void test_periodic_2d_circles_and_ellipses() {
 
   rvegen::periodic_generator<> gen{20000};
   rvegen::volume_fraction<> term{0.25, box[0] * box[1]};
-  auto shapes = gen.compute(inputs, term, box);
+  auto shapes = gen.compute(inputs, term, box, silent_log);
   REQUIRE(shapes.size() > 10);
   bool any_wrap = false;
   for (auto const& s : shapes) {
@@ -368,7 +373,7 @@ void test_periodic_3d_spheres_and_boxes() {
 
   rvegen::periodic_generator<> gen{5000};
   rvegen::number_of_inclusions<> term{6};
-  auto shapes = gen.compute(inputs, term, box);
+  auto shapes = gen.compute(inputs, term, box, silent_log);
   bool any_wrap = false;
   for (auto const& s : shapes) {
     if (!rvegen::is_centre_in_domain(s->get_middle_point(), box)) any_wrap = true;

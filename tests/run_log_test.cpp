@@ -138,8 +138,8 @@ void check_records(std::vector<json> const &log) {
       REQUIRE(has(r, {"name", "phase"}));
       REQUIRE(r["name"] == "placement" || (r["name"] == "postprocess" && (r["phase"] != "begin" || has(r, {"type"}))));
     }
-    else if (e == "rvegen.placement") REQUIRE(has(r, {"placed", "volume_fraction"}));
-    else if (e == "progress") REQUIRE(r.contains("fraction") && r["fraction"] >= 0 && r["fraction"] <= 1);
+    else if (e == "rvegen.placement") REQUIRE(has(r, {"placed", "volume_fraction"}) &&
+                                             (!r.contains("fraction") || (r["fraction"] >= 0 && r["fraction"] <= 1)));
     else if (e == "diagnostic") REQUIRE(has(r, {"severity", "code", "message"}));
     else if (e == "result") REQUIRE(has(r, {"values"}) && has(r["values"], {"volume_fraction", "shape_count", "seed", "report"}));
     else if (e == "stop") REQUIRE(has(r, {"reason"}));
@@ -185,7 +185,14 @@ int main(int argc, char **argv) {
         types.push_back(r["type"]);
     REQUIRE((types == std::vector<std::string>{"voxel", "svg"}));
     REQUIRE(count(small.log, "rvegen.placement") >= 1);
-    REQUIRE(count(small.log, "progress") >= 1);
+    // One event per progress tick; the final state (all 10 placed) once.
+    std::size_t finals = 0;
+    for (auto const &r : small.log)
+      if (r.value("event", "") == "rvegen.placement" && r["placed"] == 10) {
+        ++finals;
+        REQUIRE(r.value("fraction", 0.0) == 1.0);
+      }
+    REQUIRE(finals == 1);
     for (auto const &r : small.log) REQUIRE(!placement_diagnostic(r));
     // The result ends the generation, before the writers.
     REQUIRE(find(small.log, "stage")["name"] == "placement");
@@ -259,8 +266,8 @@ int main(int argc, char **argv) {
   }
 
   {
-    // Many shapes: unthrottled this is a pair per 100 shapes (30 pairs); the
-    // throttle allows one pair per 0.5 s of run time, plus the last one held back
+    // Many shapes: unthrottled this is a record per 25 shapes (120); the
+    // throttle allows one per 0.5 s of run time, plus the last one held back
     // and the final one.
     temp_dir dir{"large"};
     auto const large = run(exe, dir.path, config({{"type", "number_of_inclusions"}, {"target", 3000}}, 1000000, false, false, 0.003, 0.005), true);
@@ -269,7 +276,6 @@ int main(int argc, char **argv) {
     REQUIRE(find(large.log, "result")["values"]["shape_count"] == 3000);
     auto const allowed = static_cast<std::size_t>(large.seconds / 0.5) + 3;
     REQUIRE(count(large.log, "rvegen.placement") <= allowed);
-    REQUIRE(count(large.log, "progress") <= allowed);
     REQUIRE(count(large.log, "rvegen.placement") >= 1);
   }
 

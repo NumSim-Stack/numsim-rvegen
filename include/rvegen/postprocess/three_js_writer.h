@@ -317,11 +317,9 @@ private:
     // wheel), 255 grey for shapes without a phase in a run with phases.
     constexpr unsigned palette_size = 10, no_phase = 255;
     if (phase_names.size() > no_phase)
-      this->log().emit(numsim::log::core::diagnostic{
-          numsim::log::level::warning, "rve.colours_repeat",
+      this->log_warning("rve.colours_repeat",
           "three_js_writer: " + std::to_string(phase_names.size()) +
-              " phases; colours repeat after the first " + std::to_string(no_phase),
-          ""});
+              " phases; colours repeat after the first " + std::to_string(no_phase));
     auto colour_of = [&](shape_base<value_type> const& s, std::size_t idx) -> unsigned {
       if (phase_names.empty()) return static_cast<unsigned>(idx % palette_size);
       auto it = phase_index.find(s.phase_name());
@@ -391,11 +389,9 @@ private:
     // with tens of millions of mesh triangles, expect it to struggle.
     warn_large_output(this->log(), "three_js_writer", shapes.size(), 500000, 30);
     if (triangles > 20'000'000)
-      this->log().emit(numsim::log::core::diagnostic{
-          numsim::log::level::warning, "rve.large_output",
+      this->log_warning("rve.large_output",
           "three_js_writer: " + std::to_string(triangles) +
-              " mesh triangles; the browser may be slow or fail to open the page",
-          ""});
+              " mesh triangles; the browser may be slow or fail to open the page");
 
     const auto old_prec = out.precision(10);
     struct prec_restore {

@@ -57,14 +57,16 @@ public:
   virtual void set_run_info(nlohmann::json const* /*info*/) noexcept {}
 
   // The logger run() reports to, and the name its lines carry (#115). The
-  // pipeline sets its own; without one a post-process is silent. The logger
-  // must outlive the next run().
+  // pipeline sets the run's logger; without one (or after clear_log()) a
+  // post-process is silent. The logger must outlive the next run().
   void set_log(numsim::log::logger& log, std::string name) {
-    _log = log;
+    _log = &log;
     _name = std::move(name);
   }
-  [[nodiscard]] bool has_log() const noexcept { return &_log.get() != &silent_logger(); }
-  [[nodiscard]] numsim::log::logger& log() const noexcept { return _log.get(); }
+  void clear_log() noexcept { _log = nullptr; }
+  [[nodiscard]] bool has_log() const noexcept { return _log != nullptr; }
+  // Null without a logger.
+  [[nodiscard]] numsim::log::logger* log() const noexcept { return _log; }
 
   // The file run() writes; empty for a post-process without one.
   [[nodiscard]] virtual std::string const& output_path() const noexcept {
@@ -109,15 +111,20 @@ protected:
   // For derived classes, from run(): one line each, without a prefix (the
   // name of the post-process is added).
   void log_info(std::string const& line) const {
-    _log.get().emit(numsim::log::core::message{"post-process '" + _name + "': " + line});
+    if (_log) _log->emit(numsim::log::core::message{"post-process '" + _name + "': " + line});
   }
   void log_warn(std::string const& line) const {
-    _log.get().emit(numsim::log::core::diagnostic{
-        numsim::log::level::warning, "rve.postprocess", "post-process '" + _name + "': " + line, ""});
+    log_warning("rve.postprocess", "post-process '" + _name + "': " + line);
+  }
+  // A warning with its own code and text.
+  void log_warning(std::string code, std::string text) const {
+    if (_log)
+      _log->emit(numsim::log::core::diagnostic{numsim::log::level::warning, std::move(code),
+                                               std::move(text), ""});
   }
 
 private:
-  std::reference_wrapper<numsim::log::logger> _log{silent_logger()};
+  numsim::log::logger* _log{nullptr};
   std::string _name;
 };
 

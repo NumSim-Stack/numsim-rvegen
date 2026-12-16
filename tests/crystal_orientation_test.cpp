@@ -38,6 +38,11 @@
 #include "rvegen/statistics/crystal_orientation.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 constexpr std::uint64_t RANDOM_ORIENTATION_CHECKSUM = 17471188585366214585ull;
 
@@ -428,7 +433,7 @@ void test_pipeline() {
                        {"n_seeds", 60},
                        {"periodic", periodic},
                        {"orientations", "random"}}}};
-      const auto result = rvegen::run_pipeline(config, quiet());
+      const auto result = rvegen::run_pipeline(config, silent_log, quiet());
       // One orientation per grain; every piece of a grain carries it.
       const auto grains = rvegen::grain_orientations(result.shapes);
       REQUIRE(grains.size() == 60);
@@ -442,10 +447,10 @@ void test_pipeline() {
       if (periodic) REQUIRE(result.shapes.size() > 60);
       // Seeded: the same run again gives the same orientations; they do
       // not follow the seed points' stream.
-      const auto again = rvegen::grain_orientations(rvegen::run_pipeline(config, quiet()).shapes);
+      const auto again = rvegen::grain_orientations(rvegen::run_pipeline(config, silent_log, quiet()).shapes);
       REQUIRE(again == grains);
       config["generator"]["orientation_seed"] = 99;
-      const auto other = rvegen::grain_orientations(rvegen::run_pipeline(config, quiet()).shapes);
+      const auto other = rvegen::grain_orientations(rvegen::run_pipeline(config, silent_log, quiet()).shapes);
       REQUIRE(other != grains);
       std::vector<orientation_quaternion> expected = rvegen::random_orientations(60, 99);
       for (std::size_t g = 0; g < 60; ++g) REQUIRE(other.at(g + 1) == expected[g]);
@@ -561,7 +566,7 @@ void test_pipeline_sources_and_refusals() {
                   {{"type", "voronoi_3d"}, {"n_seeds", 10},
                    {"orientations", "file"}, {"orientation_path", list}}}};
   {
-    const auto grains = rvegen::grain_orientations(rvegen::run_pipeline(config, quiet()).shapes);
+    const auto grains = rvegen::grain_orientations(rvegen::run_pipeline(config, silent_log, quiet()).shapes);
     REQUIRE(grains.size() == 10);
     for (std::size_t g = 0; g < 10; ++g)
       REQUIRE(same_rotation(grains.at(g + 1),
@@ -572,7 +577,7 @@ void test_pipeline_sources_and_refusals() {
     c["generator"] = std::move(generator);
     if (!post.is_null()) c["postprocess"] = json::array({post});
     try {
-      (void)rvegen::run_pipeline(c, quiet(!post.is_null()));
+      (void)rvegen::run_pipeline(c, silent_log, quiet(!post.is_null()));
     } catch (std::exception const& e) {
       return std::string{e.what()};
     }
@@ -615,7 +620,7 @@ void test_pipeline_sources_and_refusals() {
   {
     json c = config;
     c["generator"]["orientation_format"] = "bunge_radians";
-    const auto grains = rvegen::grain_orientations(rvegen::run_pipeline(c, quiet()).shapes);
+    const auto grains = rvegen::grain_orientations(rvegen::run_pipeline(c, silent_log, quiet()).shapes);
     for (std::size_t g = 0; g < 10; ++g)
       REQUIRE(same_rotation(grains.at(g + 1),
                             rvegen::quaternion_from_bunge(0.1 * double(g), 0.5, 0.25)));
@@ -623,7 +628,7 @@ void test_pipeline_sources_and_refusals() {
     for (int g = 0; g < 10; ++g) file << "2 0 0 " << g << "\n";
     file.close();
     c["generator"]["orientation_format"] = "quaternion";
-    const auto q = rvegen::grain_orientations(rvegen::run_pipeline(c, quiet()).shapes);
+    const auto q = rvegen::grain_orientations(rvegen::run_pipeline(c, silent_log, quiet()).shapes);
     for (std::size_t g = 0; g < 10; ++g) {
       const double norm = std::sqrt(4.0 + double(g * g));
       REQUIRE(near(q.at(g + 1)[0], 2.0 / norm) && near(q.at(g + 1)[3], double(g) / norm));
@@ -635,7 +640,7 @@ void test_pipeline_sources_and_refusals() {
     const auto grains = rvegen::grain_orientations(
         rvegen::run_pipeline(json{{"domain_box", {1.0, 1.0, 1.0}}, {"seed", 2},
                                   {"generator", {{"type", "voronoi_3d"}, {"n_seeds", 10},
-                                                 {"seed", 77}, {"orientations", "random"}}}},
+                                                 {"seed", 77}, {"orientations", "random"}}}}, silent_log,
                              quiet()).shapes);
     REQUIRE(grains.at(1) != rvegen::random_orientations(10, 77)[0]);
     REQUIRE(grains.at(1) ==
@@ -649,7 +654,7 @@ void test_pipeline_sources_and_refusals() {
                                                  {"orientations", "fibre"},
                                                  {"fibre_crystal_axis", {0, 0, 1}},
                                                  {"fibre_sample_axis", {0, 0, 1}},
-                                                 {"fibre_scatter_degrees", 6.0}}}},
+                                                 {"fibre_scatter_degrees", 6.0}}}}, silent_log,
                              quiet()).shapes);
     double squares = 0.0;
     for (auto const& [id, q] : grains) {
@@ -685,7 +690,7 @@ void test_pipeline_sources_and_refusals() {
                                        {"output_path", out},
                                        {"format", "misorientation"},
                                        {"bins", 10}}});
-  const auto result = rvegen::run_pipeline(fibre, quiet(true));
+  const auto result = rvegen::run_pipeline(fibre, silent_log, quiet(true));
   for (auto const& [id, q] : rvegen::grain_orientations(result.shapes))
     REQUIRE(near(rvegen::crystal_to_sample(q, {1, 0, 0})[2], 1.0, 1e-12));
   std::ifstream file{out};

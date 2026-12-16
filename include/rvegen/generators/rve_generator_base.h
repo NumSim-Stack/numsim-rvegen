@@ -28,30 +28,37 @@ struct progress_info {
   std::size_t shapes_target{0};   // 0 if termination doesn't expose a target
   double      volume_fraction{0}; // 0 if not tracked
   double      target_fraction{0}; // 0 unless the termination is a volume fraction
+  bool operator==(progress_info const&) const = default;
 };
 
-// The run context of compute(). Default-constructed: silent, never cancelled.
+// The options of compute(). Default-constructed: never cancelled.
 //
 // `cancel`      — polled once per placement; returning true causes compute()
 //                 to return the partial-shape vector immediately.
-// `log`         — gets the progress events (report_progress).
-// `emit_every`  — minimum number of placements between successive reports.
+// `emit_every`  — minimum number of placements between successive progress
+//                 events.
 struct progress_options {
-  std::function<bool()>                      cancel     = []{ return false; };
-  std::reference_wrapper<numsim::log::logger> log{silent_logger()};
-  std::size_t                                emit_every = 100;
+  std::function<bool()> cancel     = []{ return false; };
+  std::size_t           emit_every = 100;
 };
 
-// Emits rvegen.placement and, when the share done is known, core `progress`.
-inline void report_progress(progress_options const& opts, progress_info const& p) {
-  auto& lg = opts.log.get();
-  lg.emit(log_events::placement{p.shapes_placed, p.shapes_target, p.volume_fraction});
-  double const done =
-      p.shapes_target > 0     ? static_cast<double>(p.shapes_placed) / static_cast<double>(p.shapes_target)
-      : p.target_fraction > 0 ? p.volume_fraction / p.target_fraction
-                              : -1.0;
-  if (done >= 0.0) lg.emit(numsim::log::core::progress{std::min(done, 1.0), ""});
+// One rvegen.placement event: the counts, and the share done when the
+// termination has a count or volume fraction target.
+inline void report_progress(numsim::log::logger& log, progress_info const& p) {
+  std::optional<double> done;
+  if (p.shapes_target > 0)
+    done = static_cast<double>(p.shapes_placed) / static_cast<double>(p.shapes_target);
+  else if (p.target_fraction > 0)
+    done = p.volume_fraction / p.target_fraction;
+  if (done) done = std::clamp(*done, 0.0, 1.0);
+  log.emit(log_events::placement{p.shapes_placed, p.shapes_target, p.volume_fraction, done});
 }
+
+template <typename T>
+[[nodiscard]] inline double current_volume_fraction(
+    std::vector<std::unique_ptr<shape_base<T>>> const& accepted,
+    std::type_identity_t<domain<T>> const& domain_box,
+    bool count_all = false) noexcept;
 
 // Polymorphic placement strategy. Concrete implementations:
 //   * only_inside_generator                  — shapes fully inside box
@@ -75,16 +82,27 @@ public:
 
   // Run the strategy. Returns the accepted-shape vector. Inputs are owned by
   // the caller; the generator only borrows them. The termination predicate
-  // is consulted between attempts.
-  //
-  // The optional `opts` argument provides progress reporting and cooperative
-  // cancellation. Default-constructed `opts` matches the pre-hooks behaviour
-  // (no callbacks, no cancellation) so existing call sites remain unchanged.
-  [[nodiscard]] virtual shape_vector
+  // is consulted between attempts. Progress goes to `log` as
+  // rvegen.placement events: every `opts.emit_every` placements while the
+  // strategy runs, and the final state (primary shapes) exactly once when it
+  // returns. An event equal to the one before it is not repeated.
+  [[nodiscard]] shape_vector
   compute(input_vector& inputs,
           termination_base<T> const& termination,
           domain<value_type> const& domain_box,
-          progress_options const& opts = {}) = 0;
+          numsim::log::logger& log,
+          progress_options const& opts = {}) {
+    _last_progress.reset();
+    auto shapes = place(inputs, termination, domain_box, log, opts);
+    progress_info last;
+    for (auto const& s : shapes)
+      if (s && s->is_primary()) ++last.shapes_placed;
+    last.shapes_target = final_target(termination, last.shapes_placed);
+    last.volume_fraction = current_volume_fraction<T>(shapes, domain_box);
+    last.target_fraction = termination.target_volume_fraction();
+    if (_last_progress != last) report_progress(log, last);
+    return shapes;
+  }
 
   // What the last compute() achieved against its termination (#119).
   // Empty before the first compute() and for a generator that does not
@@ -95,7 +113,31 @@ public:
   }
 
 protected:
-  // For compute() implementations: call first, so that a compute() that
+  // The strategy behind compute(). `log` gets the progress events while it
+  // runs (report_tick); compute() reports the final state.
+  [[nodiscard]] virtual shape_vector
+  place(input_vector& inputs,
+        termination_base<T> const& termination,
+        domain<value_type> const& domain_box,
+        numsim::log::logger& log,
+        progress_options const& opts) = 0;
+
+  // The count target of the final progress event.
+  [[nodiscard]] virtual std::size_t
+  final_target(termination_base<T> const& termination,
+               std::size_t /*placed*/) const {
+    return termination.target_count();
+  }
+
+  // For place() implementations: a progress event while the strategy runs;
+  // one equal to the previous event is not repeated.
+  void report_tick(numsim::log::logger& log, progress_info const& p) {
+    if (_last_progress == p) return;
+    _last_progress = p;
+    report_progress(log, p);
+  }
+
+  // For place() implementations: call first, so that a compute() that
   // ends in an exception does not leave the previous run's report behind.
   void clear_report() noexcept {
     _report.reset();
@@ -128,7 +170,7 @@ protected:
     _gaps = {min_gap, min_gap_relative, wall_gap};
   }
 
-  // For compute() implementations: call on every return path. `count_all`
+  // For place() implementations: call on every return path. `count_all`
   // is the hint the implementation gives termination::is_met.
   void record_report(termination_base<T> const& termination,
                      shape_vector const& accepted, bool count_all,
@@ -157,6 +199,7 @@ protected:
 
 private:
   std::optional<generation_report> _report;
+  std::optional<progress_info> _last_progress;
   std::array<double, 3> _gaps{};
   std::vector<input_proposals> _proposals;
 };
@@ -171,7 +214,7 @@ template <typename T>
 [[nodiscard]] inline double current_volume_fraction(
     std::vector<std::unique_ptr<shape_base<T>>> const& accepted,
     std::type_identity_t<domain<T>> const& domain_box,
-    bool count_all = false) noexcept {
+    bool count_all) noexcept {
   const double dom_extent = domain_box.is_3d()
       ? static_cast<double>(domain_box[0]) *
         static_cast<double>(domain_box[1]) *

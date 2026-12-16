@@ -35,6 +35,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -114,7 +119,7 @@ void test_full_pipeline_from_json() {
   REQUIRE(post_proc   != nullptr);
 
   // ---- run the pipeline -------------------------------------------------
-  auto shapes = generator->compute(inputs, *termination, domain_box);
+  auto shapes = generator->compute(inputs, *termination, domain_box, silent_log);
   REQUIRE(shapes.size() == 8);
 
   for (auto const& s : shapes) {

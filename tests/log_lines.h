@@ -1,7 +1,7 @@
 #pragma once
 
 // The text lines (rvegen::text_line) of the messages and warnings a pipeline
-// run sends to its logger, by level.
+// run sends to its logger `log`, by level.
 
 #include <string>
 #include <vector>
@@ -25,12 +25,6 @@ struct log_lines {
   }
   log_lines(log_lines const&) = delete;
   log_lines& operator=(log_lines const&) = delete;
-
-  [[nodiscard]] pipeline_options options() {
-    pipeline_options o;
-    o.log = log;
-    return o;
-  }
 };
 
 } // namespace rvegen::testing

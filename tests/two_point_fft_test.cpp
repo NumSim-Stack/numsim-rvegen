@@ -48,6 +48,11 @@
 #include "rvegen/statistics/microstructure_stats.h"
 #include "rvegen/statistics/two_point_fft.h"
 
+namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
 double fft_isolation_first();
 double fft_isolation_second();
 
@@ -349,7 +354,7 @@ rvegen::pipeline_result periodic_spheres() {
   })");
   rvegen::pipeline_options opts;
   opts.run_postprocess = false;
-  return rvegen::run_pipeline(config, opts);
+  return rvegen::run_pipeline(config, silent_log, opts);
 }
 
 void test_isotropic_packing_and_aligned_fibres() {
@@ -683,7 +688,7 @@ void test_post_process() {
   rvegen::pipeline_options opts;
   auto run = [&] {
     std::remove(path.c_str());
-    auto result = rvegen::run_pipeline(config, opts);
+    auto result = rvegen::run_pipeline(config, silent_log, opts);
     return std::pair{slurp(path), std::move(result)};
   };
   {

@@ -91,8 +91,9 @@ per run for studies over many seeds.
 [numsim-log](https://github.com/NumSim-Stack/numsim-core) run log (JSON Lines):
 a header (`rvegen`, its version, vocabularies `core` and `rvegen` 1.0), then
 `stage` records (placement, and each post-process with its `type`),
-`rvegen.placement` and `progress` (at most one of each per 0.5 s, plus the
-final ones), the lines of the run as `message` records, warnings as
+`rvegen.placement` (placed, target, volume fraction and the share done
+`fraction` when there is a target; at most one per 0.5 s, plus the final
+one), the lines of the run as `message` records, warnings as
 `diagnostic` (code `rve.volume_fraction_short` or `rve.count_short` when the
 placement ends below the target), `result` (volume fraction, shape count,
 seed, the generation report), `rvegen.file_written` (path, post-process

@@ -58,15 +58,17 @@ inline void reset_unrendered_warnings() {
 }
 
 // Warn (once per writer + dynamic type) that `shape` is not rendered.
+// Without a logger (null) nothing is said and nothing is marked as said.
 template <typename T>
-inline void warn_unrendered_once(numsim::log::logger& log, shape_base<T> const& shape,
+inline void warn_unrendered_once(numsim::log::logger* log, shape_base<T> const& shape,
                                  char const* writer_name,
                                  char const* reason =
                                      "no mesh registered / not drawable") {
+  if (log == nullptr) return;
   auto& r = detail::unrendered_registry::instance();
   std::lock_guard<std::mutex> lk{r.mtx};
   if (!r.seen.emplace(writer_name, std::type_index{typeid(shape)}).second) return;
-  log.emit(numsim::log::core::diagnostic{
+  log->emit(numsim::log::core::diagnostic{
       numsim::log::level::warning, "rve.unrendered_shape",
       std::string{writer_name} + ": skipping unsupported shape type '" +
           detail::readable_type_name(typeid(shape)) + "' (" + reason +
@@ -75,12 +77,13 @@ inline void warn_unrendered_once(numsim::log::logger& log, shape_base<T> const& 
 }
 
 // Warn that a writer was handed a very large number of shapes (call once
-// per writer run). `bytes_per_shape` is the measured output size.
-inline void warn_large_output(numsim::log::logger& log, char const* writer_name,
+// per writer run); `log` null: no warning. `bytes_per_shape` is the
+// measured output size.
+inline void warn_large_output(numsim::log::logger* log, char const* writer_name,
                               std::size_t n_shapes, std::size_t threshold,
                               std::size_t bytes_per_shape) {
   if (n_shapes <= threshold) return;
-  log.emit(numsim::log::core::diagnostic{
+  if (log) log->emit(numsim::log::core::diagnostic{
       numsim::log::level::warning, "rve.large_output",
       std::string{writer_name} + ": " + std::to_string(n_shapes) + " shapes (above " +
           std::to_string(threshold) + "); expect roughly " +
@@ -96,7 +99,7 @@ inline void warn_large_output(numsim::log::logger& log, char const* writer_name,
 // shape cannot be meshed.
 template <typename T>
 [[nodiscard]] inline triangle_mesh<T>
-mesh_or_warn(numsim::log::logger& log, shape_base<T> const& shape, char const* writer_name) {
+mesh_or_warn(numsim::log::logger* log, shape_base<T> const& shape, char const* writer_name) {
   auto& d = mesh_dispatcher<T>::current();
   // Nobody else populates the default dispatcher in library code; if the
   // host app has no conversion for this shape, install any missing

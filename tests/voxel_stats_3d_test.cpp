@@ -52,6 +52,11 @@
 #include "rvegen/statistics/microstructure_stats.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -351,7 +356,7 @@ void test_shape_index_wraps_share_primary_id_2d() {
   const std::array<double, 3> box{1.0, 1.0, 0.0};
   rvegen::periodic_generator<double> generator{2000};
   rvegen::number_of_inclusions<double> termination{40};  // entries, incl. wraps
-  const auto shapes = generator.compute(inputs, termination, box);
+  const auto shapes = generator.compute(inputs, termination, box, silent_log);
   const std::size_t primaries = count_primaries(shapes, box);
   REQUIRE(shapes.size() > primaries + 3);  // corner circle alone adds 3 wraps
 
@@ -398,7 +403,7 @@ void test_shape_index_wraps_share_primary_id_3d() {
   const std::array<double, 3> box{1.0, 1.0, 1.0};
   rvegen::periodic_generator<double> generator{2000};
   rvegen::number_of_inclusions<double> termination{40};
-  const auto shapes = generator.compute(inputs, termination, box);
+  const auto shapes = generator.compute(inputs, termination, box, silent_log);
   const std::size_t primaries = count_primaries(shapes, box);
   REQUIRE(shapes.size() > primaries + 7);  // corner sphere alone adds 7 wraps
 
@@ -549,7 +554,7 @@ void test_inclusion_id_isolation() {
         std::make_unique<rvegen::circle_input<double>>(corner, corner, r));
     rvegen::periodic_generator<double> g{200};
     rvegen::number_of_inclusions<double> term{4};
-    return g.compute(inputs, term, {1.0, 1.0, 0.0});
+    return g.compute(inputs, term, {1.0, 1.0, 0.0}, silent_log);
   };
   const auto a = run(1), b = run(2);
   std::set<std::size_t> ida, idb;

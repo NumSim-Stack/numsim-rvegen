@@ -106,7 +106,7 @@ void add_log_file(numsim::log::logger& log, std::string const& path) {
   log.add_sink(numsim::log::throttle(
       numsim::log::logger::jsonl_file(
           path, numsim::log::make_header("rvegen", rvegen::version, {{"rvegen", "1.0"}})),
-      std::chrono::milliseconds{500}, {"progress", "rvegen.placement"}));
+      std::chrono::milliseconds{500}, {std::string{rvegen::log_events::placement::kind}}));
 }
 
 template <typename Registry>
@@ -245,7 +245,6 @@ exit_status run_ensemble(ensemble_args const& args, numsim::log::logger& log,
   auto config = load_config(args.config_path);
   // Nothing is written, and no file touched, for a study that cannot run.
   for (double size : options.sizes) (void)rvegen::scale_config(config, size);
-  options.pipeline.log = log;
   options.pipeline.input_dir = std::filesystem::path{args.config_path}.parent_path();
   if (options.pipeline.input_dir.empty()) options.pipeline.input_dir = ".";
   options.pipeline.input_cwd_fallback = true;
@@ -268,7 +267,7 @@ exit_status run_ensemble(ensemble_args const& args, numsim::log::logger& log,
   // The runs' own lines are not shown; their warnings and the rows are.
   view.min = numsim::log::level::warning;
   view.rows = !args.out.quiet && !to_stdout;
-  (void)rvegen::run_ensemble(config, options);
+  (void)rvegen::run_ensemble(config, log, options);
   if (!out) throw std::runtime_error("writing " + args.output + " failed");
   if (!args.out.quiet && !to_stdout) std::cout << "rvegen: wrote " << args.output << '\n';
   return exit_status::success;
@@ -282,7 +281,6 @@ exit_status run_config(cli_options const& cli, numsim::log::logger& log, text_vi
   // distributions, inputs, generator, phases and post-processing, so the
   // Python bindings run exactly the same code.
   rvegen::pipeline_options opts;
-  opts.log = log;
   if (cli.out.quiet) view.min = numsim::log::level::warning;
   if (cli.out.verbose) view.min = numsim::log::level::debug;
   view.progress = cli.out.progress;
@@ -308,12 +306,12 @@ exit_status run_config(cli_options const& cli, numsim::log::logger& log, text_vi
   }
 
   if (cli.check) {
-    rvegen::check_config(config, opts);
+    rvegen::check_config(config, log, opts);
     if (!cli.out.quiet) std::cout << "rvegen: config OK: " << cli.config_path << '\n';
     return exit_status::success;
   }
 
-  (void)rvegen::run_pipeline(config, opts);
+  (void)rvegen::run_pipeline(config, log, opts);
   return exit_status::success;
 }
 
