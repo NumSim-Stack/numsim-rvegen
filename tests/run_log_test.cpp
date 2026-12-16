@@ -73,6 +73,16 @@ struct temp_dir {
   }
 };
 
+// cmd.exe strips the first and last quote of a line that starts with one, so
+// the whole line is quoted once more there.
+int shell(std::string const &cmd) {
+#ifdef _WIN32
+  return std::system(("\"" + cmd + "\"").c_str());
+#else
+  return std::system(cmd.c_str());
+#endif
+}
+
 int exit_code(int status) {
 #ifdef _WIN32
   return status;
@@ -109,7 +119,7 @@ outcome run(std::string const &exe, fs::path const &dir, json const &cfg, bool w
                    (dir / "err.txt").string() + "\"";
   auto const t0 = std::chrono::steady_clock::now();
   outcome o;
-  o.code = exit_code(std::system(cmd.c_str()));
+  o.code = exit_code(shell(cmd));
   o.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   o.log = read_log(dir / "run.jsonl");
   o.out = read_text(dir / "out.txt");
@@ -309,7 +319,7 @@ int main(int argc, char **argv) {
     auto const cmd = "\"" + exe + "\" ensemble \"" + (dir.path / "cfg.json").string() +
                      "\" --seeds 2 --sizes 1,2 --grid 16 --no-gaps --log \"" + (dir.path / "run.jsonl").string() +
                      "\" --output \"" + (dir.path / "t.csv").string() + "\" > \"" + (dir.path / "out.txt").string() + "\"";
-    REQUIRE(exit_code(std::system(cmd.c_str())) == 0);
+    REQUIRE(exit_code(shell(cmd)) == 0);
     auto const log = read_log(dir.path / "run.jsonl");
     REQUIRE(count(log, "rvegen.ensemble_row") == 4);
     std::size_t begins = 0;
