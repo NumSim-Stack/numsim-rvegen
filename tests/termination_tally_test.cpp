@@ -13,6 +13,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -193,8 +198,7 @@ void test_generators_use_the_tally() {
       REQUIRE(phi >= last);
       last = phi;
     });
-    opts.log = log;
-    const auto shapes = gen.compute(in, spy, box, opts);
+    const auto shapes = gen.compute(in, spy, box, log, opts);
     REQUIRE(shapes.size() > 200);
     REQUIRE(spy.full_passes == 0);
     REQUIRE(spy.with_tally >= reports + 1);
@@ -214,7 +218,7 @@ void test_generators_use_the_tally() {
     rvegen::uniform_real_distribution<D> rad2{0.01, 0.02, engine2};
     input_vector in2;
     in2.push_back(std::make_unique<rvegen::circle_input<D>>(x2, x2, rad2));
-    const auto seven = gen.compute(in2, plain, box);
+    const auto seven = gen.compute(in2, plain, box, silent_log);
     REQUIRE(plain.asked >= 7);
     std::size_t primaries = 0;
     for (auto const& s : seven) primaries += s->is_primary() ? 1 : 0;
@@ -237,7 +241,7 @@ void test_generators_use_the_tally() {
     input_vector in;
     in.push_back(std::make_unique<rvegen::circle_input<D>>(x, x, rad));
     const rvegen::number_of_inclusions<D> sixty{60};
-    const auto shapes = gen.compute(in, sixty, box);
+    const auto shapes = gen.compute(in, sixty, box, silent_log);
     std::size_t primaries = 0;
     for (auto const& s : shapes) primaries += s->is_primary() ? 1 : 0;
     REQUIRE(primaries == 60);

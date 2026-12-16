@@ -56,6 +56,11 @@
 #include "log_lines.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -523,7 +528,7 @@ struct lines : rvegen::testing::log_lines {
 void test_dense_circles_within_half_a_percent() {
   auto cfg = read_example("dense_circles_svg.json");
   cfg["postprocess"] = json::array();
-  auto result = rvegen::generate(cfg);
+  auto result = rvegen::generate(cfg, silent_log);
   const double geometric =
       rvegen::volume_fraction_in_domain(result.shapes, result.domain_box);
   REQUIRE(geometric > 0.29);
@@ -738,7 +743,7 @@ void test_bingham_fibres_warning() {
       {json{{"type", "voxel"}, {"nx", 32}, {"ny", 32}, {"nz", 32},
             {"output_path", "voxel_fractions_fibres.vox"}}});
   lines l;
-  auto result = rvegen::run_pipeline(cfg, l.options());
+  auto result = rvegen::run_pipeline(cfg, l.log);
   const auto warning = lines::find(l.warn, "voxels across");
   REQUIRE(warning.find("rvegen: warning - post-process 'voxel': ") == 0);
   REQUIRE(warning.find("shapes are less than 8 voxels across") !=
@@ -758,7 +763,7 @@ void test_bingham_fibres_warning() {
   for (double threshold : {1.0, 0.0}) {
     cfg["postprocess"][0]["min_voxels_per_feature"] = threshold;
     lines quiet;
-    (void)rvegen::run_pipeline(cfg, quiet.options());
+    (void)rvegen::run_pipeline(cfg, quiet.log);
     REQUIRE(lines::find(quiet.warn, "voxels across").empty());
   }
   std::filesystem::remove("voxel_fractions_fibres.vox");
@@ -968,7 +973,7 @@ void test_pipeline_lines_and_keys() {
             {"subsamples", 2}, {"min_voxels_per_feature", 0},
             {"output_path", "voxel_fractions_phases.vtk"}}});
   lines l;
-  (void)rvegen::run_pipeline(cfg, l.options());
+  (void)rvegen::run_pipeline(cfg, l.log);
   const auto voxel = lines::find(l.info, "post-process 'voxel': volume fractions");
   REQUIRE(voxel.find("volume fractions on the grid (from the shape sizes): "
                      "matrix 0.9") != std::string::npos);
@@ -1000,7 +1005,7 @@ void test_pipeline_lines_and_keys() {
       auto bad = cfg;
       bad["postprocess"][writer][key] = value;
       std::string message;
-      try { rvegen::check_config(bad); }
+      try { rvegen::check_config(bad, silent_log); }
       catch (std::exception const& e) { message = e.what(); }
       REQUIRE(message.find(key) != std::string::npos);
     }

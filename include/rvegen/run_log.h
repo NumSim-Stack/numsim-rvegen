@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -14,26 +15,24 @@
 
 namespace rvegen {
 
-// A logger without sinks: the default of pipeline_options::log and
-// progress_options::log. Do not add sinks to it; pass a logger of your own.
-[[nodiscard]] inline numsim::log::logger& silent_logger() {
-  static numsim::log::logger log;
-  return log;
-}
-
 namespace log_events {
 
-// Progress of the placement: shapes placed so far, the count target (0 when
-// the termination has none) and the volume fraction so far (0 when the
-// generator does not track it).
+// Progress of the placement, the one event per progress tick: primary
+// shapes placed so far, the count target (0 when the termination has none),
+// the volume fraction so far (0 when the generator does not track it) and
+// the share done in [0, 1] when the termination has a target. `fraction`
+// has the meaning of core `progress`, so numsim::log::throttle lets the
+// final record (fraction 1) through.
 struct placement {
   static constexpr std::string_view kind = "rvegen.placement";
   std::size_t placed;
   std::size_t target;
   double volume_fraction;
+  std::optional<double> fraction;
   nlohmann::json fields() const {
     nlohmann::json j{{"placed", placed}, {"volume_fraction", volume_fraction}};
     if (target > 0) j["target"] = target;
+    if (fraction) j["fraction"] = *fraction;
     return j;
   }
 };

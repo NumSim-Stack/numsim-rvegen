@@ -19,6 +19,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 using nlohmann::json;
 
@@ -86,7 +91,7 @@ std::vector<placed> run(json const& cfg, bool exhaustive) {
   rvegen::pipeline_options quiet;
   const auto result = [&] {
     const exhaustive_search hook{exhaustive};
-    return rvegen::run_pipeline(cfg, quiet);
+    return rvegen::run_pipeline(cfg, silent_log, quiet);
   }();
   std::vector<placed> out;
   for (auto const& s : result.shapes)

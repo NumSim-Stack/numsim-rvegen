@@ -31,6 +31,11 @@
 #include "rvegen/termination/number_of_inclusions.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -57,7 +62,7 @@ gen_t::shape_vector run_gen(json const& spec, std::array<double, 3> box) {
   // Termination must be ignored by deterministic generators; pass one
   // that would otherwise stop immediately.
   rvegen::number_of_inclusions<double> never_used{1};
-  return g->compute(no_inputs, never_used, box);
+  return g->compute(no_inputs, never_used, box, silent_log);
 }
 
 void test_registered() {
@@ -357,7 +362,7 @@ std::vector<double> areas_with_pipeline_seed(json const& spec,
   if (det) det->set_pipeline_seed(pipeline_seed);
   gen_t::input_vector no_inputs;
   rvegen::number_of_inclusions<double> never_used{1};
-  auto shapes = g->compute(no_inputs, never_used, {1.0, 1.0, 0.0});
+  auto shapes = g->compute(no_inputs, never_used, {1.0, 1.0, 0.0}, silent_log);
   std::vector<double> a;
   for (auto const& s : shapes) a.push_back(s->area());
   return a;
@@ -388,7 +393,7 @@ void test_voronoi_pipeline_seed() {
         ->set_pipeline_seed(seed);
     gen_t::input_vector none;
     rvegen::number_of_inclusions<double> t{1};
-    auto shapes = g->compute(none, t, {1.0, 1.0, 1.0});
+    auto shapes = g->compute(none, t, {1.0, 1.0, 1.0}, silent_log);
     std::vector<double> v;
     for (auto const& s : shapes) v.push_back(s->volume());
     return v;
@@ -482,7 +487,7 @@ void test_cancel_during_build() {
     rvegen::progress_options o;
     polls = 0;
     o.cancel = [&] { return ++polls > after; };
-    return g->compute(none, t, box, o);
+    return g->compute(none, t, box, silent_log, o);
   };
   std::size_t polls = 0;
   auto v2 = run_cancel({{"type", "voronoi_2d"}, {"n_seeds", 300}, {"seed", 1}},

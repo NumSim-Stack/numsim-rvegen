@@ -38,6 +38,11 @@
 
 #include "extra_types_smoke.h"
 
+namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
 namespace ets {
 
 // ----------------------------------------------------------------------------
@@ -66,7 +71,7 @@ void test_periodic_collision_across_box_faces() {
   // accepted vector explicitly. Total accepted entries: 2 (primary +
   // wrap).  Termination is_centre_in_domain-filtered, so it counts only
   // the primary toward the target.
-  auto first_pass = generator.compute(inputs, termination, domain_box);
+  auto first_pass = generator.compute(inputs, termination, domain_box, silent_log);
   REQUIRE(first_pass.size() == 2);  // primary + wrap
 
   // Now try to insert a second circle at x = 0.05 — its real position is
@@ -86,7 +91,7 @@ void test_periodic_collision_across_box_faces() {
   // collision via generator's loop with two inputs that each produce one
   // candidate. Skipping deep instrumentation; the existence of
   // periodic_aabb_overlap is exercised in the next test.
-  auto second_pass = generator2.compute(colliding_inputs, term2, domain_box);
+  auto second_pass = generator2.compute(colliding_inputs, term2, domain_box, silent_log);
   // second_pass alone won't collide (no periodic-self conflict); just check
   // it produced something.
   REQUIRE(second_pass.size() == 1);
@@ -128,7 +133,7 @@ void test_random_generator_allows_outside_box() {
   rvegen::random_generator<double> generator{10000};
   rvegen::number_of_inclusions<double> termination{3};
 
-  auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0});
+  auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0}, silent_log);
   // random_generator doesn't enforce in-box, so we expect to get the target
   // count (or close to it) even with shapes that poke out.
   REQUIRE(shapes.size() == 3);
@@ -227,7 +232,7 @@ void test_until_full_lets_generator_max_attempts_cap() {
   inputs.push_back(std::move(input));
 
   rvegen::only_inside_generator<double> gen{1000};
-  auto shapes = gen.compute(inputs, term, {1.0, 1.0, 0.0});
+  auto shapes = gen.compute(inputs, term, {1.0, 1.0, 0.0}, silent_log);
   // Should be > 0 (at least one fits) but capped (can't fit infinitely).
   REQUIRE(!shapes.empty());
   REQUIRE(shapes.size() <= 5);

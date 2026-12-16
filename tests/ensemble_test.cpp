@@ -18,6 +18,11 @@
 #include "rvegen/pipeline.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 using json = nlohmann::json;
 int failures = 0;
@@ -158,7 +163,7 @@ void test_scale_config() {
     o.seeds = {1, 2, 3};
     o.grid = 32;
     o.gaps = false;
-    const auto rows = rvegen::run_ensemble(seeded, o);
+    const auto rows = rvegen::run_ensemble(seeded, silent_log, o);
     check(rows.size() == 3 && rows[0].n_inclusions == 30 &&
               rows[0].diameter_std != rows[1].diameter_std &&
               rows[1].diameter_std != rows[2].diameter_std,
@@ -212,9 +217,7 @@ void test_rows() {
     }
     if (r.kind == "stage" && r.fields["name"] == "realisation") ++stages;
   });
-  o.pipeline.log = log;
-  const auto rows = rvegen::run_ensemble(base, o);
-  o.pipeline.log = rvegen::silent_logger();
+  const auto rows = rvegen::run_ensemble(base, log, o);
   check(rows.size() == 6 && events.size() == 6 && stages == 12,
         "sizes times seeds rows, one row record and one stage each");
   if (rows.size() != 6 || events.size() != 6) return;
@@ -234,7 +237,7 @@ void test_rows() {
     // Against a run of the pipeline made here.
     rvegen::pipeline_options p;
     p.seed = r.seed;
-    const auto result = rvegen::generate(rvegen::scale_config(base, size), p);
+    const auto result = rvegen::generate(rvegen::scale_config(base, size), silent_log, p);
     double area = 0.0, sum = 0.0;
     std::size_t n = 0;
     for (auto const& s : result.shapes) {
@@ -259,7 +262,7 @@ void test_rows() {
           "integral range of the order of a disc");
   }
   // Same options, same table.
-  const auto again = rvegen::run_ensemble(base, o);
+  const auto again = rvegen::run_ensemble(base, silent_log, o);
   bool same = again.size() == rows.size();
   for (std::size_t i = 0; same && i < rows.size(); ++i)
     same = again[i].volume_fraction == rows[i].volume_fraction &&
@@ -269,13 +272,13 @@ void test_rows() {
   check(rows[0].volume_fraction != rows[1].volume_fraction, "seeds differ");
 
   o.gaps = false;
-  const auto bare = rvegen::run_ensemble(base, o);
+  const auto bare = rvegen::run_ensemble(base, silent_log, o);
   check(!bare[0].gap_mean && bare[0].volume_fraction == rows[0].volume_fraction,
         "gaps can be left out");
 
   rvegen::ensemble_options none;
   none.seeds.clear();
-  check(throws_with([&] { (void)rvegen::run_ensemble(base, none); }, "at least one seed"),
+  check(throws_with([&] { (void)rvegen::run_ensemble(base, silent_log, none); }, "at least one seed"),
         "no seeds is refused");
   // A config that cannot be scaled fails before any run.
   auto shared = base;
@@ -285,8 +288,7 @@ void test_rows() {
   q_log.add_sink([&](numsim::log::record const& r) { ran += r.kind == "stage"; });
   rvegen::ensemble_options q;
   q.sizes = {1.0, 2.0};
-  q.pipeline.log = q_log;
-  check(throws_with([&] { (void)rvegen::run_ensemble(shared, q); }, "both a position") &&
+  check(throws_with([&] { (void)rvegen::run_ensemble(shared, q_log, q); }, "both a position") &&
             ran == 0,
         "scaling errors come before the first run");
   // Cancellation.
@@ -294,7 +296,7 @@ void test_rows() {
   c.pipeline.cancel = [] { return true; };
   bool cancelled = false;
   try {
-    (void)rvegen::run_ensemble(base, c);
+    (void)rvegen::run_ensemble(base, silent_log, c);
   } catch (rvegen::pipeline_cancelled const&) {
     cancelled = true;
   }
@@ -331,7 +333,7 @@ void test_covariance_of_one_disc() {
   rvegen::ensemble_options o;
   o.seeds = {3};
   o.grid = 512;
-  const auto rows = rvegen::run_ensemble(one, o);
+  const auto rows = rvegen::run_ensemble(one, silent_log, o);
   check(rows.size() == 1 && rows[0].correlation_length && rows[0].integral_range,
         "one disc has both numbers");
   if (rows.size() != 1 || !rows[0].correlation_length || !rows[0].integral_range) return;
@@ -347,7 +349,7 @@ void test_covariance_of_one_disc() {
   // taken inside the box only. Still of that size, and never garbage.
   one["generator"]["type"] = "only_inside";
   one["distributions"]["any"] = {{"type", "uniform_real"}, {"a", 0.3}, {"b", 0.7}};
-  const auto bounded = rvegen::run_ensemble(one, o);
+  const auto bounded = rvegen::run_ensemble(one, silent_log, o);
   check(bounded[0].correlation_length &&
             near(*bounded[0].correlation_length, length, 0.25 * length),
         "bounded window: correlation length within a quarter");
@@ -364,11 +366,11 @@ void test_columns_against_direct_measurement() {
   o.seeds = {21, 22};
   o.sizes = {1.0, 2.0};
   o.grid = 64;
-  const auto rows = rvegen::run_ensemble(base, o);
+  const auto rows = rvegen::run_ensemble(base, silent_log, o);
   for (auto const& r : rows) {
     rvegen::pipeline_options p;
     p.seed = r.seed;
-    const auto result = rvegen::generate(rvegen::scale_config(base, r.size), p);
+    const auto result = rvegen::generate(rvegen::scale_config(base, r.size), silent_log, p);
     std::vector<std::array<double, 3>> discs_;   // x, y, radius
     for (auto const& s : result.shapes)
       if (s->is_primary())
@@ -403,7 +405,7 @@ void test_columns_against_direct_measurement() {
   rvegen::ensemble_options one;
   one.grid = 32;
   one.gaps = false;
-  const auto missed = rvegen::run_ensemble(crowded, one);
+  const auto missed = rvegen::run_ensemble(crowded, silent_log, one);
   check(missed.size() == 1 && !missed[0].reached && missed[0].n_inclusions < 25,
         "a missed target is marked");
   // Ellipses along x: the orientation tensor is (1, 0, 0), normalised.
@@ -420,7 +422,7 @@ void test_columns_against_direct_measurement() {
          {"rotation_dist", "angle"}}}},
       {"generator", {{"type", "periodic"}, {"max_attempts", 100000}}},
       {"termination", {{"type", "number_of_inclusions"}, {"target", 40}}}};
-  const auto turned = rvegen::run_ensemble(ellipses, one);
+  const auto turned = rvegen::run_ensemble(ellipses, silent_log, one);
   check(turned.size() == 1 && turned[0].orientation, "ellipses have a direction");
   if (turned.size() == 1 && turned[0].orientation) {
     auto const& a = *turned[0].orientation;
@@ -428,7 +430,7 @@ void test_columns_against_direct_measurement() {
           "random directions in the plane: trace one, both in-plane parts there");
   }
   ellipses["distributions"]["angle"] = {{"type", "uniform_real"}, {"a", 0.0}, {"b", 0.2}};
-  const auto aligned = rvegen::run_ensemble(ellipses, one);
+  const auto aligned = rvegen::run_ensemble(ellipses, silent_log, one);
   check(aligned[0].orientation && (*aligned[0].orientation)[0] > 0.97 &&
             near((*aligned[0].orientation)[0] + (*aligned[0].orientation)[1], 1.0, 1e-12),
         "nearly aligned ellipses: a_xx close to 1");
@@ -445,7 +447,7 @@ void test_variance() {
   o.seeds.erase(o.seeds.begin());
   o.grid = 32;
   o.gaps = false;
-  const auto rows = rvegen::run_ensemble(discs(), o);
+  const auto rows = rvegen::run_ensemble(discs(), silent_log, o);
   std::vector<double> v[3];
   for (auto const& r : rows) v[r.size == 1.0 ? 0 : r.size == 2.0 ? 1 : 2].push_back(r.volume_fraction);
   const double var[3] = {variance(v[0]), variance(v[1]), variance(v[2])};
@@ -484,7 +486,7 @@ void test_3d_and_directions() {
   o.seeds = {1, 2};
   o.sizes = {1.0, 1.5};
   o.grid = 48;
-  const auto rows = rvegen::run_ensemble(c, o);
+  const auto rows = rvegen::run_ensemble(c, silent_log, o);
   check(rows.size() == 4, "3D rows");
   if (rows.size() != 4) return;
   const double sphere = 4.0 / 3.0 * 3.14159265358979323846 * 0.07 * 0.07 * 0.07;

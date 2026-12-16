@@ -49,6 +49,11 @@
 #include "rvegen/statistics/geometry_summary.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -186,7 +191,7 @@ json circles_config(double fraction, double r_min, double r_max,
 void test_circles_against_independent_calculation() {
   for (std::string const generator : {"periodic", "only_inside", "random"}) {
     const auto config = circles_config(0.3, 0.02, 0.05, generator);
-    const auto result = rvegen::run_pipeline(config, quiet());
+    const auto result = rvegen::run_pipeline(config, silent_log, quiet());
     const auto info = run_info_of(result, config);
     rvegen::geometry_summary_options options;
     options.nx = options.ny = 256;
@@ -300,7 +305,7 @@ void test_size_skew_at_high_filling() {
   // A wide size range filled as far as random placement gets: late in the
   // run only small circles still find room.
   const auto config = circles_config(0.52, 0.01, 0.08, "periodic");
-  const auto result = rvegen::run_pipeline(config, quiet());
+  const auto result = rvegen::run_pipeline(config, silent_log, quiet());
   const auto info = run_info_of(result, config);
   const auto s = rvegen::geometry_summary(result.shapes, result.domain_box,
                                           nullptr, &info);
@@ -379,7 +384,7 @@ void test_orientation() {
     "generator": {"type": "periodic", "max_attempts": 100000},
     "termination": {"type": "number_of_inclusions", "target": 80}
   })");
-  const auto result = rvegen::run_pipeline(config, quiet());
+  const auto result = rvegen::run_pipeline(config, silent_log, quiet());
   const auto info = run_info_of(result, config);
   const auto s = rvegen::geometry_summary(result.shapes, result.domain_box,
                                           nullptr, &info);
@@ -441,7 +446,7 @@ void test_phases() {
     "generator": {"type": "only_inside", "max_attempts": 100000},
     "termination": {"type": "number_of_inclusions", "target": 30}
   })");
-  const auto result = rvegen::run_pipeline(config, quiet());
+  const auto result = rvegen::run_pipeline(config, silent_log, quiet());
   REQUIRE(result.phases.has_value());
   if (!result.phases) return;
   const auto info = run_info_of(result, config);
@@ -491,7 +496,7 @@ void test_grains() {
       "generator": {"type": "voronoi_2d", "n_seeds": 200, "seed": 7}
     })");
     config["generator"]["periodic"] = periodic;
-    const auto result = rvegen::run_pipeline(config, quiet());
+    const auto result = rvegen::run_pipeline(config, silent_log, quiet());
     const auto info = run_info_of(result, config);
     const auto s = rvegen::geometry_summary(result.shapes, result.domain_box,
                                             nullptr, &info);
@@ -651,7 +656,7 @@ void test_every_example() {
     std::ifstream{entry.path()} >> config;
     auto opts = quiet();
     opts.input_dir = RVEGEN_EXAMPLES_DIR;
-    const auto result = rvegen::run_pipeline(config, opts);
+    const auto result = rvegen::run_pipeline(config, silent_log, opts);
     const auto info = run_info_of(result, config);
     rvegen::geometry_summary_options options;
     options.max_gap_shapes = 400;   // keeps the mesh and weave examples quick
@@ -723,7 +728,7 @@ void test_writer() {
        {{"type", "run_summary"}, {"output_path", run_path}}});
   auto opts = quiet();
   opts.run_postprocess = true;
-  const auto result = rvegen::run_pipeline(config, opts);
+  const auto result = rvegen::run_pipeline(config, silent_log, opts);
   json s, run;
   std::ifstream{path} >> s;
   std::ifstream{run_path} >> run;
@@ -747,7 +752,7 @@ void test_writer() {
     block["output_path"] = path;
     config["postprocess"] = json::array({block});
     try {
-      (void)rvegen::run_pipeline(config, opts);
+      (void)rvegen::run_pipeline(config, silent_log, opts);
     } catch (std::exception const&) {
       return !std::ifstream{path}.good();
     }
@@ -799,7 +804,7 @@ void test_gaps_on_the_torus() {
         config["termination"]["target_fraction"] = 0.2;
       }
       config["distributions"]["any"]["b"] = edge;
-      const auto result = rvegen::run_pipeline(config, quiet());
+      const auto result = rvegen::run_pipeline(config, silent_log, quiet());
       const auto info = run_info_of(result, config);
       const auto s = rvegen::geometry_summary(result.shapes, result.domain_box, nullptr, &info);
       rvegen::geometry_summary_options inside;

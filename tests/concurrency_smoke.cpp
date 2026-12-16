@@ -25,6 +25,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -58,7 +63,7 @@ std::vector<circle_record> run_pipeline(std::uint32_t seed, std::size_t target) 
 
   rvegen::number_of_inclusions<double> term{target};
   rvegen::only_inside_generator<double> gen{100'000};
-  auto shapes = gen.compute(inputs, term, {1.0, 1.0, 0.0});
+  auto shapes = gen.compute(inputs, term, {1.0, 1.0, 0.0}, silent_log);
 
   std::vector<circle_record> records;
   records.reserve(shapes.size());

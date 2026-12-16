@@ -34,6 +34,11 @@
 #include "rvegen/visualization/mesh_fallback.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 // numsim-core 1.5 and newer.
 template <typename Registry>
@@ -97,7 +102,7 @@ std::vector<double> fingerprint(json const& config, ctx_t* ctx) {
   rvegen::pipeline_options opts;
   opts.context = ctx;
   opts.run_postprocess = false;
-  const auto result = rvegen::generate(config, opts);
+  const auto result = rvegen::generate(config, silent_log, opts);
   std::vector<double> f;
   for (auto const& s : result.shapes) {
     if (!s) continue;
@@ -201,14 +206,14 @@ void test_ensemble_gaps_use_the_context() {
   rvegen::ensemble_options e;
   e.seeds = {7};
   e.pipeline.context = &empty;
-  const auto rows = rvegen::run_ensemble(mixed_2d(), e);
+  const auto rows = rvegen::run_ensemble(mixed_2d(), silent_log, e);
   REQUIRE(rows.size() == 1 && rows[0].gap_mean.has_value());
 
   rvegen::pipeline_options opts;
   opts.context = &empty;
   opts.seed = 7;
   opts.run_postprocess = false;
-  const auto result = rvegen::generate(mixed_2d(), opts);
+  const auto result = rvegen::generate(mixed_2d(), silent_log, opts);
   auto gap_mean = [&] {
     rvegen::geometry_summary_options g;
     g.nx = g.ny = g.nz = 0;
@@ -232,7 +237,7 @@ std::string error_of(json const& config, ctx_t* ctx) {
   opts.context = ctx;
   opts.run_postprocess = false;
   try {
-    rvegen::check_config(config, opts);
+    rvegen::check_config(config, silent_log, opts);
   } catch (std::exception const& e) {
     return e.what();
   }

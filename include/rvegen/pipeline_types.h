@@ -70,15 +70,6 @@ struct pipeline_options {
   std::function<bool()> cancel = [] { return false; };
   // Run the config's "postprocess" entries (writers with output paths).
   bool run_postprocess = true;
-  // Everything the pipeline reports goes to this logger (numsim-core
-  // log/logger.h), the caller attaches the sinks: `message` lines (info;
-  // debug for the details of a verbose run: defaults used per block,
-  // resolved paths, the seed), `diagnostic` warnings, `stage` begin/end of
-  // "placement" and each "postprocess", `progress` and `rvegen.placement`
-  // during the placement, and `result` at the end of generate(). Not
-  // owned; it must outlive the calls. rvegen::text_line (run_log.h) gives
-  // the line the CLI prints for a record.
-  std::reference_wrapper<numsim::log::logger> log{silent_logger()};
   // File paths in the config. A string parameter of a block whose key ends
   // in "_path" names a file: "output_path" of a post-process is written,
   // any other one ("mesh_path") is read.
@@ -180,16 +171,26 @@ struct pipeline_result {
 #if defined(RVEGEN_PIPELINE_DECLARATIONS_ONLY)
 // Builds the config's "postprocess" writers into `result` (no output yet).
 void build_post_processes(nlohmann::json const& config, pipeline_result& result,
-                          pipeline_options const& opts = {});
+                          numsim::log::logger& log, pipeline_options const& opts = {});
 // Steps 1-7b: everything up to (and including) phase assignment.
 [[nodiscard]] pipeline_result generate(nlohmann::json const& config,
+                                       numsim::log::logger& log,
                                        pipeline_options const& opts = {});
 // Validation only: as a run, up to compute(); places no shape.
-void check_config(nlohmann::json const& config, pipeline_options const& opts = {});
+void check_config(nlohmann::json const& config, numsim::log::logger& log,
+                  pipeline_options const& opts = {});
 // Step 8: the config's "postprocess" entries.
 void run_post_processes(nlohmann::json const& config, pipeline_result& result,
-                        pipeline_options const& opts = {});
+                        numsim::log::logger& log, pipeline_options const& opts = {});
+// Everything a run reports goes to `log` (numsim-core log/logger.h); the
+// caller owns it and attaches the sinks: `message` lines (info; debug for
+// the details of a verbose run: defaults used per block, resolved paths, the
+// seed), `diagnostic` warnings, `stage` begin/end of "placement" and each
+// "postprocess", `rvegen.placement` during the placement, and `result` at
+// the end of generate(). It must outlive the call. rvegen::text_line
+// (run_log.h) gives the line the CLI prints for a record.
 [[nodiscard]] pipeline_result run_pipeline(nlohmann::json const& config,
+                                           numsim::log::logger& log,
                                            pipeline_options const& opts = {});
 #endif
 

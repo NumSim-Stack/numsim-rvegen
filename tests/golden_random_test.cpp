@@ -37,6 +37,11 @@
 #include "rvegen/termination/number_of_inclusions.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 bool dump = false;
@@ -258,7 +263,7 @@ void test_end_to_end_rve() {
       std::make_unique<rvegen::circle_input<double>>(pos_x, pos_y, radius));
   rvegen::number_of_inclusions<double> termination{5};
   rvegen::only_inside_generator<double> generator;
-  auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0});
+  auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0}, silent_log);
 
   std::vector<double> xyr;
   for (auto const& s : shapes) {

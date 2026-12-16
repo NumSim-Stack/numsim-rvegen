@@ -21,6 +21,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 #define REQUIRE(cond)                                                          \
@@ -127,11 +132,30 @@ void check_copies(rvegen::pipeline_result const& result, int dims) {
   REQUIRE(crossing > 0);
 }
 
+// The progress events end with the final state, once, counting primary
+// shapes only (no periodic copies).
+void test_final_progress_once() {
+  std::vector<nlohmann::json> seen;
+  numsim::log::logger log;
+  log.add_sink([&seen](numsim::log::record const& r) {
+    if (r.kind == rvegen::log_events::placement::kind) seen.push_back(r.fields);
+  });
+  const auto result = rvegen::run_pipeline(config(2, constant(0.02), 0.6, 21), log);
+  const auto p = primaries(result, 2);
+  REQUIRE(!seen.empty());
+  if (seen.empty()) return;
+  REQUIRE(seen.back()["placed"] == p.size());
+  REQUIRE(seen.back()["volume_fraction"].get<double>() > 0.0);
+  for (std::size_t i = 1; i < seen.size(); ++i) REQUIRE(seen[i] != seen[i - 1]);
+  for (auto const& f : seen) REQUIRE(f["placed"].get<std::size_t>() <= result.shapes.size());
+  REQUIRE(result.shapes.size() > p.size());   // copies exist and are not counted
+}
+
 // ---- the acceptance cases --------------------------------------------------
 
 void test_equal_discs_reach_065() {
   const double r = 0.0144;
-  const auto result = rvegen::run_pipeline(config(2, constant(r), 0.65, 3));
+  const auto result = rvegen::run_pipeline(config(2, constant(r), 0.65, 3), silent_log);
   const auto p = primaries(result, 2);
   const double gap = smallest_gap(p, 2);
   std::cout << "discs: " << p.size() << " at " << fraction(p, 2) << ", smallest gap "
@@ -191,7 +215,7 @@ std::vector<double> pair_distribution(std::vector<particle> const& p, int dims,
 
 void test_equal_spheres_reach_055() {
   const double r = 0.05;
-  const auto result = rvegen::run_pipeline(config(3, constant(r), 0.55, 3));
+  const auto result = rvegen::run_pipeline(config(3, constant(r), 0.55, 3), silent_log);
   const auto p = primaries(result, 3);
   const double gap = smallest_gap(p, 3);
   std::cout << "spheres: " << p.size() << " at " << fraction(p, 3) << ", smallest gap "
@@ -223,7 +247,7 @@ void test_equal_spheres_reach_055() {
 
 void test_sizes_are_the_drawn_ones() {
   const json radius{{"type", "uniform_real"}, {"a", 0.008}, {"b", 0.03}};
-  const auto dense = rvegen::run_pipeline(config(2, radius, 0.72, 11));
+  const auto dense = rvegen::run_pipeline(config(2, radius, 0.72, 11), silent_log);
   const auto p = primaries(dense, 2);
   REQUIRE(smallest_gap(p, 2) > 0.0);
   REQUIRE(fraction(p, 2) >= 0.72);
@@ -244,7 +268,7 @@ void test_sizes_are_the_drawn_ones() {
   // Random sequential addition at this filling cannot get there at all.
   auto rsa = config(2, radius, 0.72, 11);
   rsa["generator"] = {{"type", "periodic"}, {"max_attempts", 200000}};
-  const auto placed = rvegen::run_pipeline(rsa);
+  const auto placed = rvegen::run_pipeline(rsa, silent_log);
   REQUIRE(placed.report.reason == rvegen::stop_reason::max_attempts);
   REQUIRE(fraction(primaries(placed, 2), 2) < 0.66);
 }
@@ -252,7 +276,7 @@ void test_sizes_are_the_drawn_ones() {
 void test_gaps_are_kept() {
   {
     const auto result = rvegen::run_pipeline(
-        config(2, constant(0.02), 0.5, 5, {{"min_gap", 0.004}}));
+        config(2, constant(0.02), 0.5, 5, {{"min_gap", 0.004}}), silent_log);
     const auto p = primaries(result, 2);
     const double gap = smallest_gap(p, 2);
     std::cout << "discs with min_gap 0.004: smallest gap " << gap << "\n";
@@ -265,7 +289,7 @@ void test_gaps_are_kept() {
     // Relative: 10 % of the smaller diameter of each pair.
     const json radius{{"type", "uniform_real"}, {"a", 0.03}, {"b", 0.07}};
     const auto result = rvegen::run_pipeline(
-        config(3, radius, 0.4, 6, {{"min_gap_relative", 0.1}}));
+        config(3, radius, 0.4, 6, {{"min_gap_relative", 0.1}}), silent_log);
     const auto p = primaries(result, 3);
     REQUIRE(fraction(p, 3) >= 0.4);
     double worst = 1e300;
@@ -280,9 +304,9 @@ void test_gaps_are_kept() {
 }
 
 void test_seeded_runs_repeat() {
-  const auto a = primaries(rvegen::run_pipeline(config(2, constant(0.02), 0.6, 21)), 2);
-  const auto b = primaries(rvegen::run_pipeline(config(2, constant(0.02), 0.6, 21)), 2);
-  const auto c = primaries(rvegen::run_pipeline(config(2, constant(0.02), 0.6, 22)), 2);
+  const auto a = primaries(rvegen::run_pipeline(config(2, constant(0.02), 0.6, 21), silent_log), 2);
+  const auto b = primaries(rvegen::run_pipeline(config(2, constant(0.02), 0.6, 21), silent_log), 2);
+  const auto c = primaries(rvegen::run_pipeline(config(2, constant(0.02), 0.6, 22), silent_log), 2);
   REQUIRE(a.size() == b.size() && a.size() == c.size());
   bool same = true, differs = false;
   for (std::size_t i = 0; i < a.size(); ++i) {
@@ -300,7 +324,7 @@ void test_moves_are_small_when_there_is_room() {
   rvegen::dense_periodic_generator<double> gen;
   REQUIRE(gen.max_iterations() == 200000);
   const auto cfg = config(2, constant(0.01), 0.1, 4);
-  const auto result = rvegen::run_pipeline(cfg);
+  const auto result = rvegen::run_pipeline(cfg, silent_log);
   const auto p = primaries(result, 2);
   REQUIRE(smallest_gap(p, 2) > 0.0);
   // A few sweeps are enough.
@@ -311,7 +335,7 @@ void test_moves_are_small_when_there_is_room() {
 
 void test_too_dense_is_reported() {
   const auto result = rvegen::run_pipeline(
-      config(2, constant(0.03), 0.93, 9, {{"max_iterations", 1500}}));
+      config(2, constant(0.03), 0.93, 9, {{"max_iterations", 1500}}), silent_log);
   const auto p = primaries(result, 2);
   std::cout << "discs asked for 0.93: got " << fraction(p, 2) << "\n";
   REQUIRE(result.report.reason == rvegen::stop_reason::max_attempts);
@@ -321,7 +345,7 @@ void test_too_dense_is_reported() {
   REQUIRE(result.report.achieved < 0.93);
   // The draw stops at max_inclusions without the termination.
   const auto capped = rvegen::run_pipeline(
-      config(2, constant(0.01), 0.5, 9, {{"max_inclusions", 100}}));
+      config(2, constant(0.01), 0.5, 9, {{"max_inclusions", 100}}), silent_log);
   REQUIRE(primaries(capped, 2).size() == 100);
   REQUIRE(capped.report.reason == rvegen::stop_reason::max_attempts);
 }
@@ -331,7 +355,7 @@ void test_too_dense_is_reported() {
 void test_inputs_outside_the_box() {
   auto cfg = config(2, constant(0.0144), 0.1, 5);
   cfg["distributions"]["any"] = {{"type", "uniform_real"}, {"a", -0.5}, {"b", 1.5}};
-  const auto result = rvegen::run_pipeline(cfg);
+  const auto result = rvegen::run_pipeline(cfg, silent_log);
   const auto p = primaries(result, 2);
   REQUIRE(result.report.reason == rvegen::stop_reason::reached);
   REQUIRE(std::abs(fraction(p, 2) - 0.1) < 0.002);
@@ -339,7 +363,7 @@ void test_inputs_outside_the_box() {
   check_copies(result, 2);
   auto far = config(3, constant(0.05), 0.2, 5);
   far["distributions"]["any"] = {{"type", "uniform_real"}, {"a", -7.0}, {"b", 9.0}};
-  const auto q = primaries(rvegen::run_pipeline(far), 3);
+  const auto q = primaries(rvegen::run_pipeline(far, silent_log), 3);
   REQUIRE(std::abs(fraction(q, 3) - 0.2) < 0.002);
   REQUIRE(smallest_gap(q, 3) > 0.0);
 }
@@ -358,7 +382,7 @@ void test_work_is_bounded() {
       {3, 0.07, 0.7, {{"max_iterations", 1}}},
   };
   for (auto const& c : runs) {
-    const auto result = rvegen::run_pipeline(config(c.dims, constant(c.r), c.target, 6, c.generator));
+    const auto result = rvegen::run_pipeline(config(c.dims, constant(c.r), c.target, 6, c.generator), silent_log);
     const auto p = primaries(result, c.dims);
     const auto budget = c.generator["max_iterations"].get<std::size_t>();
     std::cout << "bounded: asked " << c.target << ", got " << fraction(p, c.dims)
@@ -411,7 +435,7 @@ void test_small_and_odd_cases() {
       for (double r : {0.2, 0.24, 0.2499}) {
         auto cfg = config(dims, constant(r), 0.5, 2, {{"max_iterations", 2000}});
         cfg["termination"] = {{"type", "number_of_inclusions"}, {"target", count}};
-        const auto n = apart(rvegen::run_pipeline(cfg), {1.0, 1.0, 1.0}, dims, 0.0);
+        const auto n = apart(rvegen::run_pipeline(cfg, silent_log), {1.0, 1.0, 1.0}, dims, 0.0);
         REQUIRE(n >= 1 && n <= static_cast<std::size_t>(count));
       }
     }
@@ -422,14 +446,14 @@ void test_small_and_odd_cases() {
     auto cfg = config(dims, constant(dims == 3 ? 0.05 : 0.01), dims == 3 ? 0.45 : 0.6, 8);
     cfg["domain_box"] = dims == 3 ? json{box[0], box[1], box[2]} : json{box[0], box[1]};
     cfg["distributions"]["any"] = {{"type", "uniform_real"}, {"a", 0.0}, {"b", 2.0}};
-    const auto result = rvegen::run_pipeline(cfg);
+    const auto result = rvegen::run_pipeline(cfg, silent_log);
     REQUIRE(result.report.reason == rvegen::stop_reason::reached);
     REQUIRE(apart(result, box, dims, 0.0) > 50);
   }
   // Sizes over a factor of 20.
   {
     const auto result = rvegen::run_pipeline(config(
-        2, {{"type", "uniform_real"}, {"a", 0.004}, {"b", 0.08}}, 0.7, 12));
+        2, {{"type", "uniform_real"}, {"a", 0.004}, {"b", 0.08}}, 0.7, 12), silent_log);
     REQUIRE(result.report.reason == rvegen::stop_reason::reached);
     REQUIRE(apart(result, {1.0, 1.0, 1.0}, 2, 0.0) > 30);
   }
@@ -437,7 +461,7 @@ void test_small_and_odd_cases() {
   {
     auto cfg = config(3, constant(1e-4), 0.5, 3);
     cfg["termination"] = {{"type", "number_of_inclusions"}, {"target", 10}};
-    const auto result = rvegen::run_pipeline(cfg);
+    const auto result = rvegen::run_pipeline(cfg, silent_log);
     REQUIRE(apart(result, {1.0, 1.0, 1.0}, 3, 0.0) == 10);
   }
 }
@@ -454,7 +478,7 @@ std::string message_of(F&& f) {
 
 void test_refusals() {
   auto expect = [](json cfg, std::string const& what) {
-    const auto m = message_of([&] { (void)rvegen::run_pipeline(cfg); });
+    const auto m = message_of([&] { (void)rvegen::run_pipeline(cfg, silent_log); });
     if (m.find(what) == std::string::npos) {
       std::cerr << "expected '" << what << "', got: " << m << "\n";
       ++failures;
@@ -478,7 +502,7 @@ void test_refusals() {
   // The smallest margins that are accepted still end.
   {
     const auto tight = rvegen::run_pipeline(
-        config(2, constant(0.0144), 0.65, 3, {{"separation_margin", 1e-13}}));
+        config(2, constant(0.0144), 0.65, 3, {{"separation_margin", 1e-13}}), silent_log);
     REQUIRE(tight.report.reason == rvegen::stop_reason::reached);
     REQUIRE(smallest_gap(primaries(tight, 2), 2) >= 0.0);
   }
@@ -491,7 +515,7 @@ void test_refusals() {
   int polls = 0;
   opts.cancel = [&] { return ++polls > 400; };
   const auto m = message_of([&] {
-    (void)rvegen::run_pipeline(config(2, constant(0.0144), 0.8, 3), opts);
+    (void)rvegen::run_pipeline(config(2, constant(0.0144), 0.8, 3), silent_log, opts);
   });
   REQUIRE(m.find("cancelled") != std::string::npos);
 }
@@ -501,7 +525,7 @@ void test_statistics_wrap() {
   auto cfg = config(2, constant(0.03), 0.5, 2);
   cfg["postprocess"] = json::array({{{"type", "statistics"}, {"nx", 128}, {"ny", 128},
                                      {"nbins", 16}, {"output_path", "dense_stats.csv"}}});
-  (void)rvegen::run_pipeline(cfg);
+  (void)rvegen::run_pipeline(cfg, silent_log);
   std::ifstream in{"dense_stats.csv"};
   std::string text{std::istreambuf_iterator<char>{in}, {}};
   REQUIRE(text.find("periodic box") != std::string::npos ||
@@ -526,6 +550,7 @@ int main() {
   test_small_and_odd_cases();
   test_refusals();
   test_statistics_wrap();
+  test_final_progress_once();
   if (failures != 0) {
     std::cerr << failures << " dense packing failure(s)\n";
     return 1;

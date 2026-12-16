@@ -196,13 +196,13 @@ public:
       : _log{std::move(callable)}, _verbose{verbose} {
     if (!_log.is_none() && PyCallable_Check(_log.ptr()) == 0)
       throw py::type_error{"log must be a callable taking one str, or None"};
-  }
-
-  // A logger with this sink, for pipeline_options::log.
-  void attach(rvegen::pipeline_options& opts) {
     _logger.add_sink([this](numsim::log::record const& r) { receive(r); });
-    opts.log = _logger;
   }
+  log_sink(log_sink const&) = delete;
+  log_sink& operator=(log_sink const&) = delete;
+
+  // The run's logger, with this sink.
+  [[nodiscard]] numsim::log::logger& logger() noexcept { return _logger; }
   [[nodiscard]] bool failed() const noexcept { return _error.has_value(); }
   // Call with the GIL held, after the run.
   void raise_warnings() {
@@ -841,9 +841,8 @@ PYBIND11_MODULE(_core, m) {
         opts.strict_keys = strict;
         set_directories(opts, cfg, input_dir, output_dir);
         log_sink sink{std::move(log), verbose};
-        sink.attach(opts);
         try {
-          rvegen::check_config(cfg.json, opts);
+          rvegen::check_config(cfg.json, sink.logger(), opts);
         } catch (...) {
           sink.rethrow_if_failed();   // the log callable's exception first
           throw;
@@ -876,7 +875,6 @@ PYBIND11_MODULE(_core, m) {
         opts.strict_targets = strict_targets;
         set_directories(opts, cfg, input_dir, output_dir);
         log_sink sink{std::move(log), verbose};
-        sink.attach(opts);
         interrupt_watch watch;
         // A log callable that raised stops the run like Ctrl-C does.
         opts.cancel = [poll = watch.hook(), &sink]() {
@@ -885,7 +883,7 @@ PYBIND11_MODULE(_core, m) {
         rvegen::pipeline_result res;
         try {
           py::gil_scoped_release release;   // pure C++ until the result is built
-          res = rvegen::run_pipeline(cfg.json, opts);
+          res = rvegen::run_pipeline(cfg.json, sink.logger(), opts);
         } catch (rvegen::pipeline_cancelled const&) {
           sink.rethrow_if_failed();         // the log callable's exception
           watch.rethrow_if_interrupted();   // KeyboardInterrupt from Ctrl-C

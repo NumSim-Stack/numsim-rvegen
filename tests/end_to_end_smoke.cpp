@@ -21,6 +21,11 @@
 #include "rvegen/rvegen.h"
 
 namespace {
+// A logger without sinks: the runs whose records these tests do not read.
+numsim::log::logger silent_log;
+} // namespace
+
+namespace {
 
 int failures = 0;
 
@@ -49,7 +54,7 @@ void test_pipeline_circles_only_inside() {
   rvegen::only_inside_generator<double> generator;
 
   const std::array<double, 3> domain_box{1.0, 1.0, 0.0};
-  auto shapes = generator.compute(inputs, termination, domain_box);
+  auto shapes = generator.compute(inputs, termination, domain_box, silent_log);
 
   // Termination should be met or max_attempts reached. With 10 small circles
   // in a unit box this should always succeed.
@@ -103,7 +108,7 @@ void test_termination_short_circuit() {
   rvegen::number_of_inclusions<double> termination{0};
   rvegen::only_inside_generator<double> generator;
 
-  auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0});
+  auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0}, silent_log);
   REQUIRE(shapes.empty());
 }
 
