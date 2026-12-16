@@ -760,9 +760,9 @@ def main():
                            capture_output=True, text=True, timeout=900)
         if r.returncode != 0:
             fail(f"rvegen exited {r.returncode}\n{r.stdout}{r.stderr}")
-        m = re.search(r"generated (\d+) shapes?", r.stderr)
+        m = re.search(r"generated (\d+) shapes?", r.stdout)
         if not m:
-            fail(f"no 'generated N shapes' line on stderr:\n{r.stderr}")
+            fail(f"no 'generated N shapes' line in output:\n{r.stdout}")
         nshapes = int(m.group(1))
         if nshapes <= 0:
             fail("generated 0 shapes")

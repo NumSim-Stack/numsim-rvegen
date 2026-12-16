@@ -202,11 +202,26 @@ void test_rows() {
   o.seeds = {7, 8, 9};
   o.sizes = {2.0, 1.0};
   o.grid = 128;
-  std::size_t calls = 0;
-  o.on_row = [&](rvegen::ensemble_row const&) { ++calls; };
+  numsim::log::logger log;
+  std::vector<rvegen::ensemble_row> events;
+  std::size_t stages = 0;
+  log.add_sink([&](numsim::log::record const& r) {
+    if (r.kind == rvegen::log_events::ensemble_row::kind) {
+      events.push_back(r.fields.get<rvegen::ensemble_row>());
+      check(r.fields["index"] == events.size() && r.fields["total"] == 6, "index and total");
+    }
+    if (r.kind == "stage" && r.fields["name"] == "realisation") ++stages;
+  });
+  o.pipeline.log = log;
   const auto rows = rvegen::run_ensemble(base, o);
-  check(rows.size() == 6 && calls == 6, "sizes times seeds rows, one callback each");
-  if (rows.size() != 6) return;
+  o.pipeline.log = rvegen::silent_logger();
+  check(rows.size() == 6 && events.size() == 6 && stages == 12,
+        "sizes times seeds rows, one row record and one stage each");
+  if (rows.size() != 6 || events.size() != 6) return;
+  std::ostringstream direct, logged;
+  rvegen::write_ensemble_csv(direct, rows);
+  rvegen::write_ensemble_csv(logged, events);
+  check(direct.str() == logged.str(), "the row records hold the rows");
   const std::uint64_t seeds[] = {7, 8, 9, 7, 8, 9};
   for (std::size_t i = 0; i < 6; ++i) {
     auto const& r = rows[i];
@@ -266,9 +281,11 @@ void test_rows() {
   auto shared = base;
   shared["shapes"][0]["radius_dist"] = "any";
   std::size_t ran = 0;
+  numsim::log::logger q_log;
+  q_log.add_sink([&](numsim::log::record const& r) { ran += r.kind == "stage"; });
   rvegen::ensemble_options q;
   q.sizes = {1.0, 2.0};
-  q.on_row = [&](rvegen::ensemble_row const&) { ++ran; };
+  q.pipeline.log = q_log;
   check(throws_with([&] { (void)rvegen::run_ensemble(shared, q); }, "both a position") &&
             ran == 0,
         "scaling errors come before the first run");

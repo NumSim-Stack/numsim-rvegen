@@ -17,7 +17,7 @@
 //     only generators that sample (Voronoi) use it;
 //   * `opts.cancel` is polled once before the build and then once per
 //     yarn / cell inside it (generation_cancelled unwinds, no shapes);
-//     `opts.on_progress` is invoked once after it with
+//     report_progress() runs once after it with
 //     shapes_placed == shapes_target.
 //
 // Derived classes implement `build(domain_box)` only.
@@ -75,7 +75,7 @@ public:
     info.shapes_placed = shapes.size();
     info.shapes_target = shapes.size();
     info.volume_fraction = current_volume_fraction<T>(shapes, domain_box);
-    opts.on_progress(info);
+    report_progress(opts, info);
     return shapes;
   }
 

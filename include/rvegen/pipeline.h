@@ -678,30 +678,22 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
   }
   if (check_only) return out;
 
-  // The placement progress goes to the log; its sinks decide how often it
-  // is shown (the CLI throttles the JSON Lines file, the text follows it).
+  // The generator reports its progress to the log every 25 shapes; sinks
+  // decide how often it is shown (the CLI's --log file throttles by time).
   auto& lg = opts.log.get();
   progress_options progress;
   progress.cancel = opts.cancel;
+  progress.log = lg;
   progress.emit_every = 25;
-  progress.on_progress = [&lg, fraction_target =
-                                   termination->has_target() &&
-                                           termination->kind() == "volume_fraction"
-                                       ? static_cast<double>(termination->target_value())
-                                       : 0.0](progress_info p) {
-    lg.emit(log_events::placement{p.shapes_placed, p.shapes_target, p.volume_fraction});
-    double const done =
-        p.shapes_target > 0 ? static_cast<double>(p.shapes_placed) / static_cast<double>(p.shapes_target)
-        : fraction_target > 0 ? p.volume_fraction / fraction_target
-                              : -1.0;
-    if (done >= 0.0) lg.emit(numsim::log::core::progress{std::min(done, 1.0), ""});
-  };
   {
     numsim::log::core::scoped_stage placement{lg, "placement"};
     out.shapes = generator->compute(inputs, *termination, out.domain_box, progress);
     if (opts.cancel()) throw pipeline_cancelled{};
-    auto const [count, fraction] = placed_summary(out);   // the final state
-    progress.on_progress({count, deterministic ? 0 : termination->target_count(), fraction});
+    if (!deterministic) {   // the final state; a deterministic one reported it
+      auto const [count, fraction] = placed_summary(out);
+      report_progress(progress, {count, termination->target_count(), fraction,
+                                 termination->target_volume_fraction()});
+    }
   }
   say(opts, "generated " + std::to_string(out.shapes.size()) + " shape" +
                 (out.shapes.size() == 1 ? "" : "s"));
@@ -742,6 +734,11 @@ generate_impl(nlohmann::json const& given_config, pipeline_options const& opts,
     say(opts, "phase_assignment tagged " + std::to_string(assigned) + " shape" +
                   (assigned == 1 ? "" : "s"));
   }
+  auto const [count, fraction] = placed_summary(out);
+  lg.emit(numsim::log::core::result{{{"volume_fraction", fraction},
+                                     {"shape_count", count},
+                                     {"seed", out.seed},
+                                     {"report", report_to_json(out.report)}}});
   return out;
 }
 
@@ -824,9 +821,6 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
 run_pipeline(nlohmann::json const& config, pipeline_options const& opts = {}) {
   auto result = generate(config, opts);
   if (opts.run_postprocess) run_post_processes(config, result, opts);
-  auto const [count, fraction] = detail::placed_summary(result);
-  opts.log.get().emit(numsim::log::core::result{
-      {{"volume_fraction", fraction}, {"shape_count", count}, {"seed", result.seed}}});
   return result;
 }
 

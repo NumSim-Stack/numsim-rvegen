@@ -56,13 +56,6 @@ class context;   // context.h
 void register_all_types();
 #endif
 
-// A logger without sinks: the default of pipeline_options::log. Do not add
-// sinks to it; pass a logger of your own instead.
-[[nodiscard]] inline numsim::log::logger& silent_logger() {
-  static numsim::log::logger log;
-  return log;
-}
-
 // Thrown by generate() when `cancel` reports true after the generator
 // returned: the (partial) result is dropped and no writer runs.
 struct pipeline_cancelled : std::runtime_error {
@@ -82,7 +75,7 @@ struct pipeline_options {
   // debug for the details of a verbose run: defaults used per block,
   // resolved paths, the seed), `diagnostic` warnings, `stage` begin/end of
   // "placement" and each "postprocess", `progress` and `rvegen.placement`
-  // during the placement, and `result` at the end of run_pipeline. Not
+  // during the placement, and `result` at the end of generate(). Not
   // owned; it must outlive the calls. rvegen::text_line (run_log.h) gives
   // the line the CLI prints for a record.
   std::reference_wrapper<numsim::log::logger> log{silent_logger()};

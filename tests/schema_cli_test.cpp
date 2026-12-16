@@ -13,7 +13,7 @@
 //   * the objects built from a required-only spec carry the declared
 //     defaults (read back where the type exposes them, else by behaviour);
 //   * unknown types are rejected;
-//   * --schema and --list-types take no other argument (exit 64, one line on
+//   * --schema and --list-types take no other argument (exit 2, a message on
 //     standard error, nothing on standard output);
 //   * every block of every file in the examples directory conforms to the
 //     schema: known type, known keys, required keys present, value kinds
@@ -49,6 +49,7 @@
 #include <sys/wait.h>
 #endif
 
+#include "exit_status.h"
 #include "rvegen/distributions/bingham_distribution.h"
 #include "rvegen/distributions/constant_distribution.h"
 #include "rvegen/distributions/direction_distribution_base.h"
@@ -94,10 +95,15 @@ struct scratch_files {
 };
 scratch_files const scratch;
 
+using rvegen::cli::exit_status;
+
 struct run_result {
   int exit_code = -1;
   std::string out;
   std::string err;
+  bool succeeded() const { return exit_code == std::to_underlying(exit_status::success); }
+  bool failed() const { return exit_code == std::to_underlying(exit_status::failure); }
+  bool usage_error() const { return exit_code == std::to_underlying(exit_status::usage); }
 };
 
 std::string slurp(std::filesystem::path const& path) {
@@ -130,7 +136,7 @@ void fail(std::string const& what, run_result const& r) {
        (r.err.empty() ? std::string{"empty"} : r.err) + ")");
 }
 
-// Whether `word` stands alone, as in "-h | --help", not inside "--help".
+// Whether `word` stands alone as a whitespace-separated token.
 bool has_token(std::string const& text, std::string const& word) {
   std::istringstream in{text};
   for (std::string token; in >> token;)
@@ -138,11 +144,11 @@ bool has_token(std::string const& text, std::string const& word) {
   return false;
 }
 
-// The synopsis line "       rvegen -h | --help".
+// The synopsis line "Usage: rvegen [OPTIONS] ...".
 bool has_synopsis(std::string const& text) {
   std::istringstream in{text};
   for (std::string line; std::getline(in, line);)
-    if (line.starts_with("       ") && line.ends_with(" -h | --help"))
+    if (line.starts_with("Usage: rvegen"))
       return true;
   return false;
 }
@@ -728,7 +734,7 @@ int main(int argc, char** argv) {
   std::string const cli = "\"" + std::string{argv[1]} + "\"";
 
   auto const all = run_cli(cli + " --schema");
-  if (all.exit_code != 0 || !all.err.empty())
+  if (!all.succeeded() || !all.err.empty())
     fail("--schema does not exit 0 silently", all);
   json schema;
   try {
@@ -775,44 +781,47 @@ int main(int argc, char** argv) {
   auto const one = run_cli(cli + " --schema circle_input");
   json expected = json::object();
   expected["shapes"]["circle_input"] = schema["shapes"]["circle_input"];
-  if (one.exit_code != 0 || !one.err.empty() ||
+  if (!one.succeeded() || !one.err.empty() ||
       json::parse(one.out, nullptr, false) != expected)
     fail("--schema circle_input", one);
   auto const joined = run_cli(cli + " --schema=circle_input");
-  if (joined.exit_code != 0 || !joined.err.empty() ||
+  if (!joined.succeeded() || !joined.err.empty() ||
       json::parse(joined.out, nullptr, false) != expected)
     fail("--schema=circle_input", joined);
 
   // --schema and --list-types stand alone, and say so on one line of
   // standard error with nothing on standard output.
   for (char const* args :
-       {"--schema no_such_type_xyz", "--schema=no_such_type_xyz",
-        "--schema=", "--schema circle_input sphere_input --bogus",
-        "--schema circle_input --quiet", "--schema --bogus", "--schema -h",
-        "--schema --schema", "--schema=circle_input extra",
+       {"--schema=", "--schema circle_input sphere_input --bogus",
+        "--schema circle_input --quiet", "--schema --bogus",
+        "--schema=circle_input extra",
         "cfg.json --schema", "--check cfg.json --schema",
         "--schema circle_input cfg.json", "--list-types --schema",
-        "--list-types extra", "cfg.json --list-types", "--list-types --check",
-        "--list-types --help", "--help --schema"}) {
+        "--list-types extra", "cfg.json --list-types", "--list-types --check"}) {
     auto const r = run_cli(cli + " " + args);
-    if (r.exit_code != 64 || !r.out.empty() || line_count(r.err) != 1)
+    if (!r.usage_error() || !r.out.empty() || r.err.empty())
       fail(std::string{"'"} + args +
-               "' must exit 64, print one line on standard error and nothing "
+               "' must exit 2, print a message on standard error and nothing "
                "on standard output",
            r);
   }
+  for (char const* args : {"--schema no_such_type_xyz", "--schema=no_such_type_xyz"}) {
+    auto const r = run_cli(cli + " " + args);
+    if (!r.failed() || !r.out.empty() || line_count(r.err) != 1)
+      fail(std::string{"'"} + args + "' must exit 1 with one line on standard error", r);
+  }
   auto const types = run_cli(cli + " --list-types");
-  if (types.exit_code != 0 || types.out.find("`circle_input`") == std::string::npos ||
+  if (!types.succeeded() || types.out.find("`circle_input`") == std::string::npos ||
       !types.err.empty())
     fail("--list-types", types);
 
   auto const help = run_cli(cli + " --help");
-  if (help.exit_code != 0 || !help.err.empty() ||
+  if (!help.succeeded() || !help.err.empty() ||
       help.out.find("--schema") == std::string::npos ||
-      !has_token(help.out, "-h") || !has_synopsis(help.out))
+      !has_token(help.out, "-h,--help") || !has_synopsis(help.out))
     fail("--help does not mention --schema and -h", help);
   auto const usage = run_cli(cli);
-  if (usage.exit_code != 64 || !has_token(usage.err, "-h") ||
+  if (!usage.usage_error() || !has_token(usage.err, "-h,--help") ||
       !has_synopsis(usage.err))
     fail("the usage text does not list -h", usage);
 

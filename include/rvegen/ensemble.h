@@ -66,6 +66,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -102,12 +103,53 @@ struct ensemble_options {
   std::size_t grid{0};
   // Mean nearest-neighbour gap: an all-pairs search, the slowest column.
   bool gaps{true};
-  // Called before every realisation with its size and seed.
-  std::function<void(double, std::uint64_t)> on_run = [](double, std::uint64_t) {};
-  // Called after every realisation (progress, incremental output).
-  std::function<void(ensemble_row const&)> on_row = [](ensemble_row const&) {};
+  // Its `log` also gets, per realisation, a "realisation" stage (size,
+  // seed, index, total) and an rvegen.ensemble_row record after it.
   pipeline_options pipeline{};
 };
+
+inline void to_json(nlohmann::json& j, ensemble_row const& r) {
+  j = {{"seed", r.seed}, {"size", r.size}, {"box", r.box}, {"n_inclusions", r.n_inclusions},
+       {"volume_fraction", r.volume_fraction}, {"voxel_fraction", r.voxel_fraction},
+       {"reached", r.reached}, {"diameter_mean", r.diameter_mean},
+       {"diameter_std", r.diameter_std}};
+  if (r.orientation) j["orientation"] = *r.orientation;
+  if (r.gap_mean) j["gap_mean"] = *r.gap_mean;
+  if (r.correlation_length) j["s2_correlation_length"] = *r.correlation_length;
+  if (r.integral_range) j["s2_integral_range"] = *r.integral_range;
+}
+
+inline void from_json(nlohmann::json const& j, ensemble_row& r) {
+  auto opt = [&j](char const* key) {
+    return j.contains(key) ? std::optional{j.at(key).get<double>()} : std::nullopt;
+  };
+  r = ensemble_row{j.at("seed").get<std::uint64_t>(), j.at("size").get<double>(),
+                   j.at("box").get<std::array<double, 3>>(),
+                   j.at("n_inclusions").get<std::size_t>(), j.at("volume_fraction").get<double>(),
+                   j.at("voxel_fraction").get<double>(), j.at("reached").get<bool>(),
+                   j.at("diameter_mean").get<double>(), j.at("diameter_std").get<double>(),
+                   j.contains("orientation")
+                       ? std::optional{j.at("orientation").get<std::array<double, 3>>()}
+                       : std::nullopt,
+                   opt("gap_mean"), opt("s2_correlation_length"), opt("s2_integral_range")};
+}
+
+namespace log_events {
+
+// One realisation of an ensemble, the `index`-th of `total`, as a table row.
+struct ensemble_row {
+  static constexpr std::string_view kind = "rvegen.ensemble_row";
+  std::size_t index, total;
+  rvegen::ensemble_row row;
+  nlohmann::json fields() const {
+    nlohmann::json j = row;
+    j["index"] = index;
+    j["total"] = total;
+    return j;
+  }
+};
+
+} // namespace log_events
 
 namespace ensemble_detail {
 
@@ -435,17 +477,32 @@ run_ensemble(nlohmann::json const& config, ensemble_options const& options) {
   const double smallest = *std::min_element(options.sizes.begin(), options.sizes.end());
   const double max_r = 0.5 * shortest * smallest;
 
+  auto& lg = options.pipeline.log.get();
+  std::size_t const total = options.sizes.size() * options.seeds.size();
+  std::size_t missed = 0;
   std::vector<ensemble_row> rows;
-  rows.reserve(options.sizes.size() * options.seeds.size());
+  rows.reserve(total);
   for (std::size_t i = 0; i < options.sizes.size(); ++i) {
     for (auto seed : options.seeds) {
       if (options.pipeline.cancel()) throw pipeline_cancelled{};
-      options.on_run(options.sizes[i], seed);
-      rows.push_back(measure_realisation(scaled[i], seed, options.sizes[i], grid, max_r,
-                                         options.gaps, options.pipeline));
-      options.on_row(rows.back());
+      {
+        numsim::log::core::scoped_stage stage{
+            lg, "realisation",
+            {{"size", options.sizes[i]}, {"seed", seed}, {"index", rows.size() + 1},
+             {"total", total}}};
+        rows.push_back(measure_realisation(scaled[i], seed, options.sizes[i], grid, max_r,
+                                           options.gaps, options.pipeline));
+      }
+      lg.emit(log_events::ensemble_row{rows.size(), total, rows.back()});
+      if (!rows.back().reached) ++missed;
     }
   }
+  if (missed > 0)
+    lg.emit(numsim::log::core::diagnostic{
+        numsim::log::level::warning, "rve.ensemble_target_short",
+        std::to_string(missed) + " of " + std::to_string(total) +
+            " runs did not reach their target (column \"reached\")",
+        ""});
   return rows;
 }
 

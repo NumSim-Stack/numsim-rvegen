@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -14,33 +15,43 @@
 #include "../intersection/aabb_overlap.h"
 #include "../shapes/periodic_wraps.h"
 #include "../shapes/shape_base.h"
+#include "../run_log.h"
 #include "../termination/termination_base.h"
 #include "generation_report.h"
 
 namespace rvegen {
 
-// Snapshot of generator progress, passed to the user's callback every
-// `emit_every` accepted shapes. Fields not exposed by the termination
+// Snapshot of generator progress. Fields not exposed by the termination
 // predicate (e.g. shapes_target) are zero-valued.
 struct progress_info {
   std::size_t shapes_placed{0};
   std::size_t shapes_target{0};   // 0 if termination doesn't expose a target
   double      volume_fraction{0}; // 0 if not tracked
+  double      target_fraction{0}; // 0 unless the termination is a volume fraction
 };
 
-// Optional callbacks for long-running compute() calls. Default-constructed
-// behaviour is no-op + never-cancel — i.e. identical to the pre-hooks API,
-// so the CLI and existing tests build unchanged.
+// The run context of compute(). Default-constructed: silent, never cancelled.
 //
 // `cancel`      — polled once per placement; returning true causes compute()
 //                 to return the partial-shape vector immediately.
-// `on_progress` — called every `emit_every` accepted shapes with a snapshot.
-// `emit_every`  — minimum number of placements between successive callbacks.
+// `log`         — gets the progress events (report_progress).
+// `emit_every`  — minimum number of placements between successive reports.
 struct progress_options {
-  std::function<bool()>              cancel       = []{ return false; };
-  std::function<void(progress_info)> on_progress  = [](progress_info){};
-  std::size_t                        emit_every   = 100;
+  std::function<bool()>                      cancel     = []{ return false; };
+  std::reference_wrapper<numsim::log::logger> log{silent_logger()};
+  std::size_t                                emit_every = 100;
 };
+
+// Emits rvegen.placement and, when the share done is known, core `progress`.
+inline void report_progress(progress_options const& opts, progress_info const& p) {
+  auto& lg = opts.log.get();
+  lg.emit(log_events::placement{p.shapes_placed, p.shapes_target, p.volume_fraction});
+  double const done =
+      p.shapes_target > 0     ? static_cast<double>(p.shapes_placed) / static_cast<double>(p.shapes_target)
+      : p.target_fraction > 0 ? p.volume_fraction / p.target_fraction
+                              : -1.0;
+  if (done >= 0.0) lg.emit(numsim::log::core::progress{std::min(done, 1.0), ""});
+}
 
 // Polymorphic placement strategy. Concrete implementations:
 //   * only_inside_generator                  — shapes fully inside box

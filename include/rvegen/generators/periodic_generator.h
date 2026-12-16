@@ -175,9 +175,8 @@ public:
       }
 
       if (accepted.size() - last_emit >= opts.emit_every) {
-        opts.on_progress({accepted.size(),
-                          termination.target_count(),
-                          filled(accepted)});
+        report_progress(opts, {accepted.size(), termination.target_count(),
+                              filled(accepted), termination.target_volume_fraction()});
         last_emit = accepted.size();
       }
       done = termination.is_met(accepted, false, tally);

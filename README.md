@@ -95,9 +95,11 @@ a header (`rvegen`, its version, vocabularies `core` and `rvegen` 1.0), then
 final ones), the lines of the run as `message` records, warnings as
 `diagnostic` (code `rve.volume_fraction_short` or `rve.count_short` when the
 placement ends below the target), `result` (volume fraction, shape count,
-seed) and `stop` on failure. The schema of the `rvegen` vocabulary is
-`schema/rvegen-1.0.schema.json`. The text on stderr is the same run log
-as readable lines.
+seed, the generation report) and `stop` on failure. `rvegen ensemble --log`
+adds a `realisation` stage (size, seed) and an `rvegen.ensemble_row` record
+(the table row) per run. The schema of the `rvegen` vocabulary is
+`schema/rvegen-1.0.schema.json`. The terminal shows the same records as
+text.
 
 **Files and output.** A relative input path in a config (`mesh_path`) is
 resolved against the directory of the config file, so a config and its data
@@ -111,8 +113,8 @@ working directory, or against `--output-dir DIR` (an existing directory).
 ./build/rvegen --verbose examples/voronoi_3d.json            # + defaults used per block, resolved paths, seed
 ```
 
-The lines of a run go to stderr. `--quiet` silences all but warnings and
-errors; `--progress` adds the placement progress.
+`--quiet` silences the progress lines on stdout; warnings and errors still go
+to stderr.
 
 The compiler must provide C++23 `<print>` (GCC 14+, or Clang 17+ with a recent
 libc++/libstdc++). With a system default of GCC 13 the configure step stops at
@@ -279,7 +281,7 @@ The Python submodules are named differently from the config sections:
 
 `rvegen --schema` takes nothing besides an optional type name (`--schema TYPE`
 or `--schema=TYPE`), and `rvegen --list-types` takes no argument at all: any
-other argument is a usage error (exit status 64) with nothing on standard
+other argument is a usage error (exit status 2) with nothing on standard
 output.
 
 `--verbose` names, per block, every parameter that took a declared default.

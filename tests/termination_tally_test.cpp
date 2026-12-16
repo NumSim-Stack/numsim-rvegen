@@ -185,11 +185,15 @@ void test_generators_use_the_tally() {
     opts.emit_every = 1;
     std::size_t reports = 0;
     double last = 0.0;
-    opts.on_progress = [&](rvegen::progress_info i) {
+    numsim::log::logger log;
+    log.add_sink([&](numsim::log::record const& r) {
+      if (r.kind != rvegen::log_events::placement::kind) return;
       ++reports;
-      REQUIRE(i.volume_fraction >= last);
-      last = i.volume_fraction;
-    };
+      double const phi = r.fields["volume_fraction"];
+      REQUIRE(phi >= last);
+      last = phi;
+    });
+    opts.log = log;
     const auto shapes = gen.compute(in, spy, box, opts);
     REQUIRE(shapes.size() > 200);
     REQUIRE(spy.full_passes == 0);

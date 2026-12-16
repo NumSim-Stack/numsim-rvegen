@@ -2,11 +2,13 @@
 // the stage, placement, progress and result records with their required keys;
 // a jammed placement writes rve.volume_fraction_short, a missed count
 // rve.count_short; a strict miss ends with `stop` (error, no warning before
-// it) and exit 1; the text on stderr is the run's lines; a large
-// placement writes a bounded number of records; no --log, no log file.
+// it) and exit 1; the run's lines go to stdout; a large placement writes a
+// bounded number of records; an ensemble logs a stage and a row per run;
+// no --log, no log file.
 //
 // Usage: rvegen_run_log_test <rvegen executable>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -139,7 +141,7 @@ void check_records(std::vector<json> const &log) {
     else if (e == "rvegen.placement") REQUIRE(has(r, {"placed", "volume_fraction"}));
     else if (e == "progress") REQUIRE(r.contains("fraction") && r["fraction"] >= 0 && r["fraction"] <= 1);
     else if (e == "diagnostic") REQUIRE(has(r, {"severity", "code", "message"}));
-    else if (e == "result") REQUIRE(has(r, {"values"}) && has(r["values"], {"volume_fraction", "shape_count", "seed"}));
+    else if (e == "result") REQUIRE(has(r, {"values"}) && has(r["values"], {"volume_fraction", "shape_count", "seed", "report"}));
     else if (e == "stop") REQUIRE(has(r, {"reason"}));
     else if (e == "message") REQUIRE(has(r, {"text"}) && (r["level"] == "info" || r["level"] == "debug"));
     else REQUIRE(false);
@@ -157,6 +159,11 @@ std::size_t count(std::vector<json> const &log, std::string const &event) {
   return n;
 }
 
+json find(std::vector<json> const &log, std::string const &event) {
+  for (auto const &r : log)
+    if (r.value("event", "") == event) return r;
+  return json::object();
+}
 
 } // namespace
 
@@ -179,13 +186,17 @@ int main(int argc, char **argv) {
     REQUIRE(count(small.log, "rvegen.placement") >= 1);
     REQUIRE(count(small.log, "progress") >= 1);
     for (auto const &r : small.log) REQUIRE(!placement_diagnostic(r));
-    REQUIRE(count(small.log, "result") == 1 && small.log.back()["event"] == "result");
-    REQUIRE(small.log.back()["values"]["shape_count"] == 10 && small.log.back()["values"]["seed"] == 7);
+    // The result ends the generation, before the writers.
+    REQUIRE(find(small.log, "stage")["name"] == "placement");
+    REQUIRE(count(small.log, "result") == 1);
+    auto const res = find(small.log, "result");
+    REQUIRE(res["values"]["shape_count"] == 10 && res["values"]["seed"] == 7);
+    REQUIRE(res["values"]["report"]["termination"] == "number_of_inclusions");
     REQUIRE(fs::exists(dir.path / "a.vox"));
-    // The run's lines are the stderr text sink's; stdout stays empty.
-    REQUIRE(small.out.empty());
-    REQUIRE(small.err.find("rvegen: generated 10 shapes\n") != std::string::npos);
-    REQUIRE(small.err.find("rvegen: post-process 'svg' done\n") != std::string::npos);
+    // The terminal sink prints the run's lines on stdout, as before the log.
+    REQUIRE(small.err.find("rvegen: generated") == std::string::npos);
+    REQUIRE(small.out.find("rvegen: generated 10 shapes\n") != std::string::npos);
+    REQUIRE(small.out.find("rvegen: post-process 'svg' done\n") != std::string::npos);
   }
 
   {
@@ -250,11 +261,34 @@ int main(int argc, char **argv) {
     auto const large = run(exe, dir.path, config({{"type", "number_of_inclusions"}, {"target", 3000}}, 1000000, false, false, 0.003, 0.005), true);
     REQUIRE(large.code == 0);
     check_records(large.log);
-    REQUIRE(large.log.back()["values"]["shape_count"] == 3000);
+    REQUIRE(find(large.log, "result")["values"]["shape_count"] == 3000);
     auto const allowed = static_cast<std::size_t>(large.seconds / 0.5) + 3;
     REQUIRE(count(large.log, "rvegen.placement") <= allowed);
     REQUIRE(count(large.log, "progress") <= allowed);
     REQUIRE(count(large.log, "rvegen.placement") >= 1);
+  }
+
+  {
+    // An ensemble logs a realisation stage and a row per run; the table is the same.
+    temp_dir dir{"ensemble"};
+    std::ofstream{dir.path / "cfg.json"} << config({{"type", "number_of_inclusions"}, {"target", 5}}, 1000, false).dump();
+    auto const cmd = "\"" + exe + "\" ensemble \"" + (dir.path / "cfg.json").string() +
+                     "\" --seeds 2 --sizes 1,2 --grid 16 --no-gaps --log \"" + (dir.path / "run.jsonl").string() +
+                     "\" --output \"" + (dir.path / "t.csv").string() + "\" > \"" + (dir.path / "out.txt").string() + "\"";
+    REQUIRE(exit_code(std::system(cmd.c_str())) == 0);
+    auto const log = read_log(dir.path / "run.jsonl");
+    REQUIRE(count(log, "rvegen.ensemble_row") == 4);
+    std::size_t begins = 0;
+    for (auto const &r : log)
+      if (r.value("event", "") == "stage" && r["name"] == "realisation" && r["phase"] == "begin") {
+        ++begins;
+        REQUIRE(has(r, {"size", "seed", "index", "total"}));
+      }
+    REQUIRE(begins == 4);
+    auto const out = read_text(dir.path / "out.txt");
+    REQUIRE(out.find("rvegen: ensemble 4 / 4: size 2, seed 2, 20 inclusions") != std::string::npos);
+    std::string const table = read_text(dir.path / "t.csv");
+    REQUIRE(std::count(table.begin(), table.end(), '\n') == 5);
   }
 
   {

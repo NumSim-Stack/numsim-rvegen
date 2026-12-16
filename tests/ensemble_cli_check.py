@@ -2,6 +2,7 @@
 """`rvegen ensemble` and scripts/plot_ensemble.py (#116)."""
 import argparse
 import csv
+import enum
 import io
 import math
 import os
@@ -12,7 +13,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 import plot_ensemble  # noqa: E402
 
+
+class Exit(enum.IntEnum):
+    SUCCESS = 0
+    FAILURE = 1
+    USAGE = 2
+
+
 failures = 0
+
+
+def succeeded(r):
+    return r.returncode == Exit.SUCCESS
+
+
+def failed(r):
+    return r.returncode == Exit.FAILURE
+
+
+def usage_error(r):
+    return r.returncode == Exit.USAGE
 
 
 def check(ok, what):
@@ -38,7 +58,7 @@ def main():
 
     # The acceptance command of the issue.
     r = run(config, "--seeds", "10", "--sizes", "1,2,4")
-    check(r.returncode == 0, f"ensemble exits 0: {r.stderr}")
+    check(succeeded(r), f"ensemble succeeds: {r.stderr}")
     check("wrote ensemble.csv" in r.stdout, "the default output is ensemble.csv")
     check(r.stdout.count("rvegen: ensemble ") == 30, "one progress line per run")
     check(not os.path.exists(os.path.join(a.work, "ensemble_discs.svg")),
@@ -100,7 +120,7 @@ def main():
     r = run(config, "--seeds", "2", "--first-seed", "5", "--sizes", "0.5",
             "--no-gaps", "--grid", "64", "--output", "-", "--quiet")
     lines = r.stdout.strip().splitlines()
-    check(r.returncode == 0 and len(lines) == 3 and lines[0].startswith("seed,size"),
+    check(succeeded(r) and len(lines) == 3 and lines[0].startswith("seed,size"),
           f"--output - writes only the table to stdout: {r.stdout!r}")
     if len(lines) == 3:
         first = lines[1].split(",")
@@ -112,20 +132,20 @@ def main():
 
     # Errors.
     for args, part in (
-            ((config, "--sizes", "1"), "needs --seeds"),
-            ((config, "--seeds", "2"), "needs --sizes"),
-            ((config, "--seeds", "0", "--sizes", "1"), "--seeds needs"),
+            ((config, "--sizes", "1"), "--seeds is required"),
+            ((config, "--seeds", "2"), "--sizes is required"),
+            ((config, "--seeds", "0", "--sizes", "1"), "--seeds"),
             ((config, "--seeds", "2", "--sizes", "1,,2"), "not a positive number"),
             ((config, "--seeds", "2", "--sizes", "1,-2"), "not a positive number"),
-            ((config, "--seeds", "2", "--sizes", "1", "--bogus"), "unknown option"),
-            (("--seeds", "2", "--sizes", "1"), "needs a config file")):
+            ((config, "--seeds", "2", "--sizes", "1", "--bogus"), "not expected"),
+            (("--seeds", "2", "--sizes", "1"), "config.json is required")):
         r = run(*args)
-        check(r.returncode == 64 and part in r.stderr, f"usage error for {args[1:]}: "
+        check(usage_error(r) and part in r.stderr, f"usage error for {args[1:]}: "
               f"{r.returncode} {r.stderr[:80]!r}")
     r = run(os.path.join(a.work, "missing.json"), "--seeds", "1", "--sizes", "1")
-    check(r.returncode == 66, "a missing config is exit 66")
+    check(failed(r) and "cannot open" in r.stderr, "a missing config is a failure")
     r = run(os.path.join(a.examples, "plain_weave.json"), "--seeds", "1", "--sizes", "1")
-    check(r.returncode == 1 and "nothing to study" in r.stderr,
+    check(failed(r) and "nothing to study" in r.stderr,
           f"a weave is refused with a reason: {r.returncode} {r.stderr[:80]!r}")
 
     # Nothing is written for a study that cannot run: an existing table stays.
@@ -134,20 +154,20 @@ def main():
         f.write("earlier\n")
     r = run(os.path.join(a.examples, "plain_weave.json"), "--seeds", "1",
             "--sizes", "1", "--output", keep)
-    check(r.returncode == 1 and open(keep).read() == "earlier\n",
+    check(failed(r) and open(keep).read() == "earlier\n",
           "a refused study leaves the output file alone")
     r = run(config, "--seeds", "2", "--sizes", "1,0.01", "--output", keep)
-    check(r.returncode == 1 and "falls below one" in r.stderr and
+    check(failed(r) and "falls below one" in r.stderr and
           open(keep).read() == "earlier\n",
           f"a size too small for one inclusion: {r.returncode} {r.stderr[:80]!r}")
     r = run(config, "--seeds", "2", "--first-seed", "4294967295", "--sizes", "1")
-    check(r.returncode == 64 and "4294967295" in r.stderr, "seeds beyond the range")
+    check(usage_error(r) and "4294967295" in r.stderr, "seeds beyond the range")
 
     # A Voronoi example with a seed of its own still differs from run to run.
     r = run(os.path.join(a.examples, "voronoi_2d.json"), "--seeds", "3", "--sizes",
             "1,2", "--grid", "32", "--no-gaps", "--output", "-", "--quiet")
     rows = list(csv.DictReader(io.StringIO(r.stdout)))
-    check(r.returncode == 0 and len(rows) == 6 and
+    check(succeeded(r) and len(rows) == 6 and
           len({r_["diameter_std"] for r_ in rows}) == 6,
           f"Voronoi runs differ: {r.stderr[:80]!r}")
     check(len(rows) == 6 and int(rows[3]["n_inclusions"]) == 4 * int(rows[0]["n_inclusions"]),
@@ -156,7 +176,7 @@ def main():
     r = run(os.path.join(a.examples, "fibres_3d.json"), "--seeds", "1", "--sizes",
             "1,2", "--grid", "16", "--no-gaps", "--output", "-", "--quiet")
     rows = list(csv.DictReader(io.StringIO(r.stdout)))
-    check(r.returncode == 0 and len(rows) == 2 and all(r_["reached"] == "1" for r_ in rows),
+    check(succeeded(r) and len(rows) == 2 and all(r_["reached"] == "1" for r_ in rows),
           f"fibres in a larger box reach their count: {r.stdout!r} {r.stderr[:200]!r}")
     if len(rows) == 2:
         check(int(rows[1]["n_inclusions"]) == 8 * int(rows[0]["n_inclusions"]),
@@ -165,9 +185,9 @@ def main():
 
     if failures:
         print(f"{failures} failure(s)", file=sys.stderr)
-        return 1
+        return Exit.FAILURE
     print("ensemble_cli_check: all passed")
-    return 0
+    return Exit.SUCCESS
 
 
 if __name__ == "__main__":

@@ -192,9 +192,13 @@ void test_generator_reports() {
     {
       auto in = inputs();
       std::size_t placed = 0;
+      numsim::log::logger log;
+      log.add_sink([&](numsim::log::record const& r) {
+        if (r.kind == rvegen::log_events::placement::kind) placed = r.fields["placed"];
+      });
       rvegen::progress_options opts;
       opts.emit_every = 1;
-      opts.on_progress = [&](rvegen::progress_info i) { placed = i.shapes_placed; };
+      opts.log = log;
       opts.cancel = [&] { return placed >= 5; };
       const auto shapes = gen.compute(in, twenty, box, opts);
       REQUIRE(gen.last_report().has_value());

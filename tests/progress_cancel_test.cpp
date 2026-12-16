@@ -1,6 +1,6 @@
-// Smoke test for the progress/cancel hooks on rve_generator_base::compute().
+// Smoke test for progress reporting and cancel on rve_generator_base::compute().
 //
-// 1. Callbacks fire at least once for a long-running placement, and
+// 1. Progress records reach the logger for a long-running placement, and
 //    shapes_placed is monotonically non-decreasing.
 // 2. Setting cancel() to return true halts the generator early — the
 //    returned vector size is strictly less than the termination target.
@@ -31,6 +31,21 @@ int failures = 0;
     }                                                                          \
   } while (0)
 
+// The rvegen.placement records a generator sends to its logger.
+struct placements {
+  std::vector<rvegen::progress_info> seen;
+  std::vector<double> fractions;   // core `progress`
+  numsim::log::logger log;
+  placements() {
+    log.add_sink([this](numsim::log::record const& r) {
+      if (r.kind == "progress") fractions.push_back(r.fields["fraction"]);
+      if (r.kind != rvegen::log_events::placement::kind) return;
+      seen.push_back({r.fields["placed"], r.fields.value("target", std::size_t{0}),
+                      r.fields["volume_fraction"], 0.0});
+    });
+  }
+};
+
 // circle_input borrows distributions by reference; build the distributions
 // in the test scope (not in a helper function) so they outlive the inputs.
 
@@ -46,15 +61,18 @@ void test_progress_callback_fires_and_is_monotonic() {
   rvegen::number_of_inclusions<double> termination{500};
   rvegen::only_inside_generator<double> generator;
 
-  std::vector<std::size_t> recorded;
+  placements p;
   rvegen::progress_options opts;
   opts.emit_every = 50;
-  opts.on_progress = [&recorded](rvegen::progress_info info) {
-    recorded.push_back(info.shapes_placed);
-  };
+  opts.log = p.log;
 
   auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0}, opts);
   REQUIRE(shapes.size() == 500);
+  std::vector<std::size_t> recorded;
+  for (auto const& s : p.seen) recorded.push_back(s.shapes_placed);
+  // A count target gives the share done as well.
+  REQUIRE(p.fractions.size() == recorded.size());
+  REQUIRE(!p.fractions.empty() && p.fractions.back() == 1.0);
 
   // At least one callback should have fired (500 / 50 ≈ 10 expected).
   REQUIRE(!recorded.empty());
@@ -86,14 +104,16 @@ void test_cancel_halts_generator() {
   const std::size_t cancel_after_n_callbacks = 2;
   std::size_t callback_count = 0;
 
+  numsim::log::logger log;
+  log.add_sink([&](numsim::log::record const& r) {
+    if (r.kind == rvegen::log_events::placement::kind &&
+        ++callback_count >= cancel_after_n_callbacks)
+      cancel_flag.store(true);
+  });
   rvegen::progress_options opts;
   opts.emit_every = 25;
   opts.cancel = [&cancel_flag] { return cancel_flag.load(); };
-  opts.on_progress = [&](rvegen::progress_info) {
-    if (++callback_count >= cancel_after_n_callbacks) {
-      cancel_flag.store(true);
-    }
-  };
+  opts.log = log;
 
   auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0}, opts);
 
@@ -105,8 +125,7 @@ void test_cancel_halts_generator() {
 
 void test_progress_carries_termination_target_count() {
   // number_of_inclusions termination should surface its target count
-  // through progress_info::shapes_target every callback. Tessera reads
-  // this to render "X / N" in the progress bar.
+  // as the target of every placement record ("X / N" in a progress bar).
   std::mt19937 engine{11};
   rvegen::uniform_real_distribution<double> pos_x{0.05, 0.95, engine};
   rvegen::uniform_real_distribution<double> pos_y{0.05, 0.95, engine};
@@ -119,15 +138,14 @@ void test_progress_carries_termination_target_count() {
   rvegen::number_of_inclusions<double> termination{kTarget};
   rvegen::only_inside_generator<double> generator;
 
-  std::vector<rvegen::progress_info> snapshots;
+  placements p;
   rvegen::progress_options opts;
   opts.emit_every = 50;
-  opts.on_progress = [&snapshots](rvegen::progress_info info) {
-    snapshots.push_back(info);
-  };
+  opts.log = p.log;
 
   auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0}, opts);
   REQUIRE(shapes.size() == kTarget);
+  auto const& snapshots = p.seen;
   REQUIRE(!snapshots.empty());
 
   for (auto const& snap : snapshots) {
@@ -161,18 +179,18 @@ void test_progress_target_unknown_for_until_full() {
   rvegen::only_inside_generator<double> generator;
   generator.set_max_attempts(20'000);
 
-  std::vector<rvegen::progress_info> snapshots;
+  placements p;
   rvegen::progress_options opts;
   opts.emit_every = 5;
-  opts.on_progress = [&snapshots](rvegen::progress_info info) {
-    snapshots.push_back(info);
-  };
+  opts.log = p.log;
 
   auto shapes = generator.compute(inputs, termination, {1.0, 1.0, 0.0}, opts);
   REQUIRE(!shapes.empty());
+  auto const& snapshots = p.seen;
+  REQUIRE(!snapshots.empty() && p.fractions.empty());   // no share done to report
 
-  // until_full leaves both progress targets at zero — the consumer
-  // (Tessera's progress bar) should display count-only when it sees this.
+  // until_full leaves both progress targets at zero: a consumer shows the
+  // count only.
   REQUIRE(termination.target_count() == 0);
   REQUIRE(termination.target_volume_fraction() == 0.0);
   for (auto const& snap : snapshots) {
@@ -182,7 +200,7 @@ void test_progress_target_unknown_for_until_full() {
 
 void test_default_options_match_pre_hook_behaviour() {
   // Calling compute() with no opts argument compiles (default-constructed
-  // progress_options is no-op + never-cancel) and produces the same result
+  // progress_options is silent + never-cancel) and produces the same result
   // as the historical signature.
   std::mt19937 engine{42};
   rvegen::uniform_real_distribution<double> pos_x{0.05, 0.95, engine};

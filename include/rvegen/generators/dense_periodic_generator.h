@@ -271,7 +271,7 @@ public:
           }
         }
         if (sweep % 256 == 0) {
-          opts.on_progress({n - _info.removed, termination.target_count(), value_type{0}});
+          report_progress(opts, {n - _info.removed, termination.target_count(), 0.0, 0.0});
         }
       }
       return false;
@@ -421,7 +421,7 @@ public:
         out.push_back(std::move(w));
       }
     }
-    opts.on_progress({out.size(), termination.target_count(), value_type{0}});
+    report_progress(opts, {out.size(), termination.target_count(), 0.0, 0.0});
     this->record_report(termination, out, false, _info.iterations,
                         relaxed_in_time ? _max_iterations : 2 * _max_iterations,
                         all_drawn && relaxed_in_time ? stop_reason::reached

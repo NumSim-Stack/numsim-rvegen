@@ -4,6 +4,7 @@
 // The messages, stages, progress, diagnostics and result are numsim-core's `core` events.
 
 #include <cstddef>
+#include <cstdint>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -12,6 +13,13 @@
 #include <numsim-core/log/logger.h>
 
 namespace rvegen {
+
+// A logger without sinks: the default of pipeline_options::log and
+// progress_options::log. Do not add sinks to it; pass a logger of your own.
+[[nodiscard]] inline numsim::log::logger& silent_logger() {
+  static numsim::log::logger log;
+  return log;
+}
 
 namespace log_events {
 
@@ -48,6 +56,14 @@ struct placement {
     line << "[progress] placed=" << f.value("placed", std::size_t{0});
     if (f.contains("target")) line << " / " << f["target"].get<std::size_t>();
     if (double const phi = f.value("volume_fraction", 0.0); phi > 0.0) line << " | φ=" << phi;
+    return line.str();
+  }
+  if (r.kind == "rvegen.ensemble_row") {
+    std::ostringstream line;
+    line << "rvegen: ensemble " << f.value("index", std::size_t{0}) << " / "
+         << f.value("total", std::size_t{0}) << ": size " << f.value("size", 0.0) << ", seed "
+         << f.value("seed", std::uint64_t{0}) << ", " << f.value("n_inclusions", std::size_t{0})
+         << " inclusions, volume fraction " << f.value("volume_fraction", 0.0);
     return line.str();
   }
   return {};
