@@ -153,6 +153,7 @@ void check_records(std::vector<json> const &log) {
     else if (e == "diagnostic") REQUIRE(has(r, {"severity", "code", "message"}));
     else if (e == "result") REQUIRE(has(r, {"values"}) && has(r["values"], {"volume_fraction", "shape_count", "seed", "report"}));
     else if (e == "stop") REQUIRE(has(r, {"reason"}));
+    else if (e == "rvegen.file_written") REQUIRE(has(r, {"path", "type", "bytes"}));
     else if (e == "message") REQUIRE(has(r, {"text"}) && (r["level"] == "info" || r["level"] == "debug"));
     else REQUIRE(false);
   }
@@ -210,6 +211,10 @@ int main(int argc, char **argv) {
     REQUIRE(res["values"]["shape_count"] == 10 && res["values"]["seed"] == 7);
     REQUIRE(res["values"]["report"]["termination"] == "number_of_inclusions");
     REQUIRE(fs::exists(dir.path / "a.vox"));
+    // One record per file written, with its size.
+    REQUIRE(count(small.log, "rvegen.file_written") == 2);
+    auto const vox = find(small.log, "rvegen.file_written");
+    REQUIRE(vox["type"] == "voxel" && vox["bytes"] == fs::file_size(dir.path / "a.vox"));
     // The terminal sink prints the run's lines on stdout, as before the log.
     REQUIRE(small.err.find("rvegen: generated") == std::string::npos);
     REQUIRE(small.out.find("rvegen: generated 10 shapes\n") != std::string::npos);

@@ -37,6 +37,15 @@ struct placement {
   }
 };
 
+// A file a post-process wrote: its path, the post-process type and its size
+// in bytes (0 when it cannot be read back).
+struct file_written {
+  static constexpr std::string_view kind = "rvegen.file_written";
+  std::string path, type;
+  std::uintmax_t bytes;
+  nlohmann::json fields() const { return {{"path", path}, {"type", type}, {"bytes", bytes}}; }
+};
+
 } // namespace log_events
 
 // The line the CLI prints, and rvegen.run(log=...) receives, for a record;

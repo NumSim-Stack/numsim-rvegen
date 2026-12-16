@@ -63,7 +63,7 @@ public:
     return s;
   }
 
-  [[nodiscard]] std::string const& output_path() const noexcept {
+  [[nodiscard]] std::string const& output_path() const noexcept override {
     return _output_path;
   }
 
@@ -75,19 +75,21 @@ public:
   }
 
   void run(shape_vector const& shapes,
-           domain<value_type> const& domain_box) const override {
+           domain<value_type> const& domain_box,
+           numsim::log::logger& log) const override {
     validate(domain_box);
     std::ofstream out{_output_path};
     if (!out) {
       throw std::runtime_error{
           "svg_writer: cannot open '" + _output_path + "' for writing"};
     }
-    write(out, shapes, domain_box);
+    write(out, shapes, domain_box, log);
   }
 
   void write(std::ostream& out,
              shape_vector const& shapes,
-             domain<value_type> const& domain_box) const {
+             domain<value_type> const& domain_box,
+             numsim::log::logger& log) const {
     const auto Lx = domain_box[0];
     const auto Ly = domain_box[1];
     const auto canvas_h = _canvas_width * (Ly / Lx);
@@ -164,7 +166,7 @@ public:
             << "stroke=\"#222\" stroke-width=\"" << stroke_w << "\"/>\n";
       } else {
         // 2D writer: 3D / unknown shapes cannot be drawn. Warn once per type.
-        warn_unrendered_once(*raw, "svg_writer",
+        warn_unrendered_once(log, *raw, "svg_writer",
                              "the 2D writer cannot draw a 3D shape; use svg_3d or three_js");
         out << "  <!-- (skipped 3D / unsupported shape) -->\n";
       }

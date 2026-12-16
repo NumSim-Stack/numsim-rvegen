@@ -933,7 +933,8 @@ void test_svg_writer_emits_polygon_element_for_convex_polygon() {
 
   rvegen::svg_writer<double> writer{};
   std::stringstream out;
-  writer.write(out, shapes, {1.0, 1.0, 0.0});
+  numsim::log::logger log;
+  writer.write(out, shapes, {1.0, 1.0, 0.0}, log);
   const auto txt = out.str();
 
   REQUIRE(txt.find("<polygon points=\"") != std::string::npos);

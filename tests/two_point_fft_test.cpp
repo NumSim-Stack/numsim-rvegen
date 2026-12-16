@@ -816,7 +816,7 @@ void test_post_process_3d() {
   shape_vector shapes;
   shapes.push_back(make<rvegen::sphere<double>>(0.3, 0.3, 0.25, 0.15));
   shapes.push_back(make<rvegen::sphere<double>>(0.7, 0.6, 0.25, 0.12));
-  stats.run(shapes, box);
+  stats.run(shapes, box, silent_log);
   const auto text = slurp(path);
   // Outside the pipeline nothing says the box is periodic.
   REQUIRE(text.find("24 x 24 x 12 voxel grid, exact (FFT); bounded box") !=
@@ -830,13 +830,13 @@ void test_post_process_3d() {
   if (rows.size() == 7)
     REQUIRE(std::abs(std::stod(rows[6][0]) - 0.25 * 5.5 / 6.0) < 1e-11);
   stats.set_periodic(true);
-  stats.run(shapes, box);
+  stats.run(shapes, box, silent_log);
   REQUIRE(slurp(path).find("periodic box") != std::string::npos);
   // A grid that cannot be used is refused before the file is touched.
   std::remove(path.c_str());
   stats.set_grid(std::size_t{1} << 20, std::size_t{1} << 20, 1 << 10);
   bool threw = false;
-  try { stats.run(shapes, box); } catch (std::exception const&) { threw = true; }
+  try { stats.run(shapes, box, silent_log); } catch (std::exception const&) { threw = true; }
   REQUIRE(threw);
   REQUIRE(!std::ifstream{path}.good());
 }

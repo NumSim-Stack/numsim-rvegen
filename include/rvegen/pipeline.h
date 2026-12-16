@@ -804,22 +804,15 @@ RVEGEN_PIPELINE_INLINE void run_post_processes(nlohmann::json const& config,
     auto type = spec.at("type").get<std::string>();
     if (result.phases) pp->set_phases(&*result.phases);
     pp->set_run_info(&result.run_info);
-    // What the post-process says about its output goes to the run's lines.
-    const post_process_log lines{
-        [&](std::string const& line) {
-          detail::say(log, "post-process '" + type + "': " + line);
-        },
-        [&](std::string const& line) {
-          detail::warn(log, "rve.postprocess", "post-process '" + type + "': " + line);
-        }};
-    pp->set_log(&lines);
-    struct detach {
-      post_process_base<double>& p;
-      ~detach() { p.set_log(nullptr); }
-    } const detach_log{*pp};
+    pp->set_name(type);
     {
       numsim::log::core::scoped_stage stage{log, "postprocess", {{"type", type}}};
-      pp->run(result.shapes, result.domain_box);
+      pp->run(result.shapes, result.domain_box, log);
+    }
+    if (auto const& path = pp->output_path(); !path.empty()) {
+      std::error_code ec;
+      auto const bytes = std::filesystem::file_size(path, ec);
+      log.emit(log_events::file_written{path, type, ec ? 0 : bytes});
     }
     detail::say(log, "post-process '" + type + "' done");
     result.post_processes_run.push_back(std::move(type));

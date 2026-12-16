@@ -35,6 +35,9 @@ int failures = 0;
 
 using shapes_t = rvegen::three_js_writer<double>::shape_vector;
 
+// For the writers whose warnings a test does not read.
+numsim::log::logger silent_log;
+
 // Value of `key: <number>` in the emitted JS (first occurrence after `view`).
 double js_number(std::string const& txt, std::string const& key) {
   const auto v = txt.find("const view");
@@ -135,14 +138,25 @@ void test_tube_mitred_bends_keep_volume() {
     REQUIRE(std::abs(v[0]) < 2.0 && std::abs(v[1]) < 2.0 && std::abs(v[2]) < 2.0);
 }
 
+// The warnings a writer sends to its log, one line each.
+template <typename Writer>
+std::string warnings_of(Writer w, shapes_t const& s, rvegen::domain<double> const& box,
+                        std::ostream& out) {
+  std::string text;
+  numsim::log::logger log;
+  log.add_sink([&](numsim::log::record const& r) {
+    if (r.kind == "diagnostic") text += r.fields["message"].get<std::string>() + '\n';
+  });
+  w.write(out, s, box, log);
+  return text;
+}
+
 void test_2d_writer_message_for_3d_shape_and_large_output_warning() {
   shapes_t s;
   s.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.1));
   rvegen::reset_unrendered_warnings();
-  std::ostringstream eb, o;
-  auto* old = std::cerr.rdbuf(eb.rdbuf());
-  rvegen::svg_writer<double>{}.write(o, s, {1, 1, 0});
-  std::cerr.rdbuf(old);
+  std::ostringstream o;
+  std::ostringstream eb{warnings_of(rvegen::svg_writer<double>{}, s, {1, 1, 0}, o)};
   REQUIRE(eb.str().find("2D writer cannot draw a 3D shape") != std::string::npos);
   REQUIRE(eb.str().find("sphere") != std::string::npos);
   REQUIRE(eb.str().find("svg_3d") != std::string::npos);
@@ -152,17 +166,13 @@ void test_2d_writer_message_for_3d_shape_and_large_output_warning() {
   shapes_t many;
   for (int i = 0; i < 500001; ++i)
     many.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.001));
-  std::ostringstream e3, js;
-  old = std::cerr.rdbuf(e3.rdbuf());
-  rvegen::three_js_writer<double>{}.write(js, many, {1, 1, 1});
-  std::cerr.rdbuf(old);
+  std::ostringstream js;
+  std::ostringstream e3{warnings_of(rvegen::three_js_writer<double>{}, many, {1, 1, 1}, js)};
   REQUIRE(count_of(e3.str(), "three_js_writer: 500001 shapes") == 1);
   shapes_t few;
   few.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.1));
-  std::ostringstream e4, js2;
-  old = std::cerr.rdbuf(e4.rdbuf());
-  rvegen::three_js_writer<double>{}.write(js2, few, {1, 1, 1});
-  std::cerr.rdbuf(old);
+  std::ostringstream js2;
+  std::ostringstream e4{warnings_of(rvegen::three_js_writer<double>{}, few, {1, 1, 1}, js2)};
   REQUIRE(e4.str().empty());
 }
 
@@ -209,7 +219,7 @@ void test_camera_scales_with_domain() {
     shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(
         0.5 * L, 0.5 * L, 0.5 * L, 0.1 * L));
     std::ostringstream os;
-    rvegen::three_js_writer<double>{}.write(os, shapes, {L, 2 * L, 0.5 * L});
+    rvegen::three_js_writer<double>{}.write(os, shapes, {L, 2 * L, 0.5 * L}, silent_log);
     const auto txt = os.str();
     const double half_diag = 0.5 * L * std::sqrt(1 + 4 + 0.25);
     const auto c = js_vec(txt, "center");
@@ -241,15 +251,12 @@ void test_tube_rendered_via_dispatcher() {
   shapes.emplace_back(std::make_unique<rvegen::polyline_tube<double>>(
       std::vector<std::array<double, 3>>{{0.1, 0.5, 0.5}, {0.9, 0.5, 0.5}},
       0.05));
-  std::ostringstream cerr_buf;
-  auto* old = std::cerr.rdbuf(cerr_buf.rdbuf());
   std::ostringstream js, svg;
-  rvegen::three_js_writer<double>{}.write(js, shapes, {1, 1, 1});
-  rvegen::svg_3d_writer<double>{600, ""}.write(svg, shapes, {1, 1, 1});
-  std::cerr.rdbuf(old);
+  auto const warned = warnings_of(rvegen::three_js_writer<double>{}, shapes, {1, 1, 1}, js) +
+                      warnings_of(rvegen::svg_3d_writer<double>{600, ""}, shapes, {1, 1, 1}, svg);
   REQUIRE(js.str().find("{ colour: ") != std::string::npos);
   REQUIRE(svg.str().find("<polygon") != std::string::npos);
-  REQUIRE(cerr_buf.str().empty());   // rendered, nothing warned
+  REQUIRE(warned.empty());   // rendered, nothing warned
 }
 
 // Shape with no mesh registered anywhere (id outside every table).
@@ -279,26 +286,19 @@ void test_unrenderable_shape_warns_once() {
   shapes.emplace_back(std::make_unique<dummy_shape>());
   shapes.emplace_back(std::make_unique<dummy_shape>());
 
-  std::ostringstream cerr_buf;
-  auto* old = std::cerr.rdbuf(cerr_buf.rdbuf());
   std::ostringstream o;
-  rvegen::three_js_writer<double>{}.write(o, shapes, {1, 1, 1});
-  rvegen::three_js_writer<double>{}.write(o, shapes, {1, 1, 1});
-  const auto after3js = cerr_buf.str();
-  rvegen::svg_3d_writer<double>{600, ""}.write(o, shapes, {1, 1, 1});
-  std::cerr.rdbuf(old);
+  const auto after3js = warnings_of(rvegen::three_js_writer<double>{}, shapes, {1, 1, 1}, o) +
+                        warnings_of(rvegen::three_js_writer<double>{}, shapes, {1, 1, 1}, o);
+  const auto svg3d = warnings_of(rvegen::svg_3d_writer<double>{600, ""}, shapes, {1, 1, 1}, o);
 
   REQUIRE(count_of(after3js, "three_js_writer: skipping") == 1);  // once/type
-  REQUIRE(count_of(cerr_buf.str(), "svg_3d_writer: skipping") == 1);
+  REQUIRE(count_of(svg3d, "svg_3d_writer: skipping") == 1);
 
   // 2D writer: a sphere is dropped with a warning too.
   shapes_t s3;
   s3.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.1));
-  std::ostringstream eb;
-  old = std::cerr.rdbuf(eb.rdbuf());
-  rvegen::svg_writer<double>{}.write(o, s3, {1, 1, 0});
-  std::cerr.rdbuf(old);
-  REQUIRE(count_of(eb.str(), "svg_writer: skipping") == 1);
+  REQUIRE(count_of(warnings_of(rvegen::svg_writer<double>{}, s3, {1, 1, 0}, o),
+                   "svg_writer: skipping") == 1);
 }
 void test_degenerate_domain_and_thin_zoom() {
   shapes_t shapes;
@@ -306,10 +306,10 @@ void test_degenerate_domain_and_thin_zoom() {
   // A zero box cannot be built any more (the domain type rejects it); the
   // smallest thing a writer can meet is a tiny one.
   bool rejected = false;
-  try { rvegen::three_js_writer<double>{}.write(os, shapes, {0, 0, 0}); }
+  try { rvegen::three_js_writer<double>{}.write(os, shapes, {0, 0, 0}, silent_log); }
   catch (std::invalid_argument const&) { rejected = true; }
   REQUIRE(rejected && os.str().empty());
-  rvegen::three_js_writer<double>{}.write(os, shapes, {1e-12, 1e-12, 0});
+  rvegen::three_js_writer<double>{}.write(os, shapes, {1e-12, 1e-12, 0}, silent_log);
   const auto z = os.str();
   REQUIRE(z.find("nan") == std::string::npos && z.find("inf") == std::string::npos);
   REQUIRE(js_number(z, "distance") > 0 && js_number(z, "near") > 0);
@@ -318,7 +318,7 @@ void test_degenerate_domain_and_thin_zoom() {
   // Anisotropic 1000 x 1 x 1: can zoom to the thin dimension, not only to
   // 5 % of the framing distance.
   std::ostringstream os2;
-  rvegen::three_js_writer<double>{}.write(os2, shapes, {1000, 1, 1});
+  rvegen::three_js_writer<double>{}.write(os2, shapes, {1000, 1, 1}, silent_log);
   const auto t = os2.str();
   REQUIRE(js_number(t, "minDistance") < 0.02 * js_number(t, "distance"));
   REQUIRE(js_number(t, "minDistance") >= 1.5 * js_number(t, "near"));
@@ -339,7 +339,7 @@ void test_custom_registration_keeps_builtins() {
   shapes.emplace_back(std::make_unique<rvegen::polyline_tube<double>>(
       std::vector<std::array<double, 3>>{{0.1, 0.5, 0.5}, {0.9, 0.5, 0.5}}, 0.05));
   std::ostringstream js;
-  rvegen::three_js_writer<double>{}.write(js, shapes, {1, 1, 1});
+  rvegen::three_js_writer<double>{}.write(js, shapes, {1, 1, 1}, silent_log);
   REQUIRE(js.str().find("{ colour: ") != std::string::npos);
 }
 
@@ -350,11 +350,8 @@ void test_warning_uses_readable_type_name() {
   rvegen::reset_unrendered_warnings();
   shapes_t shapes;
   shapes.emplace_back(std::make_unique<dummy_shape>());
-  std::ostringstream eb;
-  auto* old = std::cerr.rdbuf(eb.rdbuf());
   std::ostringstream js;
-  rvegen::three_js_writer<double>{}.write(js, shapes, {1, 1, 1});
-  std::cerr.rdbuf(old);
+  std::ostringstream eb{warnings_of(rvegen::three_js_writer<double>{}, shapes, {1, 1, 1}, js)};
   REQUIRE(eb.str().find("dummy_shape") != std::string::npos);
   REQUIRE(eb.str().find("Z") == std::string::npos || eb.str().find("::") != std::string::npos);
 }
@@ -375,7 +372,7 @@ void test_concurrent_writers_auto_register() {
             std::vector<std::array<double, 3>>{{0.1, 0.5, 0.5}, {0.9, 0.5, 0.5}},
             0.05));
         std::ostringstream js;
-        rvegen::three_js_writer<double>{}.write(js, s, {1, 1, 1});
+        rvegen::three_js_writer<double>{}.write(js, s, {1, 1, 1}, silent_log);
         if (js.str().find("{ colour: ") == std::string::npos) ++bad;
       }
     });
@@ -437,7 +434,7 @@ void test_instances_round_trip() {
   shapes.emplace_back(std::make_unique<rvegen::rectangle<double>>(0.5, 0.4, 0.2, 0.1));
   shapes.emplace_back(std::make_unique<rvegen::box<double>>(0.5, 0.5, 0.5, 0.2, 0.1, 0.3));
   std::ostringstream os;
-  rvegen::three_js_writer<double>{}.write(os, shapes, {1, 1, 1});
+  rvegen::three_js_writer<double>{}.write(os, shapes, {1, 1, 1}, silent_log);
   const auto txt = os.str();
   const auto sp = floats_of(unbase64(js_field(txt, "spheres", "data")));
   REQUIRE(sp.size() == 12);
@@ -471,7 +468,7 @@ void test_instances_round_trip() {
   }
   many.emplace_back(nullptr);   // skipped, not counted
   std::ostringstream os2;
-  rvegen::three_js_writer<double>{}.write(os2, many, {1, 1, 1});
+  rvegen::three_js_writer<double>{}.write(os2, many, {1, 1, 1}, silent_log);
   std::vector<unsigned char> want_c;
   for (unsigned char k = 0; k < 12; ++k) want_c.push_back(k);
   REQUIRE(unbase64(js_field(os2.str(), "spheres", "colour")) == want_c);
@@ -484,17 +481,16 @@ void test_large_rve_size() {
   for (int i = 0; i < 100000; ++i)
     shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(
         (i % 50) / 50.0, (i / 50 % 50) / 50.0, (i / 2500) / 40.0, 0.008));
-  std::ostringstream cdn, embed, err;
-  auto* old = std::cerr.rdbuf(err.rdbuf());
-  rvegen::three_js_writer<double>{}.write(cdn, shapes, {1, 1, 1});
-  rvegen::three_js_writer<double>{"", rvegen::three_js_writer<double>::source::embed}.write(
-      embed, shapes, {1, 1, 1});
-  std::cerr.rdbuf(old);
+  std::ostringstream cdn, embed;
+  auto const err =
+      warnings_of(rvegen::three_js_writer<double>{}, shapes, {1, 1, 1}, cdn) +
+      warnings_of(rvegen::three_js_writer<double>{"", rvegen::three_js_writer<double>::source::embed},
+                  shapes, {1, 1, 1}, embed);
   std::cout << "100000 spheres: " << cdn.str().size() / 1024 << " KB, embedded "
             << embed.str().size() / 1024 << " KB\n";
   REQUIRE(cdn.str().size() < 4u * 1024 * 1024);
   REQUIRE(embed.str().size() < 10u * 1024 * 1024);
-  REQUIRE(err.str().empty());
+  REQUIRE(err.empty());
   const auto e = embed.str();
   REQUIRE(e.find("unpkg.com/three") == std::string::npos);
   REQUIRE(count_of(e, "data:text/javascript;base64,") == 2);
@@ -514,7 +510,7 @@ void test_embed_needs_three_js() {
   bool threw = false;
   try {
     writer{page.string(), writer::source::embed, (dir / "nowhere").string()}.run(shapes,
-                                                                                 {1, 1, 1});
+                                                                                 {1, 1, 1}, silent_log);
   } catch (std::runtime_error const& e) {
     threw = std::string{e.what()}.find("three_js_dir") != std::string::npos;
   }
@@ -522,7 +518,7 @@ void test_embed_needs_three_js() {
   // A directory with the two files is used as given.
   std::ofstream{dir / "three.module.min.js"} << "export const REVISION = 'test';";
   std::ofstream{dir / "OrbitControls.js"} << "export class OrbitControls {}";
-  writer{page.string(), writer::source::embed, dir.string()}.run(shapes, {1, 1, 1});
+  writer{page.string(), writer::source::embed, dir.string()}.run(shapes, {1, 1, 1}, silent_log);
   std::stringstream all;
   {
     std::ifstream in{page};

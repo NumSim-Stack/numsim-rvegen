@@ -764,7 +764,7 @@ void test_writer() {
   rvegen::geometry_summary_writer<double> writer{path};
   writer.options().nx = 32;
   writer.options().ny = 32;
-  writer.run(result.shapes, result.domain_box);
+  writer.run(result.shapes, result.domain_box, silent_log);
   json alone;
   std::ifstream{path} >> alone;
   REQUIRE(!alone.contains("seed"));

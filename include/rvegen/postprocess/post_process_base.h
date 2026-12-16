@@ -8,19 +8,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <numsim-core/log/logger.h>
+
 #include "../domain.h"
 #include "../phase/phase.h"
+#include "../run_log.h"
 #include "../shapes/shape_base.h"
 
 namespace rvegen {
-
-// Where a post-process sends what it has to say about its own output: a
-// fact worth a line (`info`) or something the user should look at (`warn`).
-// Either may be empty.
-struct post_process_log {
-  std::function<void(std::string const&)> info;
-  std::function<void(std::string const&)> warn;
-};
 
 // Polymorphic post-processing step.
 //
@@ -61,11 +56,17 @@ public:
   // outlive the next run().
   virtual void set_run_info(nlohmann::json const* /*info*/) noexcept {}
 
-  // Message sink for run() (#115). The pipeline attaches one that forwards
-  // to its info and warning lines; without a sink a post-process is silent.
-  // The pointer must outlive the next run(); nullptr detaches.
-  void set_log(post_process_log const* log) noexcept { _log = log; }
-  [[nodiscard]] bool has_log() const noexcept { return _log != nullptr; }
+  // The name the post-process's lines carry ("post-process 'voxel': ...").
+  // The pipeline sets the config's type; without a name the lines read
+  // "post-process: ...".
+  void set_name(std::string name) { _name = std::move(name); }
+  [[nodiscard]] std::string const& name() const noexcept { return _name; }
+
+  // The file run() writes; empty for a post-process without one.
+  [[nodiscard]] virtual std::string const& output_path() const noexcept {
+    static std::string const none;
+    return none;
+  }
 
   // "min_gap = 0.02, wall_gap = 0.01": the minimum distances the placement
   // kept (#111), for a file header. Empty without run info and when no gap
@@ -97,21 +98,35 @@ public:
   // implementations call it first, so the checks exist once.
   virtual void validate(domain<value_type> const& /*domain_box*/) const {}
 
+  // Writes the output. What the post-process has to say goes to `log`
+  // (#115); a caller that wants silence passes a logger without sinks.
   virtual void run(shape_vector const& shapes,
-                   domain<value_type> const& domain_box) const = 0;
+                   domain<value_type> const& domain_box,
+                   numsim::log::logger& log) const = 0;
 
 protected:
   // For derived classes, from run(): one line each, without a prefix (the
-  // sink says which post-process is speaking).
-  void log_info(std::string const& line) const {
-    if (_log != nullptr && _log->info) _log->info(line);
+  // name of the post-process is added).
+  void log_info(numsim::log::logger& log, std::string const& line) const {
+    log.emit(numsim::log::core::message{prefix() + line});
   }
-  void log_warn(std::string const& line) const {
-    if (_log != nullptr && _log->warn) _log->warn(line);
+  void log_warn(numsim::log::logger& log, std::string const& line) const {
+    log_warning(log, "rve.postprocess", prefix() + line);
+  }
+  // A warning with its own code and text.
+  static void log_warning(numsim::log::logger& log, std::string code,
+                          std::string text) {
+    log.emit(numsim::log::core::diagnostic{numsim::log::level::warning, std::move(code),
+                                           std::move(text), ""});
   }
 
 private:
-  post_process_log const* _log{nullptr};
+  [[nodiscard]] std::string prefix() const {
+    return _name.empty() ? std::string{"post-process: "}
+                         : "post-process '" + _name + "': ";
+  }
+
+  std::string _name;
 };
 
 } // namespace rvegen

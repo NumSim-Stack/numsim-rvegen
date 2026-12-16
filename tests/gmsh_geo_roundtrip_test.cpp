@@ -997,7 +997,7 @@ void test_writer_rejects_bad_input() {
   shapes.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.1));
   rvegen::gmsh_geo_writer<double> writer{path};
   bool threw = false;
-  try { writer.run(shapes, {1.0, 1.0, 0.0}); } catch (std::runtime_error const&) { threw = true; }
+  try { writer.run(shapes, {1.0, 1.0, 0.0}, silent_log); } catch (std::runtime_error const&) { threw = true; }
   REQUIRE(threw);
   std::ifstream in{path};
   std::string line; std::getline(in, line);

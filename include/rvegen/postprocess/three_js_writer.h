@@ -21,7 +21,7 @@
 // cell, mesh inclusion, ...) is meshed through mesh_dispatcher and merged
 // with the others of its colour into one BufferGeometry, also as base64
 // float32 / uint32 arrays. Shapes with no mesh are skipped with ONE
-// warning per type on std::cerr (mesh_fallback.h).
+// warning per type to the log (mesh_fallback.h).
 //
 // Colour: by phase when the shapes carry phase names (with a legend),
 // otherwise one of ten colours by position in the shape list.
@@ -213,7 +213,7 @@ public:
     return s;
   }
 
-  [[nodiscard]] std::string const& output_path() const noexcept {
+  [[nodiscard]] std::string const& output_path() const noexcept override {
     return _output_path;
   }
 
@@ -225,7 +225,8 @@ public:
   }
 
   void run(shape_vector const& shapes,
-           domain<value_type> const& domain_box) const override {
+           domain<value_type> const& domain_box,
+           numsim::log::logger& log) const override {
     validate(domain_box);
     // Find three.js before the file is opened, so a missing one leaves no
     // file; the page itself is streamed, and a failed write removes it.
@@ -238,7 +239,7 @@ public:
       }
       bool ok = false;
       try {
-        write_page(out, shapes, domain_box, modules);
+        write_page(out, shapes, domain_box, modules, log);
         out.close();
         ok = !out.fail();
       } catch (...) {
@@ -256,8 +257,9 @@ public:
 
   void write(std::ostream& out,
              shape_vector const& shapes,
-             domain<value_type> const& domain_box) const {
-    write_page(out, shapes, domain_box, load_modules());
+             domain<value_type> const& domain_box,
+             numsim::log::logger& log) const {
+    write_page(out, shapes, domain_box, load_modules(), log);
   }
 
 private:
@@ -269,7 +271,8 @@ private:
 
   void write_page(std::ostream& out, shape_vector const& shapes,
                   domain<value_type> const& domain_box,
-                  std::pair<std::string, std::string> const& modules) const {
+                  std::pair<std::string, std::string> const& modules,
+                  numsim::log::logger& log) const {
     using namespace three_js_detail;
     // Non-finite extents (which the domain type does not let through) would
     // be `inf` / `nan` in the script: write 0 instead.
@@ -317,8 +320,9 @@ private:
     // wheel), 255 grey for shapes without a phase in a run with phases.
     constexpr unsigned palette_size = 10, no_phase = 255;
     if (phase_names.size() > no_phase)
-      std::cerr << "rvegen: three_js_writer: " << phase_names.size()
-                << " phases; colours repeat after the first " << no_phase << "\n";
+      this->log_warning(log, "rve.colours_repeat",
+          "three_js_writer: " + std::to_string(phase_names.size()) +
+              " phases; colours repeat after the first " + std::to_string(no_phase));
     auto colour_of = [&](shape_base<value_type> const& s, std::size_t idx) -> unsigned {
       if (phase_names.empty()) return static_cast<unsigned>(idx % palette_size);
       auto it = phase_index.find(s.phase_name());
@@ -367,7 +371,7 @@ private:
         rects.colour.u8(c);
         ++rects.count;
       } else {
-        auto const mesh = mesh_or_warn(*raw, "three_js_writer");
+        auto const mesh = mesh_or_warn(log, *raw, "three_js_writer");
         if (!mesh.empty()) {
           auto& m = meshes[c];
           if (mesh.verts.size() > std::size_t{0xffffffffu} - m.verts)
@@ -386,10 +390,11 @@ private:
 
     // A browser handles a few hundred thousand instances; past that, or
     // with tens of millions of mesh triangles, expect it to struggle.
-    warn_large_output("three_js_writer", shapes.size(), 500000, 30);
+    warn_large_output(log, "three_js_writer", shapes.size(), 500000, 30);
     if (triangles > 20'000'000)
-      std::cerr << "rvegen: three_js_writer: " << triangles
-                << " mesh triangles; the browser may be slow or fail to open the page\n";
+      this->log_warning(log, "rve.large_output",
+          "three_js_writer: " + std::to_string(triangles) +
+              " mesh triangles; the browser may be slow or fail to open the page");
 
     const auto old_prec = out.precision(10);
     struct prec_restore {
