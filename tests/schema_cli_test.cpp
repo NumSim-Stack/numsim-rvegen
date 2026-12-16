@@ -113,7 +113,12 @@ std::string slurp(std::filesystem::path const& path) {
 
 // Standard output, standard error and exit status of the command.
 run_result run_cli(std::string const& command) {
-  std::string const full = command + " 2>\"" + scratch.err.string() + "\"";
+  std::string full = command + " 2>\"" + scratch.err.string() + "\"";
+#ifdef _WIN32
+  // cmd /c drops the first and last quote of a line that starts with one;
+  // a quote pair around the whole line keeps the quoted program path intact.
+  full = "\"" + full + "\"";
+#endif
   run_result r;
   FILE* pipe = RVEGEN_POPEN(full.c_str(), "r");
   if (!pipe) return r;

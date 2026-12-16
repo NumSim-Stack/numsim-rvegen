@@ -523,9 +523,11 @@ void test_embed_needs_three_js() {
   std::ofstream{dir / "three.module.min.js"} << "export const REVISION = 'test';";
   std::ofstream{dir / "OrbitControls.js"} << "export class OrbitControls {}";
   writer{page.string(), writer::source::embed, dir.string()}.run(shapes, {1, 1, 1});
-  std::ifstream in{page};
   std::stringstream all;
-  all << in.rdbuf();
+  {
+    std::ifstream in{page};
+    all << in.rdbuf();
+  }
   // base64 of "export const REVISION = 'test';"
   REQUIRE(all.str().find("ZXhwb3J0IGNvbnN0IFJFVklTSU9OID0gJ3Rlc3QnOw==") != std::string::npos);
   bool bad_name = false;
