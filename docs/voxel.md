@@ -48,5 +48,6 @@ help with both:
 From C++ the same is `sample_voxel_fractions`, `check_voxel_resolution`
 and `shape_base::min_width()` (`postprocess/voxel_fractions.h`), from Python
 `rvegen.voxel_fractions`, `rvegen.voxel_resolution` and `Shape.min_width()`.
-A post-process of your own reports through `log_info()` / `log_warn()` of
-`post_process_base`.
+A post-process of your own reports through `log_info(log, line)` /
+`log_warn(log, line)` of `post_process_base`, passing the logger its `run()`
+receives.
