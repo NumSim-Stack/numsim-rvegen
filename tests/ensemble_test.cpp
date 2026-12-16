@@ -29,7 +29,7 @@ void check(bool ok, std::string const& what) {
   }
 }
 
-bool near(double a, double b, double tol) { return std::abs(a - b) <= tol; }
+bool close_to(double a, double b, double tol) { return std::abs(a - b) <= tol; }
 
 json discs() {
   std::ifstream f{std::string{RVEGEN_EXAMPLES_DIR} + "/ensemble_discs.json"};
@@ -83,11 +83,11 @@ void test_scale_config() {
   auto margin = base;
   margin["distributions"]["any"] = {{"type", "uniform_real"}, {"a", 0.05}, {"b", 0.95}};
   const auto m3 = rvegen::scale_config(margin, 3.0);
-  check(near(m3["distributions"]["any"]["a"].get<double>(), 0.05, 1e-15) &&
-            near(m3["distributions"]["any"]["b"].get<double>(), 2.95, 1e-12),
+  check(close_to(m3["distributions"]["any"]["a"].get<double>(), 0.05, 1e-15) &&
+            close_to(m3["distributions"]["any"]["b"].get<double>(), 2.95, 1e-12),
         "a wall margin stays a wall margin");
   const auto mh = rvegen::scale_config(margin, 0.5);
-  check(near(mh["distributions"]["any"]["b"].get<double>(), 0.45, 1e-12),
+  check(close_to(mh["distributions"]["any"]["b"].get<double>(), 0.45, 1e-12),
         "also in a smaller box");
   // Tubes: start and end points are positions too.
   json tubes = {
@@ -109,11 +109,11 @@ void test_scale_config() {
     return std::array<double, 2>{t2["distributions"][name]["a"].get<double>(),
                                  t2["distributions"][name]["b"].get<double>()};
   };
-  check(near(range("lateral")[0], 0.12, 1e-12) && near(range("lateral")[1], 1.88, 1e-12),
+  check(close_to(range("lateral")[0], 0.12, 1e-12) && close_to(range("lateral")[1], 1.88, 1e-12),
         "tube end points across the box");
-  check(near(range("bottom")[0], 0.04, 1e-12) && near(range("bottom")[1], 0.08, 1e-12),
+  check(close_to(range("bottom")[0], 0.04, 1e-12) && close_to(range("bottom")[1], 0.08, 1e-12),
         "the range at the bottom face stays there");
-  check(near(range("top")[0], 3.92, 1e-12) && near(range("top")[1], 3.96, 1e-12),
+  check(close_to(range("top")[0], 3.92, 1e-12) && close_to(range("top")[1], 3.96, 1e-12),
         "the range at the top face moves with it");
   check(t2["termination"]["target"] == 24, "tube count times 8");
   // (phase_name "top" is a string value that is no distribution: no clash.)
@@ -229,10 +229,10 @@ void test_rows() {
       ++n;
     }
     check(n == r.n_inclusions, "as many inclusions as the pipeline gives");
-    check(near(r.volume_fraction, area / (size * size), 1e-12), "fraction from the shapes");
-    check(near(r.diameter_mean, sum / static_cast<double>(n), 1e-12), "mean diameter");
+    check(close_to(r.volume_fraction, area / (size * size), 1e-12), "fraction from the shapes");
+    check(close_to(r.diameter_mean, sum / static_cast<double>(n), 1e-12), "mean diameter");
     check(r.diameter_std > 0.005 && r.diameter_std < 0.03, "spread of uniform radii");
-    check(near(r.voxel_fraction, r.volume_fraction, 0.002), "fraction on the grid");
+    check(close_to(r.voxel_fraction, r.volume_fraction, 0.002), "fraction on the grid");
     check(!r.orientation, "discs have no direction");
     check(r.gap_mean && *r.gap_mean > 0.0 && *r.gap_mean < 0.2, "mean gap");
     // Discs of radius 0.02 to 0.05: correlated over about a radius, and
@@ -321,9 +321,9 @@ void test_covariance_of_one_disc() {
   std::cout << "  one disc: correlation length " << *rows[0].correlation_length
             << " (" << length << "), integral range " << *rows[0].integral_range
             << " (" << integral << ")\n";
-  check(near(*rows[0].correlation_length, length, 0.015 * length),
+  check(close_to(*rows[0].correlation_length, length, 0.015 * length),
         "correlation length of one disc");
-  check(near(*rows[0].integral_range, integral, 0.015 * integral),
+  check(close_to(*rows[0].integral_range, integral, 0.015 * integral),
         "integral range of one disc");
   check(!rows[0].gap_mean, "one inclusion has no neighbour");
   // The same disc placed without periodicity, in a window: the lags are
@@ -332,10 +332,10 @@ void test_covariance_of_one_disc() {
   one["distributions"]["any"] = {{"type", "uniform_real"}, {"a", 0.3}, {"b", 0.7}};
   const auto bounded = rvegen::run_ensemble(one, o);
   check(bounded[0].correlation_length &&
-            near(*bounded[0].correlation_length, length, 0.25 * length),
+            close_to(*bounded[0].correlation_length, length, 0.25 * length),
         "bounded window: correlation length within a quarter");
   check(!bounded[0].integral_range ||
-            near(*bounded[0].integral_range, integral, 0.4 * integral),
+            close_to(*bounded[0].integral_range, integral, 0.4 * integral),
         "bounded window: integral range of the right size, or none");
 }
 
@@ -373,10 +373,10 @@ void test_columns_against_direct_measurement() {
       d2 += 4.0 * discs_[i][2] * discs_[i][2];
     }
     const double n = static_cast<double>(discs_.size());
-    check(r.gap_mean && near(*r.gap_mean, sum / n, 1e-7),
+    check(r.gap_mean && close_to(*r.gap_mean, sum / n, 1e-7),
           "mean gap on the torus: " + std::to_string(r.gap_mean.value_or(-1.0)) +
               " against " + std::to_string(sum / n));
-    check(near(r.diameter_std, std::sqrt(d2 / n - (d1 / n) * (d1 / n)), 1e-9),
+    check(close_to(r.diameter_std, std::sqrt(d2 / n - (d1 / n) * (d1 / n)), 1e-9),
           "spread of the diameters");
   }
   // A target that cannot be met.
@@ -407,13 +407,13 @@ void test_columns_against_direct_measurement() {
   check(turned.size() == 1 && turned[0].orientation, "ellipses have a direction");
   if (turned.size() == 1 && turned[0].orientation) {
     auto const& a = *turned[0].orientation;
-    check(near(a[0] + a[1] + a[2], 1.0, 1e-12) && a[2] == 0.0 && a[0] > 0.2 && a[1] > 0.2,
+    check(close_to(a[0] + a[1] + a[2], 1.0, 1e-12) && a[2] == 0.0 && a[0] > 0.2 && a[1] > 0.2,
           "random directions in the plane: trace one, both in-plane parts there");
   }
   ellipses["distributions"]["angle"] = {{"type", "uniform_real"}, {"a", 0.0}, {"b", 0.2}};
   const auto aligned = rvegen::run_ensemble(ellipses, one);
   check(aligned[0].orientation && (*aligned[0].orientation)[0] > 0.97 &&
-            near((*aligned[0].orientation)[0] + (*aligned[0].orientation)[1], 1.0, 1e-12),
+            close_to((*aligned[0].orientation)[0] + (*aligned[0].orientation)[1], 1.0, 1e-12),
         "nearly aligned ellipses: a_xx close to 1");
 }
 
@@ -472,17 +472,17 @@ void test_3d_and_directions() {
   if (rows.size() != 4) return;
   const double sphere = 4.0 / 3.0 * 3.14159265358979323846 * 0.07 * 0.07 * 0.07;
   check(rows[0].n_inclusions == 40 && rows[2].n_inclusions == 135, "40 and 40 * 1.5^3");
-  check(near(rows[0].volume_fraction, 40 * sphere, 1e-12), "3D fraction");
-  check(near(rows[2].volume_fraction, 135 * sphere / 3.375, 1e-12), "3D fraction, larger box");
+  check(close_to(rows[0].volume_fraction, 40 * sphere, 1e-12), "3D fraction");
+  check(close_to(rows[2].volume_fraction, 135 * sphere / 3.375, 1e-12), "3D fraction, larger box");
   check(rows[2].box[2] == 1.5, "3D box");
-  check(near(rows[0].diameter_mean, 0.14, 1e-12) && rows[0].diameter_std < 1e-7,
+  check(close_to(rows[0].diameter_mean, 0.14, 1e-12) && rows[0].diameter_std < 1e-7,
         "equal spheres");
   // Equal spheres: the covariance is that of one sphere at short range;
   // its integral is of the order of the sphere's volume.
   check(rows[0].integral_range && *rows[0].integral_range > 0.3 * sphere &&
             *rows[0].integral_range < 1.5 * sphere,
         "3D integral range of the order of a sphere");
-  check(near(*rows[0].integral_range, *rows[2].integral_range,
+  check(close_to(*rows[0].integral_range, *rows[2].integral_range,
              0.25 * *rows[0].integral_range),
         "integral range comparable across sizes");
 }

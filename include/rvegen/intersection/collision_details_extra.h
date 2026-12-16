@@ -145,9 +145,9 @@ template <typename T, typename F>
                                                 F&& f) {
   auto const base = m.base_triangles();
   if (!base || !overlap(mesh_bounds(m), region)) return false;
-  std::vector<std::size_t> near;
-  m.triangles_near(region.lo, region.hi, near);
-  for (auto i : near) {
+  std::vector<std::size_t> nearby;
+  m.triangles_near(region.lo, region.hi, nearby);
+  for (auto i : nearby) {
     auto const t = placed((*base)[i], m);
     if (overlap(t.box, region) && f(t.tri)) return true;
   }
@@ -162,10 +162,10 @@ mesh_triangles_in(mesh_inclusion<T> const& m, bounds3<T> const& region) {
   std::vector<tri_box<T>> out;
   auto const base = m.base_triangles();
   if (!base || !overlap(mesh_bounds(m), region)) return out;
-  std::vector<std::size_t> near;
-  m.triangles_near(region.lo, region.hi, near);
-  out.reserve(near.size());
-  for (auto i : near) {
+  std::vector<std::size_t> nearby;
+  m.triangles_near(region.lo, region.hi, nearby);
+  out.reserve(nearby.size());
+  for (auto i : nearby) {
     auto t = placed((*base)[i], m);
     if (overlap(t.box, region)) out.push_back(t);
   }
