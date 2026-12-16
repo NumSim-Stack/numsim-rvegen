@@ -88,7 +88,7 @@
 #include "registry/build.h"
 
 // visualization (boundary types between rvegen shapes and out-of-tree
-// renderers like Tessera's VTK viewport)
+// renderers like a VTK viewer)
 #include "visualization/triangle_mesh.h"
 #include "visualization/mesh_dispatcher.h"
 #include "visualization/box_mesh.h"

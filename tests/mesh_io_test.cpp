@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "test_temp.h"
 #include "rvegen/rvegen.h"
 
 namespace {
@@ -280,7 +281,7 @@ void test_stl_binary_with_solid_header_and_padding_sniffs_binary() {
 }
 
 void test_read_mesh_file_ply_limits() {
-  const std::string path = "/tmp/rvegen_mesh_io_limits.ply";
+  const std::string path = test_temp_file("rvegen_mesh_io_limits.ply");
   {
     std::ofstream o{path};
     o << "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\n"

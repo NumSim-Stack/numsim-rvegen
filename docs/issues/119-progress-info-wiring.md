@@ -68,6 +68,6 @@ mis-computed percentage when the field reads zero.
 
 - 15/15 ctest green; new test in `progress_cancel_test` covers the
   target-count surfacing.
-- Manual: progress bar in Tessera now shows "X / N" and
+- Manual: progress bar in a VTK viewer now shows "X / N" and
   "P%" without the GUI needing to interrogate the termination
   itself.

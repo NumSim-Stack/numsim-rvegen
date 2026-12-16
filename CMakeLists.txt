@@ -14,6 +14,8 @@ if(MSVC)
   # Sources are UTF-8 (messages contain non-ASCII characters); the heavily
   # templated translation units exceed the default object-section limit.
   add_compile_options(/utf-8 /bigobj)
+  # M_PI and the other <cmath> constants, which two of the tests use.
+  add_compile_definitions(_USE_MATH_DEFINES)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -390,7 +392,7 @@ endif()
 
 # ---------------------------------------------------------------------------
 # Tests. Gated on BUILD_TESTING (CTest convention) so consumers that pull
-# rvegen via add_subdirectory (e.g. Tessera) can disable rvegen's tests
+# rvegen via add_subdirectory (e.g. a VTK viewer) can disable rvegen's tests
 # from registering into the parent CTest database with `set(BUILD_TESTING
 # OFF CACHE BOOL "" FORCE)` before add_subdirectory().
 # ---------------------------------------------------------------------------

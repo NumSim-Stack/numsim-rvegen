@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "test_temp.h"
 #include "rvegen/distributions/distribution_base.h"
 #include "rvegen/inputs/circle_input.h"
 #include "rvegen/io/mesh_reader.h"
@@ -63,7 +64,7 @@ void test_mesh_inclusion_input_via_registry() {
   rvegen::register_all_distributions<>();
   rvegen::register_all_inputs<>();
 
-  const std::string tmp_path = "/tmp/rvegen_test_unit_cube.stl";
+  const std::string tmp_path = test_temp_file("rvegen_test_unit_cube.stl");
   {
     std::ofstream out{tmp_path};
     out << unit_cube_stl;
@@ -112,7 +113,7 @@ void test_mesh_inclusion_input_accepts_canonical_mesh_path() {
   rvegen::register_all_distributions<>();
   rvegen::register_all_inputs<>();
 
-  const std::string tmp_path = "/tmp/rvegen_test_mesh_path_canonical.stl";
+  const std::string tmp_path = test_temp_file("rvegen_test_mesh_path_canonical.stl");
   {
     std::ofstream out{tmp_path};
     out << unit_cube_stl;
@@ -149,7 +150,7 @@ void test_mesh_inclusion_input_accepts_canonical_mesh_path() {
 void test_mesh_inclusion_input_max_triangles_key() {
   rvegen::register_all_distributions<>();
   rvegen::register_all_inputs<>();
-  const std::string tmp_path = "/tmp/rvegen_test_mesh_max_tris.ply";
+  const std::string tmp_path = test_temp_file("rvegen_test_mesh_max_tris.ply");
   {
     std::ofstream out{tmp_path};
     out << "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\n"
@@ -291,7 +292,7 @@ void test_mesh_inclusion_input_accepts_binary_stl() {
   }
   REQUIRE(ascii_tris.size() == 12);
 
-  const std::string tmp_path = "/tmp/rvegen_test_binary_via_input.stl";
+  const std::string tmp_path = test_temp_file("rvegen_test_binary_via_input.stl");
   {
     std::ofstream out{tmp_path, std::ios::binary};
     for (int i = 0; i < 80; ++i) out.put('\0');     // header
@@ -351,12 +352,12 @@ void test_mesh_inclusion_input_accepts_binary_stl() {
 void test_read_mesh_file_dispatches_stl_and_ply() {
   // Drop the existing ASCII unit-cube fixtures to temp files with the
   // matching extension and confirm each round-trips through dispatch.
-  const std::string stl_tmp = "/tmp/rvegen_test_mesh_dispatch.stl";
+  const std::string stl_tmp = test_temp_file("rvegen_test_mesh_dispatch.stl");
   {
     std::ofstream out{stl_tmp};
     out << unit_cube_stl;
   }
-  const std::string ply_tmp = "/tmp/rvegen_test_mesh_dispatch.ply";
+  const std::string ply_tmp = test_temp_file("rvegen_test_mesh_dispatch.ply");
   {
     std::ofstream out{ply_tmp};
     out << unit_cube_ply;
@@ -371,7 +372,7 @@ void test_read_mesh_file_dispatches_stl_and_ply() {
 }
 
 void test_read_mesh_file_unknown_extension_throws() {
-  const std::string bad = "/tmp/rvegen_test_mesh_dispatch.xyz";
+  const std::string bad = test_temp_file("rvegen_test_mesh_dispatch.xyz");
   { std::ofstream out{bad}; out << "irrelevant"; }
   bool threw = false;
   std::string what;
@@ -386,7 +387,7 @@ void test_read_mesh_file_trims_trailing_whitespace() {
   // A path with stray trailing whitespace (a common JSON-config slip)
   // should still dispatch correctly rather than triggering the "no
   // extension" branch.
-  const std::string stl_tmp = "/tmp/rvegen_test_mesh_trim.stl";
+  const std::string stl_tmp = test_temp_file("rvegen_test_mesh_trim.stl");
   {
     std::ofstream out{stl_tmp};
     out << unit_cube_stl;
@@ -456,7 +457,7 @@ void test_mesh_inclusion_input_accepts_ply_via_dispatch() {
   rvegen::register_all_distributions<>();
   rvegen::register_all_inputs<>();
 
-  const std::string tmp_path = "/tmp/rvegen_test_ply_via_input.ply";
+  const std::string tmp_path = test_temp_file("rvegen_test_ply_via_input.ply");
   {
     std::ofstream out{tmp_path};
     out << unit_cube_ply;
@@ -501,7 +502,7 @@ void test_mesh_inclusion_input_empty_stl_throws() {
   rvegen::register_all_distributions<>();
   rvegen::register_all_inputs<>();
 
-  const std::string tmp_path = "/tmp/rvegen_test_empty.stl";
+  const std::string tmp_path = test_temp_file("rvegen_test_empty.stl");
   {
     std::ofstream out{tmp_path};
     out << "solid empty\nendsolid empty\n";

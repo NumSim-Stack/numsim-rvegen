@@ -15,7 +15,7 @@ namespace rvegen {
 //
 // Bit-identical base vertices are shared (the readers emit triangle
 // soups, so this welds them back), keeping the output compact for the
-// three.js / Tessera renderers. The base mesh is validated and
+// three.js / VTK viewer renderers. The base mesh is validated and
 // outward-wound at construction, and the placement is a proper
 // rotation with positive scale, so the triangles stay CCW from outside.
 // Degenerate (zero-area) triangles are passed through untouched.
