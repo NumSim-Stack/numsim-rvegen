@@ -120,18 +120,18 @@ inline void to_json(nlohmann::json& j, ensemble_row const& r) {
 }
 
 inline void from_json(nlohmann::json const& j, ensemble_row& r) {
-  auto opt = [&j](char const* key) {
-    return j.contains(key) ? std::optional{j.at(key).get<double>()} : std::nullopt;
-  };
   r = ensemble_row{j.at("seed").get<std::uint64_t>(), j.at("size").get<double>(),
                    j.at("box").get<std::array<double, 3>>(),
                    j.at("n_inclusions").get<std::size_t>(), j.at("volume_fraction").get<double>(),
                    j.at("voxel_fraction").get<double>(), j.at("reached").get<bool>(),
-                   j.at("diameter_mean").get<double>(), j.at("diameter_std").get<double>(),
-                   j.contains("orientation")
-                       ? std::optional{j.at("orientation").get<std::array<double, 3>>()}
-                       : std::nullopt,
-                   opt("gap_mean"), opt("s2_correlation_length"), opt("s2_integral_range")};
+                   j.at("diameter_mean").get<double>(), j.at("diameter_std").get<double>()};
+  // The columns a run may not have.
+  for (auto const& [key, value] : j.items()) {
+    if (key == "orientation") r.orientation = value.get<std::array<double, 3>>();
+    if (key == "gap_mean") r.gap_mean = value.get<double>();
+    if (key == "s2_correlation_length") r.correlation_length = value.get<double>();
+    if (key == "s2_integral_range") r.integral_range = value.get<double>();
+  }
 }
 
 namespace log_events {
