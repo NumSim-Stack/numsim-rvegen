@@ -70,6 +70,32 @@ def test_schema_fields():
     assert w["n_segments_per_yarn"]["required"] is False
 
 
+def test_schema_of_every_type():
+    s = rvegen.schema()
+    assert set(s) == {"distributions", "direction_distributions", "shapes",
+                      "generator", "termination", "postprocess"}
+    assert s["generator"]["weave"] == rvegen.generators.schema("weave")
+    assert set(s["shapes"]) == set(rvegen.shapes.keys())
+
+
+def test_schema_kinds_do_not_depend_on_the_platform():
+    s = rvegen.schema()
+    kinds = {f["type"] for types in s.values() for params in types.values()
+             for f in params.values()}
+    assert kinds <= {"double", "float", "bool", "string", "string_or_object",
+                     "integer", "list[double]", "list[integer]", "list[string]"}
+    assert rvegen.generators.schema("weave")["n_warp_yarns"]["type"] == "integer"
+    for types in s.values():
+        for params in types.values():
+            for f in params.values():
+                assert abs(f.get("max", 0)) < 2**53
+                assert abs(f.get("min", 0)) < 2**53
+
+
+def test_schema_is_exported():
+    assert "schema" in rvegen.__all__
+
+
 def test_schema_unknown_type():
     with pytest.raises(KeyError):
         rvegen.generators.schema("no_such_generator")

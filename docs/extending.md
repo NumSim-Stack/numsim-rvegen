@@ -217,6 +217,14 @@ aligned with the axes and too large for a thin one at an angle.
   `README.md` with `python3 tests/readme_types_check.py --rvegen build/rvegen
   --readme README.md --update`; the `readme_type_catalogue` test fails when it
   is out of date.
+- `rvegen --schema TYPE` prints the parameters as a form would show them.
+  Declare a default where the parameter is declared, with
+  `optional<T>(name, value)` (or `set_default`), and read it in the
+  constructor without a fallback of your own: `no_constructor_default` fails
+  on `handler.contains("k") ? ... : ...` and similar. A parameter that is
+  neither required nor defaulted prints `"optional": true`; `schema_cli_test`
+  fails until it is added to `unset_fields` in `tests/schema_cli_test.cpp`
+  with the reason (leaving it out means "not set"), or given a default.
 - `ctest -R schema_audit_test` checks that every schema field carries a
   description and that integral fields have a range or unit.
 - Add an example config under `examples/`; every file there gets a

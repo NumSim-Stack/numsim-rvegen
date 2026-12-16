@@ -363,6 +363,33 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# rvegen CLI.
+#
+# Production executable: argv -> JSON config -> registries -> pipeline -> file.
+# CLI11 is looked up (and fetched) only when the CLI is built; the tests that
+# run the executable are skipped without it.
+# ---------------------------------------------------------------------------
+option(RVEGEN_BUILD_CLI "Build the rvegen command line app (needs CLI11)" ON)
+if(RVEGEN_BUILD_CLI)
+  find_package(CLI11 2.4 QUIET)
+  if(NOT CLI11_FOUND)
+    message(STATUS "CLI11 not found, fetching with FetchContent...")
+    FetchContent_Declare(
+      CLI11
+      GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
+      GIT_TAG 6c7b07a878ad834957b98d0f9ce1dbe0cb204fc9  # v2.4.2
+    )
+    FetchContent_MakeAvailable(CLI11)
+  endif()
+  add_executable(rvegen apps/rvegen_cli.cpp)
+  target_link_libraries(rvegen PRIVATE
+      ${RVEGEN_LINK}
+      nlohmann_json::nlohmann_json
+      CLI11::CLI11
+  )
+endif()
+
+# ---------------------------------------------------------------------------
 # Tests. Gated on BUILD_TESTING (CTest convention) so consumers that pull
 # rvegen via add_subdirectory (e.g. Tessera) can disable rvegen's tests
 # from registering into the parent CTest database with `set(BUILD_TESTING
@@ -463,14 +490,16 @@ target_link_libraries(rvegen_deterministic_generators_test PRIVATE
 )
 add_test(NAME deterministic_generators_test COMMAND rvegen_deterministic_generators_test)
 
-add_executable(rvegen_phases_test tests/phases_test.cpp)
-target_link_libraries(rvegen_phases_test PRIVATE
-    ${RVEGEN_LINK}
-    nlohmann_json::nlohmann_json
-)
-add_test(NAME phases_test COMMAND rvegen_phases_test
-    $<TARGET_FILE:rvegen>
-    ${CMAKE_CURRENT_SOURCE_DIR}/examples/phases_voxel.json)
+if(TARGET rvegen)
+  add_executable(rvegen_phases_test tests/phases_test.cpp)
+  target_link_libraries(rvegen_phases_test PRIVATE
+      ${RVEGEN_LINK}
+      nlohmann_json::nlohmann_json
+  )
+  add_test(NAME phases_test COMMAND rvegen_phases_test
+      $<TARGET_FILE:rvegen>
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/phases_voxel.json)
+endif()
 
 add_executable(rvegen_pipeline_test tests/pipeline_test.cpp)
 target_link_libraries(rvegen_pipeline_test PRIVATE
@@ -718,6 +747,20 @@ target_link_libraries(rvegen_schema_construct_test PRIVATE
 )
 add_test(NAME schema_construct_test COMMAND rvegen_schema_construct_test)
 
+# `rvegen --schema` against the registries, the reader and the examples.
+if(TARGET rvegen)
+  add_executable(rvegen_schema_cli_test tests/schema_cli_test.cpp)
+  target_link_libraries(rvegen_schema_cli_test PRIVATE
+      ${RVEGEN_LINK}
+      nlohmann_json::nlohmann_json
+  )
+  target_include_directories(rvegen_schema_cli_test PRIVATE apps)
+  add_dependencies(rvegen_schema_cli_test rvegen)
+  add_test(NAME schema_cli_test
+           COMMAND rvegen_schema_cli_test $<TARGET_FILE:rvegen>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/examples)
+endif()
+
 add_executable(rvegen_voronoi_robustness_test tests/voronoi_robustness_test.cpp)
 target_link_libraries(rvegen_voronoi_robustness_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME voronoi_robustness_test COMMAND rvegen_voronoi_robustness_test)
@@ -779,33 +822,24 @@ endif()
 
 endif() # NOT DEFINED BUILD_TESTING OR BUILD_TESTING
 
-# ---------------------------------------------------------------------------
-# rvegen CLI.
-#
-# Production executable: argv → JSON config → registries → pipeline → file.
-# ---------------------------------------------------------------------------
-add_executable(rvegen apps/rvegen_cli.cpp)
-target_link_libraries(rvegen PRIVATE
-    ${RVEGEN_LINK}
-    nlohmann_json::nlohmann_json
-)
-
 # Install rules only for a top-level build. When rvegen is pulled in with
 # add_subdirectory (e.g. by the Python wheel build, python/CMakeLists.txt),
 # its dependencies may be FetchContent'd targets that are in no export set,
 # so install(EXPORT) would fail at generate time, and the wheel must not
 # ship the CLI / headers anyway.
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+if(TARGET rvegen)
 install(TARGETS rvegen
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+endif()
 
 # `cmake --build build --target gallery` renders every config in examples/
 # into docs/gallery/ (PNGs plus a README.md index). Not part of `all`:
 # it needs Python 3 with numpy + matplotlib, and optionally Inkscape,
 # Chrome and gmsh for the SVG, three.js and .geo outputs.
 find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_Interpreter_FOUND)
+if(Python3_Interpreter_FOUND AND TARGET rvegen)
     add_custom_target(gallery
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/make_gallery.py
@@ -911,6 +945,7 @@ foreach(_license_file LICENSE THIRD_PARTY_NOTICES.md)
   )
 endforeach()
 
+if(TARGET rvegen)
 add_test(
     NAME cli_circles_example
     COMMAND rvegen ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json
@@ -1106,7 +1141,7 @@ endforeach()
 add_test(NAME cli_rejects_unknown_option
   COMMAND rvegen --chekc ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
 set_tests_properties(cli_rejects_unknown_option PROPERTIES
-  PASS_REGULAR_EXPRESSION "unknown option '--chekc'" LABELS "cli")
+  PASS_REGULAR_EXPRESSION "argument was not expected: --chekc" LABELS "cli")
 
 # Under-fill is visible (#119): the two configs of the issue stop at
 # max_attempts below their volume-fraction target. Without --strict that is
@@ -1165,7 +1200,7 @@ add_test(NAME cli_rejects_quiet_with_verbose
   COMMAND rvegen --quiet --verbose
           ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
 set_tests_properties(cli_rejects_quiet_with_verbose PROPERTIES
-  PASS_REGULAR_EXPRESSION "--quiet and --verbose exclude each other" LABELS "cli")
+  PASS_REGULAR_EXPRESSION "--quiet excludes --verbose" LABELS "cli")
 add_test(NAME cli_rejects_option_as_directory
   COMMAND rvegen --output-dir --quiet
           ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
@@ -1177,12 +1212,49 @@ add_test(NAME cli_rejects_missing_output_dir
 set_tests_properties(cli_rejects_missing_output_dir PROPERTIES
   PASS_REGULAR_EXPRESSION "\\(--output-dir\\) is not an existing directory" LABELS "cli")
 
+# Usage errors of the command line: each runs rvegen with the arguments and
+# expects the message.
+set(_cfg ${CMAKE_CURRENT_SOURCE_DIR}/examples/circles_in_unit_box.json)
+function(rvegen_usage_test name regex)
+  add_test(NAME cli_usage_${name} COMMAND rvegen ${ARGN})
+  set_tests_properties(cli_usage_${name} PROPERTIES
+    PASS_REGULAR_EXPRESSION "${regex}" LABELS "cli")
+endfunction()
+rvegen_usage_test(empty_output_dir "option '--output-dir' needs a directory"
+  --output-dir= ${_cfg})
+rvegen_usage_test(dash_input_dir "option '--input-dir' needs a directory"
+  --input-dir -x ${_cfg})
+rvegen_usage_test(option_before_ensemble "cannot be combined with ensemble"
+  --check ensemble ${_cfg} --seeds 1 --sizes 1)
+rvegen_usage_test(quiet_before_ensemble "cannot be combined with ensemble"
+  --quiet ensemble ${_cfg} --seeds 1 --sizes 1)
+rvegen_usage_test(config_before_ensemble "cannot be combined with ensemble"
+  ${_cfg} ensemble ${_cfg} --seeds 1 --sizes 1)
+rvegen_usage_test(flag_with_value "disallowed flag override"
+  --check=false ${_cfg})
+rvegen_usage_test(flag_with_true_value "flag '--check' takes no value"
+  --check=true ${_cfg})
+rvegen_usage_test(signed_first_seed "needs a whole number"
+  ensemble ${_cfg} --seeds 1 --sizes 1 --first-seed +5)
+if(UNIX)
+  add_test(NAME cli_usage_empty_schema_type
+           COMMAND sh -c "\"$1\" --schema \"\"" sh $<TARGET_FILE:rvegen>)
+  set_tests_properties(cli_usage_empty_schema_type PROPERTIES
+    PASS_REGULAR_EXPRESSION "unknown type ''" LABELS "cli")
+  add_test(NAME cli_usage_empty_output_dir_argument
+           COMMAND sh -c "\"$1\" --output-dir \"\" \"$2\"" sh $<TARGET_FILE:rvegen> ${_cfg})
+  set_tests_properties(cli_usage_empty_output_dir_argument PROPERTIES
+    PASS_REGULAR_EXPRESSION "option '--output-dir' needs a directory" LABELS "cli")
+endif()
+endif() # TARGET rvegen
+
 # Output-checking CLI tests (#85): one test per config in examples/. Exit
 # status and stdout are not enough, so tests/cli_example_check.py runs the
 # CLI and then inspects every file the config's postprocess entries wrote
 # (voxel/VTK header vs value count, SVG as XML, statistics CSV, .geo through
 # gmsh when found). Needs Python 3.
 if(Python3_Interpreter_FOUND)
+  if(TARGET rvegen)
   file(GLOB _rvegen_example_configs CONFIGURE_DEPENDS
        ${CMAKE_CURRENT_SOURCE_DIR}/examples/*.json)
   foreach(_cfg IN LISTS _rvegen_example_configs)
@@ -1199,6 +1271,7 @@ if(Python3_Interpreter_FOUND)
       TIMEOUT 900 LABELS "cli"
       SKIP_RETURN_CODE 77)
   endforeach()
+  endif()
 
   # The checker must reject an under-filled RVE: this config stops at
   # max_attempts 50 far below its volume-fraction target. The test passes
@@ -1211,6 +1284,12 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_std_distribution_check.py
             ${CMAKE_CURRENT_SOURCE_DIR})
+  # No default of a declared parameter hidden in a constructor: it is
+  # declared with the parameter, where `rvegen --schema` reads it.
+  add_test(NAME no_constructor_default
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_constructor_default_check.py
+            ${CMAKE_CURRENT_SOURCE_DIR})
   # No "Lz > 0 means 3D" and no "whichever of area and volume is not zero"
   # outside the domain type (#122).
   add_test(NAME no_dimension_inference
@@ -1220,7 +1299,7 @@ if(Python3_Interpreter_FOUND)
   # Periodic packs generated with a minimum gap mesh without errors, 20
   # seeds each in 2D and 3D (#111), and without element edges below 0.2 x
   # the smallest mesh size (#150). Needs gmsh.
-  if(RVEGEN_GMSH_EXECUTABLE)
+  if(TARGET rvegen AND RVEGEN_GMSH_EXECUTABLE)
     add_test(NAME gmsh_min_gap
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/tests/gmsh_min_gap_check.py
@@ -1235,6 +1314,7 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME benchmark_script_self_test
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_benchmarks.py --self-test)
+  if(TARGET rvegen)
   add_test(NAME benchmark_script_smoke
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_benchmarks.py
@@ -1242,10 +1322,12 @@ if(Python3_Interpreter_FOUND)
             --filter "^(circles_periodic_1000|voronoi_2d_1000|write_gmsh_geo_2d)$"
             --repeat 1
             --out ${CMAKE_CURRENT_BINARY_DIR}/benchmark_smoke)
+  endif()
   add_test(NAME no_dimension_inference_self_test
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_dimension_inference_check.py
             --self-test)
+  if(TARGET rvegen)
   add_test(NAME cli_check_rejects_underfill
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_example_check.py
@@ -1254,11 +1336,13 @@ if(Python3_Interpreter_FOUND)
   set_tests_properties(cli_check_rejects_underfill PROPERTIES
     TIMEOUT 300 LABELS "cli"
     PASS_REGULAR_EXPRESSION "FAIL: volume fraction [0-9.]+ not within")
+  endif()
   add_test(NAME cli_check_selftest
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_example_check.py --self-test)
   set_tests_properties(cli_check_selftest PROPERTIES LABELS "cli")
 
+  if(TARGET rvegen)
   # The README type catalogue is generated from `rvegen --list-types`.
   add_test(NAME readme_type_catalogue
     COMMAND ${Python3_EXECUTABLE}
@@ -1286,6 +1370,7 @@ if(Python3_Interpreter_FOUND)
             --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples
             --work ${CMAKE_CURRENT_BINARY_DIR}/three_js_page_check)
   set_tests_properties(three_js_page_check PROPERTIES TIMEOUT 900 LABELS "cli")
+  endif()
 
   # Gallery smoke: render every example into a scratch directory. Needs
   # numpy + matplotlib; Inkscape / Chrome / gmsh are optional and skipped
@@ -1297,6 +1382,7 @@ if(Python3_Interpreter_FOUND)
     RESULT_VARIABLE _rvegen_py_plot_rc
     OUTPUT_QUIET ERROR_QUIET)
   if(_rvegen_py_plot_rc EQUAL 0)
+    if(TARGET rvegen)
     add_test(NAME gallery_smoke
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/scripts/make_gallery.py
@@ -1311,6 +1397,7 @@ if(Python3_Interpreter_FOUND)
               --rvegen $<TARGET_FILE:rvegen>
               --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples)
     set_tests_properties(gallery_script_check PROPERTIES TIMEOUT 900 LABELS "cli")
+    endif()
     # The committed docs/gallery index and PNGs must list exactly what the
     # script generates from examples/ (renders nothing).
     add_test(NAME gallery_index_check

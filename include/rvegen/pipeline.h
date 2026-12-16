@@ -24,6 +24,7 @@
 // there and compiled once in src/. Include the headers of the types you use
 // besides (or rvegen.h for all of them).
 #include "pipeline_types.h"
+#include "top_level_keys.h"
 
 #if !defined(RVEGEN_PIPELINE_DECLARATIONS_ONLY)
 
@@ -112,11 +113,6 @@ inline void register_all_types() {
 #endif
 
 namespace detail {
-
-inline constexpr std::array<char const*, 11> top_level_keys{
-    "domain_box", "seed", "distributions", "direction_distributions",
-    "shapes", "generator", "termination", "postprocess", "phases",
-    "phase_assignment", "strict"};
 
 // Levenshtein distance (two rows; the keys are a few characters long).
 [[nodiscard]] inline std::size_t edit_distance(std::string_view a,
