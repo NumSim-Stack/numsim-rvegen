@@ -900,6 +900,7 @@ install(TARGETS rvegen_lib
 
 # three.js r160 for the offline viewer ("three_js": "embed").
 install(FILES external/three/three.module.min.js external/three/OrbitControls.js
+              external/three/rve-viewer.js
               external/three/LICENSE external/three/README.md
     DESTINATION ${CMAKE_INSTALL_DATADIR}/rvegen/three
 )
@@ -1380,6 +1381,13 @@ if(Python3_Interpreter_FOUND)
             --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples
             --work ${CMAKE_CURRENT_BINARY_DIR}/three_js_page_check)
   set_tests_properties(three_js_page_check PROPERTIES TIMEOUT 900 LABELS "cli")
+  add_test(NAME geometry_model_check
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/geometry_model_check.py
+            --rvegen $<TARGET_FILE:rvegen>
+            --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples
+            --work ${CMAKE_CURRENT_BINARY_DIR}/geometry_model_check)
+  set_tests_properties(geometry_model_check PROPERTIES TIMEOUT 120 LABELS "cli")
   endif()
 
   # Gallery smoke: render every example into a scratch directory. Needs

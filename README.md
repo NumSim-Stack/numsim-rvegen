@@ -320,6 +320,8 @@ declared by its static `parameters()` method):
 |                 | `svg`                      | `output_path`, `canvas_width` (2D picture) |
 |                 | `svg_3d`                   | `output_path`, `canvas_width` (projected 3D picture) |
 |                 | `three_js`                 | `output_path` (HTML viewer); `three_js`: `cdn` (default: loads three.js from unpkg.com, needs network access) or `embed` (inlined, about 0.9 MB more, works offline); instanced shapes, about 2 MB per 100000 spheres; colours by phase |
+|                 | `geometry_model`           | `output_path` (versioned JSON geometry with phase, entity and periodic group IDs; [format](docs/geometry_model.md)) |
+|                 | `geometry_view`            | `output_path` (offline HTML viewer using the same JavaScript module as the Workbench); optional `model_path` from an earlier `geometry_model` step, `three_js_dir` |
 |                 | `statistics`               | `output_path` (CSV), `nx`, `ny`, `nz` (3D), `nbins`; optional `periodic`, `phase_correlations`: exact two-point probability S2, radial and along each axis, per phase; radial distribution g(r) |
 |                 | `run_summary`              | `output_path` (JSON): rvegen version, seed, the config, the generation report, shape count and volume fraction |
 |                 | `grain_orientations`       | `output_path`, `format` (`table`, `vtk` with `nx`, `ny`, `nz`, or `misorientation` with `bins`): the crystal orientation per grain, see below |
