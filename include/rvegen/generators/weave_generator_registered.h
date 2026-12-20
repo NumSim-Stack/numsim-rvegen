@@ -49,6 +49,7 @@ template <typename T>
       .template add<min_only<T{0}>>()
       .template add<numsim_core::description_label<"full thickness (in z) of flat yarns (length, >= 0; 0 = round yarns)">>();
   s.template optional<std::string>("yarn_section", std::string{"ellipse"})
+      .template add<string_choices>(std::vector<std::string>{"ellipse", "lenticular"})
       .template add<numsim_core::description_label<"outline of flat yarns: ellipse or lenticular (two circular arcs); default ellipse">>();
   return s;
 }
@@ -60,6 +61,7 @@ inline void add_weave_optionals(parameter_controller_t& s) {
       .template add<min_only<std::size_t{2}>>()
       .template add<numsim_core::description_label<"centerline samples per yarn (>= 2, default 32)">>();
   s.template optional<std::string>("pattern", std::string{"plain"})
+      .template add<string_choices>(std::vector<std::string>{"plain", "twill_2_2", "satin_5"})
       .template add<numsim_core::description_label<"interlacing pattern: plain, twill_2_2 or satin_5 (default plain)">>();
   s.template optional<std::string>("warp_phase_name", std::string{})
       .template add<numsim_core::description_label<"optional phase name for warp yarns">>();

@@ -207,6 +207,7 @@ public:
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"destination path for the three.js HTML viewer">>();
     s.template optional<std::string>("three_js", std::string{"cdn"})
+      .template add<string_choices>(std::vector<std::string>{"cdn", "embed"})
         .template add<numsim_core::description_label<"'cdn' (the page loads three.js from unpkg.com and needs network access) or 'embed' (three.js inlined, about 0.9 MB more; the page works offline)">>();
     s.template optional<std::string>("three_js_dir", std::string{})
         .template add<numsim_core::description_label<"'embed': directory with three.module.min.js and OrbitControls.js (default: $RVEGEN_THREE_JS_DIR, else the copy the build or install provides)">>();

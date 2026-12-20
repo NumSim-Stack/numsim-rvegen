@@ -87,10 +87,12 @@ void fail(std::string const& what) {
 struct scratch_files {
   std::filesystem::path const stl{"schema_cli_test.stl"};
   std::filesystem::path const err{"schema_cli_test.err"};
+  std::filesystem::path const bad_choice{"schema_cli_bad_choice.json"};
   ~scratch_files() {
     std::error_code ignored;
     std::filesystem::remove(stl, ignored);
     std::filesystem::remove(err, ignored);
+    std::filesystem::remove(bad_choice, ignored);
   }
 };
 scratch_files const scratch;
@@ -237,6 +239,7 @@ std::set<std::string> const unset_fields{
 // A value of the field's declared kind inside its range; an absent bound is
 // no bound.
 json sample_value(std::string const& key, json const& field) {
+  if (field.contains("enum")) return field.at("enum").front();
   std::string const t = field.at("type");
   if (t == "double" || t == "float" || is_integer_kind(t)) {
     bool const has_lo = field.contains("min"), has_hi = field.contains("max");
@@ -296,6 +299,49 @@ json required_spec(std::string const& type, json const& params) {
     if (field.at("required").get<bool>()) spec[key] = sample_value(key, field);
   adjust(spec, type);
   return spec;
+}
+
+void check_choices(std::string const& cli, json const& schema) {
+  struct choice_field {
+    std::string section, type, field;
+    json options;
+  };
+  const std::vector<choice_field> fields{
+      {"generator", "voronoi_3d", "backend", {"auto", "in_house", "voro_pp"}},
+      {"generator", "voronoi_2d", "orientations", {"none", "random", "fibre", "file"}},
+      {"generator", "voronoi_3d", "orientations", {"none", "random", "fibre", "file"}},
+      {"generator", "voronoi_2d", "orientation_format", {"bunge_degrees", "bunge_radians", "quaternion"}},
+      {"generator", "voronoi_3d", "orientation_format", {"bunge_degrees", "bunge_radians", "quaternion"}},
+      {"generator", "weave", "pattern", {"plain", "twill_2_2", "satin_5"}},
+      {"generator", "tow_weave", "pattern", {"plain", "twill_2_2", "satin_5"}},
+      {"generator", "weave", "yarn_section", {"ellipse", "lenticular"}},
+      {"generator", "tow_weave", "yarn_section", {"ellipse", "lenticular"}},
+      {"shapes", "mesh_inclusion_input", "orientation", {"none", "uniform", "euler_zyz"}},
+      {"postprocess", "grain_orientations", "format", {"table", "vtk", "misorientation"}},
+      {"postprocess", "three_js", "three_js", {"cdn", "embed"}},
+  };
+  for (auto const& [section, type, field, options] : fields) {
+    auto const& params = schema.at(section).at(type);
+    if (params.at(field).value("enum", json{}) != options)
+      fail(section + "/" + type + "." + field + ": incorrect enum");
+    auto spec = required_spec(type, params);
+    spec[field] = "invalid_test_choice";
+    json cfg{{"domain_box", {1.0, 1.0, type == "voronoi_2d" ? 0.0 : 1.0}},
+             {"generator", {{"type", "voronoi_3d"}, {"n_seeds", 4}}},
+             {"distributions", {{"d", {{"type", "constant"}, {"value", 0.5}}}}}};
+    cfg[section] = section == "generator" ? spec : json::array({spec});
+    {
+      std::ofstream out{scratch.bad_choice};
+      out << cfg;
+    }
+    const std::string error = "unknown " + field + " 'invalid_test_choice'";
+    const auto checked = run_cli(cli + " --check " + scratch.bad_choice.string());
+    const auto generated = run_cli(cli + " " + scratch.bad_choice.string());
+    if (!checked.failed() || checked.err.find(error) == std::string::npos)
+      fail("--check did not refuse " + type + "." + field, checked);
+    if (!generated.failed() || generated.err.find(error) == std::string::npos)
+      fail("generation did not refuse " + type + "." + field, generated);
+  }
 }
 
 // An integral parameter has whichever of the reader's integral types the
@@ -759,6 +805,7 @@ int main(int argc, char** argv) {
   check_fields(schema);
   check_portable_bounds();
   check_unset_fields(schema);
+  check_choices(cli, schema);
 
   rvegen::register_all_types();
   std::mt19937 engine{42};

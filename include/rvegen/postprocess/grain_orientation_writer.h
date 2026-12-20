@@ -104,6 +104,7 @@ public:
     p.template required<std::string>("output_path")
         .template add<numsim_core::description_label<"destination path">>();
     p.template optional<std::string>("format", std::string{"table"})
+      .template add<string_choices>(std::vector<std::string>{"table", "vtk", "misorientation"})
         .template add<numsim_core::description_label<"'table' (CSV: grain id, quaternion, Bunge angles), 'vtk' (voxel grid with the orientation per cell) or 'misorientation' (CSV: distribution of the cubic disorientation angle)">>();
     p.template optional<std::size_t>("nx", std::size_t{0})
         .template add<numsim_core::unit_label<"cells">>()
