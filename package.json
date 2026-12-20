@@ -1,0 +1,13 @@
+{
+  "name": "@numsim/rve-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": ["external/three/rve-viewer.js", "LICENSE"],
+  "exports": {
+    ".": "./external/three/rve-viewer.js"
+  },
+  "peerDependencies": {
+    "three": "^0.160.0"
+  }
+}

@@ -103,6 +103,8 @@ def main() -> int:
         config["postprocess"] = [
             {"type": "three_js", "output_path": f"{example}-embed.html", "three_js": "embed"},
             {"type": "three_js", "output_path": f"{example}-cdn.html"},
+            {"type": "geometry_model", "output_path": f"{example}-model.json"},
+            {"type": "geometry_view", "output_path": f"{example}-model.html"},
         ]
         cfg = work / f"{example}.json"
         cfg.write_text(json.dumps(config))
@@ -113,6 +115,14 @@ def main() -> int:
             continue
 
         embed = work / f"{example}-embed.html"
+        model = json.loads((work / f"{example}-model.json").read_text())
+        if model.get("format") != "rvegen-geometry-model" or model.get("version") != 1:
+            errors.append(f"{example}: geometry model format is wrong")
+        if len({entity["id"] for entity in model["entities"]}) != len(model["entities"]):
+            errors.append(f"{example}: geometry IDs are not unique")
+        model_page = work / f"{example}-model.html"
+        if body_state(browser, model_page) != f"rendered {len(model['entities'])}":
+            errors.append(f"{example}: shared viewer did not render the model offline")
         if "unpkg.com/three" in embed.read_text():
             errors.append(f"{example}: the embedded page still loads three.js from unpkg.com")
         # What the page holds: the instances and the shapes merged into meshes.
