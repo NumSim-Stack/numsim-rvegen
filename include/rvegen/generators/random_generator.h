@@ -31,6 +31,7 @@ namespace rvegen {
 template <typename T = double>
 class random_generator final : public rve_generator_base<T> {
 public:
+  using base = rve_generator_base<T>;
   using value_type = T;
   using shape_vector = typename rve_generator_base<T>::shape_vector;
   using input_vector = typename rve_generator_base<T>::input_vector;
@@ -41,6 +42,7 @@ public:
 
   explicit random_generator(parameter_handler_t const& handler)
       : _max_attempts{handler.template get<std::size_t>("max_attempts")},
+        _max_shapes{base::max_shapes_in(handler)},
         _gap{handler} {}
 
   [[nodiscard]] static parameter_controller_t parameters() {
@@ -48,6 +50,7 @@ public:
     p.template required<std::size_t>("max_attempts")
         .template add<min_only<std::size_t{1}>>()
         .template add<numsim_core::description_label<"maximum placement attempts before giving up">>();
+    base::declare_max_shapes(p);
     placement_gap<T>::declare(p);
     return p;
   }
@@ -82,7 +85,7 @@ public:
     running_volume_fraction<value_type> filled{domain_box};
     bool done = termination.is_met(accepted, true, tally);
 
-    while (!done && attempts < _max_attempts) {
+    while (!done && attempts < _max_attempts && accepted.size() < _max_shapes) {
       if (opts.cancel()) {
         this->record_report(termination, accepted, true, attempts,
                             _max_attempts, stop_reason::cancelled);
@@ -122,7 +125,7 @@ public:
 
     this->record_report(termination, accepted, true, attempts,
                         _max_attempts,
-                        done ? stop_reason::reached : stop_reason::max_attempts);
+                        base::placement_reason(done, accepted.size() == _max_shapes));
     return accepted;
   }
 
@@ -135,6 +138,7 @@ public:
 
 private:
   std::size_t _max_attempts{100'000};
+  std::size_t _max_shapes{base::unlimited_shapes};
   placement_gap<T> _gap{};
 };
 

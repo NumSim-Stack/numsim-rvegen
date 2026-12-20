@@ -130,7 +130,7 @@ struct target_not_reached : std::runtime_error {
           {"min_gap_relative", r.min_gap_relative},
           {"wall_gap", r.wall_gap},
           {"stop_reason", to_string(r.reason)},
-          {"target_reached", !r.target_missed()}};
+          {"target_reached", r.target_reached()}};
 }
 
 // What every entry of "shapes" proposed (generation_report::proposals), for

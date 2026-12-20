@@ -530,6 +530,36 @@ void test_run_summary() {
   REQUIRE(msg.find("output_path is empty") != std::string::npos);
 }
 
+void test_max_shapes_caps_primary_placements() {
+  constexpr std::size_t cap = 4;
+  for (std::string const generator : {"only_inside", "random", "periodic", "dense_periodic"}) {
+    auto cfg = config(generator, {{"type", "number_of_inclusions"}, {"target", cap + 1}}, 100000);
+    cfg["generator"]["max_shapes"] = cap;
+    if (generator == "dense_periodic") cfg["generator"].erase("max_attempts");
+    sinks s;
+    auto capped = rvegen::generate(cfg, s.log);
+    REQUIRE(primaries(capped) == cap);
+    REQUIRE(capped.report.reason == stop_reason::max_shapes);
+    REQUIRE(capped.report.target_missed());
+    REQUIRE(rvegen::report_to_json(capped.report).at("stop_reason") == "max_shapes");
+    REQUIRE(rvegen::report_to_json(capped.report).at("target_reached") == false);
+
+    cfg["termination"]["target"] = cap;
+    auto reached = rvegen::generate(cfg, s.log);
+    REQUIRE(primaries(reached) == cap);
+    REQUIRE(reached.report.reason == stop_reason::reached);
+    REQUIRE(!reached.report.target_missed());
+
+    if (generator != "dense_periodic") {
+      cfg["termination"] = {{"type", "until_full"}};
+      auto full = rvegen::generate(cfg, s.log);
+      REQUIRE(primaries(full) == cap);
+      REQUIRE(full.report.reason == stop_reason::max_shapes);
+      REQUIRE(rvegen::report_to_json(full.report).at("target_reached") == false);
+    }
+  }
+}
+
 void test_version() {
 #ifdef RVEGEN_EXPECTED_VERSION
   REQUIRE(std::string_view{rvegen::version} == RVEGEN_EXPECTED_VERSION);
@@ -548,6 +578,7 @@ int main() {
     test_summary_text();
     test_pipeline_strict();
     test_run_summary();
+    test_max_shapes_caps_primary_placements();
     test_version();
   } catch (std::exception const& e) {
     std::cerr << "uncaught exception: " << e.what() << "\n";

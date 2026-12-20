@@ -377,7 +377,7 @@ measure_realisation(nlohmann::json const& config, std::uint64_t seed, double siz
   auto const& box = result.domain_box;
   const int dimension = box.is_3d() ? 3 : 2;
   row.box = {box[0], box[1], box.is_3d() ? box[2] : 0.0};
-  row.reached = !result.report.target_missed();
+  row.reached = result.report.target_reached();
 
   const double pi = 3.14159265358979323846;
   double measure = 0.0, sum = 0.0, sum2 = 0.0;

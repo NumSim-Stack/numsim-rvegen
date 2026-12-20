@@ -19,12 +19,14 @@ enum class stop_reason {
   max_attempts,  // the generator ran out of attempts first
   cancelled,     // the cancel callback asked it to stop
   no_inputs,     // there was no shape input to draw from
+  max_shapes,    // the configured placement cap was reached first
 };
 
 [[nodiscard]] constexpr char const* to_string(stop_reason r) noexcept {
   switch (r) {
     case stop_reason::reached:      return "reached";
     case stop_reason::max_attempts: return "max_attempts";
+    case stop_reason::max_shapes:   return "max_shapes";
     case stop_reason::cancelled:    return "cancelled";
     case stop_reason::no_inputs:    return "no_inputs";
   }
@@ -105,6 +107,10 @@ struct generation_report {
 
   [[nodiscard]] bool target_missed() const noexcept {
     return has_target && reason != stop_reason::reached;
+  }
+
+  [[nodiscard]] bool target_reached() const noexcept {
+    return reason != stop_reason::max_shapes && !target_missed();
   }
 
   // One line: "volume_fraction: reached 0.223 of 0.35 after 50 attempts
