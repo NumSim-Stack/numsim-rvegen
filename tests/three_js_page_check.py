@@ -123,6 +123,18 @@ def main() -> int:
         model_page = work / f"{example}-model.html"
         if body_state(browser, model_page) != f"rendered {len(model['entities'])}":
             errors.append(f"{example}: shared viewer did not render the model offline")
+        control_page = work / f"{example}-controls.html"
+        first_id = model["entities"][0]["id"]
+        phase_id = model["entities"][0]["phase_id"]
+        exercise = ("<script>window.addEventListener('load', () => { try { "
+                    f"const v = window.rvegenViewer; v.setVisible({first_id}, false); "
+                    f"v.setVisible({first_id}, true); v.setPhaseVisible({json.dumps(phase_id)}, false); "
+                    f"v.setPhaseVisible({json.dumps(phase_id)}, true); v.setSelected({first_id}); "
+                    "v.setSelected(null); document.body.dataset.controls = 'ok'; } catch (e) { "
+                    "document.body.dataset.controls = e.message; } });</script>")
+        control_page.write_text(model_page.read_text().replace("</body>", exercise + "</body>"))
+        if 'data-controls="ok"' not in chrome(browser, control_page, "--dump-dom"):
+            errors.append(f"{example}: shared viewer controls failed")
         if "unpkg.com/three" in embed.read_text():
             errors.append(f"{example}: the embedded page still loads three.js from unpkg.com")
         # What the page holds: the instances and the shapes merged into meshes.
