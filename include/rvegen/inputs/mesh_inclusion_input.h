@@ -140,6 +140,7 @@ public:
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the placed mesh's centre z-coordinate">>();
     s.template optional<std::string>("orientation", std::string{"none"})
+      .template add<string_choices>(std::vector<std::string>{"none", "uniform", "euler_zyz"})
         .template add<numsim_core::description_label<"optional orientation mode: 'none' (default), 'uniform' (isotropic random rotation via Shoemake uniform quaternion; needs orientation_dist) or 'euler_zyz' (needs euler_alpha_dist, euler_beta_dist, euler_gamma_dist)">>();
     s.template insert<std::string>("orientation_dist")
         .template add<numsim_core::description_label<"for orientation 'uniform': name of a distribution sampling U(0, 1); three draws per placed shape">>();

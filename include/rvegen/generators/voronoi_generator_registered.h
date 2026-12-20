@@ -65,6 +65,7 @@ inline void add_voronoi_fields(parameter_controller_t& s) {
       .template add<numsim_core::description_label<"periodic tessellation: cells crossing a face are emitted with their wrapped copies (default false)">>();
   // Crystal orientations (#114), one per grain.
   s.template optional<std::string>("orientations", std::string{"none"})
+      .template add<string_choices>(std::vector<std::string>{"none", "random", "fibre", "file"})
       .template add<numsim_core::description_label<"crystal orientation per grain: 'none', 'random' (no texture), 'fibre' (a crystal axis along a sample axis) or 'file' (a list)">>();
   s.template insert<std::uint64_t>("orientation_seed")
       .template add<min_only<std::uint64_t{0}>>()
@@ -80,6 +81,7 @@ inline void add_voronoi_fields(parameter_controller_t& s) {
   s.template insert<std::string>("orientation_path")
       .template add<numsim_core::description_label<"orientations 'file': text file with one orientation per line, in grain order">>();
   s.template optional<std::string>("orientation_format", std::string{"bunge_degrees"})
+      .template add<string_choices>(std::vector<std::string>{"bunge_degrees", "bunge_radians", "quaternion"})
       .template add<numsim_core::description_label<"orientations 'file': 'bunge_degrees' (phi1 Phi phi2), 'bunge_radians' or 'quaternion' (w x y z)">>();
 }
 
@@ -286,6 +288,7 @@ public:
     detail::add_voronoi_fields(s);
     s.template insert<std::string>("backend")
         .template add<numsim_core::set_default>(std::string{"auto"})
+      .template add<string_choices>(std::vector<std::string>{"auto", "in_house", "voro_pp"})
         .template add<numsim_core::description_label<"tessellation backend: auto, in_house or voro_pp (default auto: Voro++ when built with it)">>();
     s.template insert<bool>("allow_slow_backend")
         .template add<numsim_core::set_default>(false)

@@ -20,6 +20,7 @@
 // in "min" / "max"), "list[double]", "list[integer]", "list[string]", and
 // "unknown" for a kind the config reader does not support.
 //
+// "enum" lists all accepted values of a string option that has fixed choices.
 // "min"/"max" appear when a range hint is attached, except a type limit of
 // magnitude 2^53 or more, which is not printed: the 64-bit integer limits
 // (a JSON number cannot hold them exactly) and the limits of double, which
@@ -103,6 +104,10 @@ inline bool describe_if(schema_base_t const& base, char const* type_name,
       out["description"] = std::string{d->description_text()};
     if (auto const* u = dynamic_cast<numsim_core::units_hint_base const*>(c))
       out["unit"] = std::string{u->units()};
+    if constexpr (std::is_same_v<T, std::string>) {
+      if (auto const* choices = dynamic_cast<string_choices<T, std::string, parameter_handler_t> const*>(c))
+        out["enum"] = choices->values();
+    }
     if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>) {
       if (auto const* r = dynamic_cast<numsim_core::range_hint_base const*>(c)) {
         auto const lo = std::any_cast<T>(r->min_value());
