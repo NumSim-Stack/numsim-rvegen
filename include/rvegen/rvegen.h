@@ -159,5 +159,7 @@
 #include "postprocess/svg_writer.h"
 #include "postprocess/svg_3d_writer.h"
 #include "postprocess/three_js_writer.h"
+#include "postprocess/geometry_model_writer.h"
+#include "postprocess/geometry_view_writer.h"
 #include "postprocess/voxel_writer.h"
 #include "postprocess/vtk_legacy_writer.h"
