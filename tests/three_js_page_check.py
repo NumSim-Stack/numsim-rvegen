@@ -104,7 +104,7 @@ def main() -> int:
             {"type": "three_js", "output_path": f"{example}-embed.html", "three_js": "embed"},
             {"type": "three_js", "output_path": f"{example}-cdn.html"},
             {"type": "geometry_model", "output_path": f"{example}-model.json"},
-            {"type": "geometry_view", "output_path": f"{example}-model.html"},
+            {"type": "geometry_view", "output_path": f"{example}-model.html", "model_path": f"{example}-model.json"},
         ]
         cfg = work / f"{example}.json"
         cfg.write_text(json.dumps(config))

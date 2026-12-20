@@ -1,6 +1,6 @@
 # Geometry model v1
 
-`{"type":"geometry_model","output_path":"model.json"}` writes a JSON model for interactive viewers. `geometry_view` writes a self-contained offline HTML page from the same model and the reusable `external/three/rve-viewer.js` module. The JS module is also the `@numsim/rve-viewer` package entry point.
+`{"type":"geometry_model","output_path":"model.json"}` writes a JSON model for interactive viewers. A following `geometry_view` step can name `"model_path":"model.json"` to put exactly that model into its self-contained offline HTML page without meshing the shapes twice. Without `model_path`, it computes the model itself. Both pages use the reusable `external/three/rve-viewer.js` module, also the `@numsim/rve-viewer` package entry point.
 
 The root has `format: "rvegen-geometry-model"`, `version: 1`, `domain: [Lx,Ly,Lz]`, `id_scheme`, `matrix_phase_id`, `phases`, and `entities`. `id_scheme` is `phase` when a phase collection is present and `inclusion` otherwise. Phase IDs are exactly the IDs in rvegen's voxel and VTK writers. Phase ID 0 means an untagged shape; a null phase ID means this run has no phase collection.
 

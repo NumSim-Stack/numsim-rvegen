@@ -4,6 +4,7 @@
 // embedded Workbench viewport. The JSON is escaped before it enters a script.
 
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -22,12 +23,15 @@ public:
 
   explicit geometry_view_writer(parameter_handler_t const& h)
       : _path{h.template get<std::string>("output_path")},
+        _model_path{h.template get<std::string>("model_path")},
         _dir{h.template get<std::string>("three_js_dir")} {}
 
   [[nodiscard]] static parameter_controller_t parameters() {
     parameter_controller_t p;
     p.template required<std::string>("output_path")
         .template add<numsim_core::description_label<"self-contained HTML geometry viewer">>();
+    p.template optional<std::string>("model_path", std::string{})
+        .template add<numsim_core::description_label<"JSON model written by an earlier geometry_model step; empty computes it here">>();
     p.template optional<std::string>("three_js_dir", std::string{})
         .template add<numsim_core::description_label<"directory with three.module.min.js, OrbitControls.js and rve-viewer.js">>();
     return p;
@@ -52,9 +56,18 @@ public:
       }
     }
     if (viewer.empty()) throw std::runtime_error{"geometry_view: rve-viewer.js is missing beside three.js"};
-    geometry_model_writer<T> writer{"unused"};
-    writer.set_phases(_phases);
-    auto data = writer.model(shapes, box, log).dump();
+    std::string data;
+    if (_model_path.empty()) {
+      geometry_model_writer<T> writer{"unused"};
+      writer.set_phases(_phases);
+      data = writer.model(shapes, box, log).dump();
+    } else {
+      std::ifstream in{_model_path, std::ios::binary};
+      if (!in) throw std::runtime_error{"geometry_view: cannot read model '" + _model_path + "'"};
+      data.assign(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
+      if (data.empty() || in.bad())
+        throw std::runtime_error{"geometry_view: incomplete model '" + _model_path + "'"};
+    }
     // Neither user metadata nor phase names may terminate the inline script.
     for (std::size_t pos = 0; (pos = data.find('<', pos)) != std::string::npos; pos += 6)
       data.replace(pos, 1, "\\u003c");
@@ -85,6 +98,7 @@ try { const model = )" << data << R"(;
 
 private:
   std::string _path;
+  std::string _model_path;
   std::string _dir;
   phase_collection<T> const* _phases{nullptr};
 };
