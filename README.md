@@ -308,9 +308,9 @@ declared by its static `parameters()` method):
 |                 | `box_input`                | 3 position + 3 extent dist names         |
 |                 | `polyline_tube_input`, `polyline_tube_directional_input` | swept-tube fibres |
 |                 | `mesh_inclusion_input`     | `mesh_path` (STL/PLY): placed copies of a triangle mesh |
-| **generator**   | `only_inside`              | `max_attempts`; optional `min_gap`, `min_gap_relative`, `wall_gap` |
-|                 | `periodic`                 | `max_attempts`; optional `min_gap`, `min_gap_relative`, `wall_gap` |
-|                 | `random`                   | `max_attempts`; optional `min_gap`, `min_gap_relative`, `wall_gap` |
+| **generator**   | `only_inside`              | `max_attempts`; optional `max_shapes`, `min_gap`, `min_gap_relative`, `wall_gap` |
+|                 | `periodic`                 | `max_attempts`; optional `max_shapes`, `min_gap`, `min_gap_relative`, `wall_gap` |
+|                 | `random`                   | `max_attempts`; optional `max_shapes`, `min_gap`, `min_gap_relative`, `wall_gap` |
 | **termination** | `number_of_inclusions`     | `target` (count)                         |
 |                 | `volume_fraction`          | `target_fraction` (0..1)                 |
 |                 | `until_full`               | (no params; relies on generator's cap)   |
@@ -361,6 +361,8 @@ to one without the keys. A gap lowers the densest packing a generator can
 reach, so a `volume_fraction` target may need more `max_attempts` or become
 unreachable; the report says which. `examples/periodic_min_gap.json` is a
 periodic pack with `min_gap` and `wall_gap` set to the mesh size.
+
+Set `generator.max_shapes` on `only_inside`, `periodic`, `random` or `dense_periodic` to cap the number of primary inclusions. Periodic copies do not count toward the cap. A run that hits the cap before its termination reports `stop_reason: "max_shapes"` and `target_reached: false`. For `dense_periodic`, the existing `max_inclusions` draw limit also applies.
 
 ### Worked examples
 

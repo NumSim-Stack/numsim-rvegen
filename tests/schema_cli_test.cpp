@@ -176,6 +176,10 @@ bool is_integer_kind(std::string const& t) { return t == "integer"; }
 // `optional<T>(name, value)`. For the three voronoi_3d grain-size keys the
 // default applies only when grain_diameter_mean is given.
 std::set<std::string> const unset_fields{
+    "generator/dense_periodic.max_shapes",
+    "generator/only_inside.max_shapes",
+    "generator/periodic.max_shapes",
+    "generator/random.max_shapes",
     // voronoi: a key given selects a mode (own seed, explicit seeds, an
     // orientation source, grain-size control), and giving a key of a mode
     // that is off is an error.

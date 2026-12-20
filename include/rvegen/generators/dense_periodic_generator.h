@@ -82,6 +82,7 @@ struct dense_relaxation_info {
 template <typename T = double>
 class dense_periodic_generator final : public rve_generator_base<T> {
 public:
+  using base = rve_generator_base<T>;
   using value_type = T;
   using shape_vector = typename rve_generator_base<T>::shape_vector;
   using input_vector = typename rve_generator_base<T>::input_vector;
@@ -91,6 +92,7 @@ public:
   explicit dense_periodic_generator(parameter_handler_t const& handler)
       : _max_iterations{handler.template get<std::size_t>("max_iterations")},
         _max_inclusions{handler.template get<std::size_t>("max_inclusions")},
+        _max_shapes{base::max_shapes_in(handler)},
         _margin{handler.template get<T>("separation_margin")},
         _gap{handler} {
     check();
@@ -106,6 +108,7 @@ public:
         .template add<numsim_core::description_label<"most inclusions drawn before the draw stops without the termination being met (count, >= 1, default 1000000)">>();
     p.template optional<T>("separation_margin", T{1e-4})
         .template add<numsim_core::description_label<"extra distance pairs are held apart during the relaxation, as a share of the required centre distance, in (0, 0.1] (fraction, default 1e-4)">>();
+    base::declare_max_shapes(p);
     placement_gap<T>::declare(p);
     return p;
   }
@@ -138,7 +141,7 @@ public:
     termination_tally<value_type> tally;
     bool met = termination.is_met(accepted, false, tally);
     std::size_t input_idx = 0;
-    while (!met && accepted.size() < _max_inclusions) {
+    while (!met && accepted.size() < std::min(_max_inclusions, _max_shapes)) {
       if (opts.cancel()) return cancelled(termination);
       const std::size_t drawn_from = input_idx;
       auto shape = inputs[input_idx]->new_shape();
@@ -171,6 +174,7 @@ public:
       met = termination.is_met(accepted, false, tally);
     }
     const bool all_drawn = met;
+    const bool capped = !met && accepted.size() == _max_shapes;
     _info.drawn = accepted.size();
 
     // ---- 2. relax ----------------------------------------------------------
@@ -432,8 +436,7 @@ public:
     }
     this->record_report(termination, out, false, _info.iterations,
                         relaxed_in_time ? _max_iterations : 2 * _max_iterations,
-                        all_drawn && relaxed_in_time ? stop_reason::reached
-                                                     : stop_reason::max_attempts);
+                        base::placement_reason(all_drawn && relaxed_in_time, capped));
     return out;
   }
 
@@ -602,6 +605,7 @@ private:
 
   std::size_t _max_iterations{200'000};
   std::size_t _max_inclusions{1'000'000};
+  std::size_t _max_shapes{base::unlimited_shapes};
   T _margin{T{1e-4}};
   placement_gap<T> _gap{};
   dense_relaxation_info _info{};

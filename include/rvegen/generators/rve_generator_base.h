@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <type_traits>
@@ -17,6 +18,7 @@
 #include "../shapes/shape_base.h"
 #include "../run_log.h"
 #include "../termination/termination_base.h"
+#include "../types.h"
 #include "generation_report.h"
 
 namespace rvegen {
@@ -113,6 +115,23 @@ public:
   }
 
 protected:
+  static constexpr std::size_t unlimited_shapes = std::numeric_limits<std::size_t>::max();
+
+  static void declare_max_shapes(parameter_controller_t& parameters) {
+    parameters.template insert<std::size_t>("max_shapes")
+        .template add<min_only<std::size_t{1}>>()
+        .template add<numsim_core::description_label<"optional cap on primary shapes; periodic copies do not count">>();
+  }
+
+  [[nodiscard]] static std::size_t max_shapes_in(parameter_handler_t const& handler) {
+    return handler.contains("max_shapes") ? handler.template get<std::size_t>("max_shapes") : unlimited_shapes;
+  }
+
+  [[nodiscard]] static stop_reason placement_reason(bool reached, bool capped) noexcept {
+    if (reached) return stop_reason::reached;
+    return capped ? stop_reason::max_shapes : stop_reason::max_attempts;
+  }
+
   // The strategy behind compute(). `log` gets the progress events while it
   // runs (report_tick); compute() reports the final state.
   [[nodiscard]] virtual shape_vector
