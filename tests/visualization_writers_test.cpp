@@ -515,9 +515,21 @@ void test_embed_needs_three_js() {
     threw = std::string{e.what()}.find("three_js_dir") != std::string::npos;
   }
   REQUIRE(threw && !fs::exists(page));
-  // A directory with the two files is used as given.
+  // A directory with modules must also supply their accompanying license.
   std::ofstream{dir / "three.module.min.js"} << "export const REVISION = 'test';";
   std::ofstream{dir / "OrbitControls.js"} << "export class OrbitControls {}";
+  for (bool empty_license : {false, true}) {
+    if (empty_license) std::ofstream{dir / "LICENSE"} << " \n\t";
+    bool missing_notice = false;
+    try {
+      writer{page.string(), writer::source::embed, dir.string()}.run(shapes, {1, 1, 1}, silent_log);
+    } catch (std::runtime_error const& e) {
+      missing_notice = std::string{e.what()}.find("LICENSE") != std::string::npos;
+    }
+    REQUIRE(missing_notice && !fs::exists(page));
+  }
+  // Delimiters in a custom notice remain inert text in the exported artifact.
+  std::ofstream{dir / "LICENSE"} << "Custom notice & </pre></template><script>alert(1)</script>";
   writer{page.string(), writer::source::embed, dir.string()}.run(shapes, {1, 1, 1}, silent_log);
   std::stringstream all;
   {
@@ -526,6 +538,9 @@ void test_embed_needs_three_js() {
   }
   // base64 of "export const REVISION = 'test';"
   REQUIRE(all.str().find("ZXhwb3J0IGNvbnN0IFJFVklTSU9OID0gJ3Rlc3QnOw==") != std::string::npos);
+  REQUIRE(all.str().find("Custom notice &amp; &lt;/pre&gt;&lt;/template&gt;&lt;script&gt;alert(1)&lt;/script&gt;")
+          != std::string::npos);
+  REQUIRE(all.str().find("<script>alert(1)</script>") == std::string::npos);
   bool bad_name = false;
   try {
     (void)writer::source_from_name("local");

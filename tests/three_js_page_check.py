@@ -20,6 +20,7 @@ Exits 0 with a "skip" line when no browser is found.
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import shutil
@@ -98,6 +99,7 @@ def main() -> int:
     work = a.work or Path(tempfile.mkdtemp(prefix="rvegen-three-js-"))
     work.mkdir(parents=True, exist_ok=True)
     errors: list[str] = []
+    license_text = (a.examples.parent / "external/three/LICENSE").read_text()
     for example in ("mixed_3d", "fibres_3d"):
         config = json.loads((a.examples / f"{example}.json").read_text())
         config["postprocess"] = [
@@ -121,6 +123,11 @@ def main() -> int:
         if len({entity["id"] for entity in model["entities"]}) != len(model["entities"]):
             errors.append(f"{example}: geometry IDs are not unique")
         model_page = work / f"{example}-model.html"
+        for page in (embed, model_page):
+            notice = re.search(r'<template id="three-js-license"><pre>(.*?)</pre></template>',
+                               page.read_text(), re.S)
+            if not notice or html.unescape(notice[1]) != license_text:
+                errors.append(f"{page.name}: complete accompanying three.js license missing")
         if body_state(browser, model_page) != f"rendered {len(model['entities'])}":
             errors.append(f"{example}: shared viewer did not render the model offline")
         control_page = work / f"{example}-controls.html"

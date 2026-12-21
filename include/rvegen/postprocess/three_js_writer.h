@@ -150,8 +150,29 @@ search_dirs(std::string const& configured) {
   return s.str();
 }
 
-// The two modules as base64, from the first directory that has both.
-[[nodiscard]] inline std::pair<std::string, std::string>
+struct embedded_assets {
+  std::string first, second; // three.js and OrbitControls, base64 encoded
+  std::string license;       // the notice accompanying those exact files
+};
+
+// Keep the full accompanying notice without changing the page layout.
+// Escape text so a custom notice cannot inject HTML.
+inline void write_license(std::ostream& out, std::string_view license) {
+  out << "<template id=\"three-js-license\"><pre>";
+  for (char c : license) {
+    switch (c) {
+    case '&': out << "&amp;"; break;
+    case '<': out << "&lt;"; break;
+    case '>': out << "&gt;"; break;
+    default: out << c;
+    }
+  }
+  out << "</pre></template>\n";
+}
+
+// Modules and their license must come from the same directory. Never attach
+// the bundled notice to arbitrary user-supplied JavaScript.
+[[nodiscard]] inline embedded_assets
 embedded_modules(std::string const& configured) {
   const auto dirs = search_dirs(configured);
   std::string looked;
@@ -159,16 +180,20 @@ embedded_modules(std::string const& configured) {
     std::error_code ec;
     if (std::filesystem::is_regular_file(d / three_module, ec) &&
         std::filesystem::is_regular_file(d / orbit_controls, ec)) {
+      const auto license = read_file(d / "LICENSE");
+      if (license.find_first_not_of(" \t\r\n") == std::string::npos)
+        throw std::runtime_error{"three_js_writer: empty LICENSE in '" + d.string() + "'"};
       const auto a = read_file(d / three_module);
       const auto b = read_file(d / orbit_controls);
       return {base64_buffer::encode(reinterpret_cast<unsigned char const*>(a.data()), a.size()),
-              base64_buffer::encode(reinterpret_cast<unsigned char const*>(b.data()), b.size())};
+              base64_buffer::encode(reinterpret_cast<unsigned char const*>(b.data()), b.size()),
+              license};
     }
     looked += (looked.empty() ? "" : ", ") + d.string();
   }
   throw std::runtime_error{
       "three_js_writer: \"three_js\": \"embed\" needs " + std::string{three_module} + " and " +
-      std::string{orbit_controls} + " (three.js r160, external/three in the rvegen sources); " +
+      std::string{orbit_controls} + " with their LICENSE (three.js r160, external/three in the rvegen sources); " +
       (looked.empty() ? std::string{"no directory to look in"} : "not found in " + looked) +
       ". Set \"three_js_dir\" or RVEGEN_THREE_JS_DIR."};
 }
@@ -210,7 +235,7 @@ public:
       .template add<string_choices>(std::vector<std::string>{"cdn", "embed"})
         .template add<numsim_core::description_label<"'cdn' (the page loads three.js from unpkg.com and needs network access) or 'embed' (three.js inlined, about 0.9 MB more; the page works offline)">>();
     s.template optional<std::string>("three_js_dir", std::string{})
-        .template add<numsim_core::description_label<"'embed': directory with three.module.min.js and OrbitControls.js (default: $RVEGEN_THREE_JS_DIR, else the copy the build or install provides)">>();
+        .template add<numsim_core::description_label<"'embed': directory with three.module.min.js, OrbitControls.js and their LICENSE (default: $RVEGEN_THREE_JS_DIR, else the copy the build or install provides)">>();
     return s;
   }
 
@@ -265,14 +290,14 @@ public:
 
 private:
   // three.js and its orbit controls as base64, for "embed"; empty for "cdn".
-  [[nodiscard]] std::pair<std::string, std::string> load_modules() const {
+  [[nodiscard]] three_js_detail::embedded_assets load_modules() const {
     if (_source != source::embed) return {};
     return three_js_detail::embedded_modules(_three_js_dir);
   }
 
   void write_page(std::ostream& out, shape_vector const& shapes,
                   domain<value_type> const& domain_box,
-                  std::pair<std::string, std::string> const& modules,
+                  three_js_detail::embedded_assets const& modules,
                   numsim::log::logger& log) const {
     using namespace three_js_detail;
     // Non-finite extents (which the domain type does not let through) would
@@ -407,7 +432,9 @@ private:
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>rvegen RVE</title>
+)";
+    if (_source == source::embed) three_js_detail::write_license(out, modules.license);
+    out << R"(<title>rvegen RVE</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f6f8; }
   #hud { position: absolute; top: 10px; left: 12px; padding: 8px 12px;
