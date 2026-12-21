@@ -185,7 +185,7 @@ CTest check fails if this list drifts from the registries):
 - **shapes (`shapes`)**: `box_input`, `circle_input`, `ellipse_input`, `mesh_inclusion_input`, `polyline_tube_directional_input`, `polyline_tube_input`, `polyline_tube_oriented_input`, `rectangle_input`, `sphere_input`
 - **generators (`generator`)**: `dense_periodic`, `only_inside`, `periodic`, `random`, `tow_weave`, `voronoi_2d`, `voronoi_3d`, `weave`
 - **terminations (`termination`)**: `number_of_inclusions`, `until_full`, `volume_fraction`
-- **post-processes (`postprocess`)**: `geometry_summary`, `gmsh_geo`, `grain_orientations`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
+- **post-processes (`postprocess`)**: `geometry_model`, `geometry_summary`, `geometry_view`, `gmsh_geo`, `grain_orientations`, `run_summary`, `statistics`, `svg`, `svg_3d`, `three_js`, `voxel`, `vtk_legacy`
 <!-- END list-types -->
 
 ### Parameter schema as JSON
@@ -207,6 +207,14 @@ registries and the reader.
         "has_default": false,
         "min": 1,
         "required": true,
+        "type": "integer"
+      },
+      "max_shapes": {
+        "default": 18446744073709551615,
+        "description": "optional cap on primary shapes; periodic copies do not count",
+        "has_default": true,
+        "min": 1,
+        "required": false,
         "type": "integer"
       },
       "min_gap": {

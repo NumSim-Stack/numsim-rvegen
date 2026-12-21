@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -537,6 +538,18 @@ void test_max_shapes_caps_primary_placements() {
     cfg["generator"]["max_shapes"] = cap;
     if (generator == "dense_periodic") cfg["generator"].erase("max_attempts");
     sinks s;
+    // Omitting the cap and explicitly selecting its declared unlimited
+    // default must both preserve the requested placement target.
+    auto uncapped_cfg = cfg;
+    uncapped_cfg["generator"].erase("max_shapes");
+    auto uncapped = rvegen::generate(uncapped_cfg, s.log);
+    REQUIRE(primaries(uncapped) == cap + 1);
+    REQUIRE(uncapped.report.reason == stop_reason::reached);
+    uncapped_cfg["generator"]["max_shapes"] = std::numeric_limits<std::size_t>::max();
+    auto explicit_unlimited = rvegen::generate(uncapped_cfg, s.log);
+    REQUIRE(primaries(explicit_unlimited) == primaries(uncapped));
+    REQUIRE(explicit_unlimited.report.reason == stop_reason::reached);
+
     auto capped = rvegen::generate(cfg, s.log);
     REQUIRE(primaries(capped) == cap);
     REQUIRE(capped.report.reason == stop_reason::max_shapes);
