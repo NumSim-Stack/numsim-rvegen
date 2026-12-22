@@ -4,6 +4,7 @@ import argparse
 import csv
 import enum
 import io
+import json
 import math
 import os
 import subprocess
@@ -129,6 +130,39 @@ def main():
     again = run(config, "--seeds", "2", "--first-seed", "5", "--sizes", "0.5",
                 "--no-gaps", "--grid", "64", "--output", "-", "--quiet")
     check(again.stdout == r.stdout, "a repeated ensemble writes the same table")
+
+    # Random generators can place primaries with centres outside the box.
+    # Use one disc on each side so summing all primaries gives twice the fraction.
+    with open(config) as f:
+        random_config = json.load(f)
+    random_config["generator"]["type"] = "random"
+    random_config["termination"]["target"] = 2
+    random_config["distributions"].update({
+        "inside": {"type": "uniform_real", "a": 0.49, "b": 0.51},
+        "outside": {"type": "uniform_real", "a": -0.03, "b": -0.02},
+        "radius": {"type": "constant", "value": 0.05},
+    })
+    circle = random_config["shapes"][0]
+    random_config["shapes"] = [dict(circle, pos_x_dist=p) for p in ("inside", "outside")]
+    random_config["postprocess"] = [{"type": "run_summary", "output_path": "run_summary.json"}]
+    random_path = os.path.join(a.work, "random_discs.json")
+    with open(random_path, "w") as f:
+        json.dump(random_config, f)
+    summary_run = subprocess.run([a.rvegen, random_path], cwd=a.work,
+                                 capture_output=True, text=True)
+    check(succeeded(summary_run), f"random run succeeds: {summary_run.stderr}")
+    r = run(random_path, "--seeds", "1", "--sizes", "1", "--grid", "32",
+            "--no-gaps", "--output", "-", "--quiet")
+    rows = list(csv.DictReader(io.StringIO(r.stdout)))
+    check(succeeded(r) and len(rows) == 1, f"random ensemble writes one row: {r.stderr}")
+    if succeeded(summary_run) and len(rows) == 1:
+        with open(os.path.join(a.work, "run_summary.json")) as f:
+            summary = json.load(f)
+        check(summary["n_inclusions"] == int(rows[0]["n_inclusions"]) == 2,
+              "both random discs were placed")
+        check(math.isclose(float(rows[0]["volume_fraction"]), summary["volume_fraction"],
+                           rel_tol=1e-11),
+              "random ensemble fraction matches the run summary")
 
     # Errors.
     for args, part in (

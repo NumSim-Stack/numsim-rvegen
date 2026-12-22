@@ -360,6 +360,7 @@ private:
     std::map<unsigned, merged_mesh> meshes;
     std::size_t triangles = 0, meshed = 0;
 
+    unrendered_shape_warnings warnings{log, "three_js_writer"};
     std::size_t idx = 0;
     for (auto const& shape : shapes) {
       auto const* raw = shape.get();
@@ -397,7 +398,7 @@ private:
         rects.colour.u8(c);
         ++rects.count;
       } else {
-        auto const mesh = mesh_or_warn(log, *raw, "three_js_writer");
+        auto const mesh = mesh_or_warn(*raw, warnings);
         if (!mesh.empty()) {
           auto& m = meshes[c];
           if (mesh.verts.size() > std::size_t{0xffffffffu} - m.verts)

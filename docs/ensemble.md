@@ -27,7 +27,8 @@ output):
 | column | |
 |---|---|
 | `seed`, `size`, `lx`, `ly`, `lz` | the run and its box |
-| `n_inclusions`, `volume_fraction` | from the shapes |
+| `n_inclusions` | number of primary inclusions |
+| `volume_fraction` | shape-based fraction reported by `run_summary` |
 | `voxel_fraction` | on the grid used for S2 (`--grid`: voxels along the longest edge at size 1, default 256 in 2D and 64 in 3D; the voxel is the same at every size) |
 | `reached` | 1 when the generator met its target |
 | `diameter_mean`, `diameter_std` | equivalent diameters |
@@ -41,10 +42,11 @@ study, with the same voxel at every size: the S2 columns compare across
 the sizes of one study, not across studies with other sizes. They are
 within 1 % for periodic generators (one disc, one sphere against the
 closed form). For `only_inside` and `random` S2 is taken over a bounded
-window and is 10 to 20 % off in small boxes; the `random` generator's
-`volume_fraction` also counts the parts of inclusions outside the box
-(`voxel_fraction` does not). In 3D the grid grows with the cube of the
-size: 64 voxels at size 1 are 512³ at size 8, about 5 GB.
+window and is 10 to 20 % off in small boxes. For `random`,
+`volume_fraction` counts the full measure of each inclusion whose centre
+is inside the box. `voxel_fraction` samples only inside the box. In 3D
+the grid grows with the cube of the size: 64 voxels at size 1 are 512³
+at size 8, about 5 GB.
 
 `scripts/plot_ensemble.py` prints mean and scatter of every column per
 size and two estimates of the box needed for a standard deviation D of

@@ -164,6 +164,7 @@ public:
     // ~14 KB per tube: warn above ~50 MB (3500 shapes).
     warn_large_output(log, "svg_3d_writer", shapes.size(), 3500, 14000);
 
+    unrendered_shape_warnings warnings{log, "svg_3d_writer"};
     std::size_t idx = 0;
     for (auto const& shape : shapes) {
       auto const* raw = shape.get();
@@ -226,7 +227,7 @@ public:
       } else {
         // Generic path: dispatcher mesh -> projected triangles, painter-sorted
         // per triangle, Lambert-shaded by the (outward) face normal.
-        auto const mesh = mesh_or_warn(log, *raw, "svg_3d_writer");
+        auto const mesh = mesh_or_warn(*raw, warnings);
         using vec3 = gte::Vector3<value_type>;
         vec3 light{value_type{1}, value_type{2}, value_type{1.5}};
         gte::Normalize(light);

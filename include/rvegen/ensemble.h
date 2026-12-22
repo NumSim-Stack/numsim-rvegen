@@ -73,6 +73,7 @@
 
 #include "context.h"
 #include "generators/generator_periodicity.h"
+#include "generators/rve_generator_base.h"
 #include "pipeline.h"
 #include "shapes/periodic_wraps.h"
 #include "statistics/geometry_summary.h"
@@ -85,7 +86,7 @@ struct ensemble_row {
   double size{1.0};                       // the factor on the box edges
   std::array<double, 3> box{};            // Lz = 0 in 2D
   std::size_t n_inclusions{0};
-  double volume_fraction{0.0};            // from the shape sizes
+  double volume_fraction{0.0};            // as in run_summary
   double voxel_fraction{0.0};             // on the grid
   bool reached{true};                     // the generator met its target
   double diameter_mean{0.0}, diameter_std{0.0};
@@ -380,14 +381,13 @@ measure_realisation(nlohmann::json const& config, std::uint64_t seed, double siz
   row.reached = result.report.target_reached();
 
   const double pi = 3.14159265358979323846;
-  double measure = 0.0, sum = 0.0, sum2 = 0.0;
+  double sum = 0.0, sum2 = 0.0;
   std::array<double, 3> axes{0.0, 0.0, 0.0};
   std::size_t directed = 0;
   for (auto const& s : result.shapes) {
     if (!s->is_primary()) continue;
     ++row.n_inclusions;
     const double m = static_cast<double>(s->measure());
-    measure += m;
     const double d = dimension == 3 ? std::cbrt(6.0 * m / pi) : 2.0 * std::sqrt(m / pi);
     sum += d;
     sum2 += d * d;
@@ -400,7 +400,7 @@ measure_realisation(nlohmann::json const& config, std::uint64_t seed, double siz
       }
     }
   }
-  row.volume_fraction = measure / static_cast<double>(box.measure());
+  row.volume_fraction = current_volume_fraction<double>(result.shapes, box);
   if (row.n_inclusions > 0) {
     const double n = static_cast<double>(row.n_inclusions);
     row.diameter_mean = sum / n;
