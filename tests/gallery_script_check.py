@@ -121,7 +121,7 @@ def check_index_drift(a, ex: Path, tmp: Path, errors: list[str]) -> None:
     copy = tmp / "gallery_copy"
     shutil.copytree(gallery, copy)
     readme = copy / "README.md"
-    text = readme.read_text()
+    text = readme.read_text(encoding="utf-8")
     drifted = {
         "caption edited": text.replace("> ", "> edited: ", 1),
         "entry removed": text.replace("## spheres_in_cube", "## spheres_in_cube_old", 1),
@@ -132,10 +132,10 @@ def check_index_drift(a, ex: Path, tmp: Path, errors: list[str]) -> None:
         if content == text:
             errors.append(f"index drift test '{what}' did not change the README")
             continue
-        readme.write_text(content)
+        readme.write_text(content, encoding="utf-8")
         if run(["--check", "--out", str(copy), str(ex)]).returncode == 0:
             errors.append(f"--check accepts a README with {what}")
-    readme.write_text(text)
+    readme.write_text(text, encoding="utf-8")
     (copy / "stray-svg.png").write_bytes(b"x")
     if run(["--check", "--out", str(copy), str(ex)]).returncode == 0:
         errors.append("--check accepts a PNG that no config generates")
@@ -194,14 +194,14 @@ def main() -> int:
         p = run(["--rvegen", a.rvegen, "--out", str(out), "--browser", "none",
                  "--gmsh", "none", "--index", *same])
         readme = out / "README.md"
-        index = readme.read_text() if readme.is_file() else ""
+        index = readme.read_text(encoding="utf-8") if readme.is_file() else ""
         if p.returncode != 0 or "## a_c" not in index or "## b_c" not in index:
             errors.append("--index run does not list both same-stem configs separately")
         out.mkdir(parents=True, exist_ok=True)
-        readme.write_text("sentinel")
+        readme.write_text("sentinel", encoding="utf-8")
         run(["--rvegen", a.rvegen, "--out", str(out), "--browser", "none",
              "--gmsh", "none", same[1]])
-        if readme.read_text() != "sentinel":
+        if readme.read_text(encoding="utf-8") != "sentinel":
             errors.append("subset run overwrote the existing index")
 
         check_garbage(a, ex, tmp, errors)

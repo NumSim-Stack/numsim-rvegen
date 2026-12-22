@@ -233,7 +233,8 @@ inline void resolve_block_paths(nlohmann::json& block, std::string const& label,
           std::filesystem::exists(given, ec)) {
         if (lines == path_lines::report)
           warn(log, "rve.input_cwd_fallback", label + key + " '" + text +
-                    "' was not found in '" + dir.string() +
+                    "' was not found in '" +
+                    std::filesystem::path{dir}.make_preferred().string() +
                     "' (relative input paths are resolved against the "
                     "directory of the config file) but exists relative to "
                     "the working directory; using that file");
