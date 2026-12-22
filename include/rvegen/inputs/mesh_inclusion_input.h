@@ -131,28 +131,42 @@ public:
         .template add<numsim_core::unit_label<"triangles">>()
         .template add<numsim_core::description_label<"optional cap on the triangle count read from a PLY file (fan-triangulated output; default 5000000). Raise it for genuinely huge meshes">>();
     s.template insert<std::string>("position_x_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the placed mesh's centre x-coordinate">>();
     s.template insert<std::string>("position_y_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the placed mesh's centre y-coordinate">>();
     s.template insert<std::string>("position_z_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the placed mesh's centre z-coordinate">>();
     s.template optional<std::string>("orientation", std::string{"none"})
       .template add<string_choices>(std::vector<std::string>{"none", "uniform", "euler_zyz"})
         .template add<numsim_core::description_label<"optional orientation mode: 'none' (default), 'uniform' (isotropic random rotation via Shoemake uniform quaternion; needs orientation_dist) or 'euler_zyz' (needs euler_alpha_dist, euler_beta_dist, euler_gamma_dist)">>();
     s.template insert<std::string>("orientation_dist")
+        .template add<parameter_metadata>(parameter_hints{
+            .sweepable = true, .active_when = uniform_orientation,
+            .required_when_active = true, .refers_to = "distributions"})
         .template add<numsim_core::description_label<"for orientation 'uniform': name of a distribution sampling U(0, 1); three draws per placed shape">>();
+    const parameter_hints euler_angle{
+        .sweepable = true, .active_when = euler_orientation,
+        .required_when_active = true, .refers_to = "distributions"};
     s.template insert<std::string>("euler_alpha_dist")
+        .template add<parameter_metadata>(euler_angle)
         .template add<numsim_core::description_label<"for orientation 'euler_zyz': name of a distribution sampled for the first z rotation angle (radians)">>();
     s.template insert<std::string>("euler_beta_dist")
+        .template add<parameter_metadata>(euler_angle)
         .template add<numsim_core::description_label<"for orientation 'euler_zyz': name of a distribution sampled for the y rotation angle (radians)">>();
     s.template insert<std::string>("euler_gamma_dist")
+        .template add<parameter_metadata>(euler_angle)
         .template add<numsim_core::description_label<"for orientation 'euler_zyz': name of a distribution sampled for the second z rotation angle (radians)">>();
     s.template insert<std::string>("scale_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::description_label<"optional: name of a distribution sampled for the uniform scale factor (> 0) of each placed mesh; default 1">>();
     s.template insert<std::string>("phase_name")
+        .template add<parameter_metadata>(phase_reference)
         .template add<numsim_core::description_label<"optional phase name stamped onto every produced shape (default: empty / unassigned)">>();
     s.template insert<std::string>("metadata")
         .template add<numsim_core::description_label<"optional key/value pairs merged into every produced shape's info blob: a JSON object, or the same object as a JSON-encoded string">>();
@@ -251,15 +265,15 @@ private:
     const std::string mode = h.template get<std::string>("orientation");
     // Orientation keys that the active mode does not consume would be
     // silently ignored (e.g. a mistyped or missing 'orientation'): reject.
-    struct key_mode { char const* key; char const* used_by; };
-    for (auto const& [key, used_by] : {key_mode{"orientation_dist", "uniform"},
-                                       key_mode{"euler_alpha_dist", "euler_zyz"},
-                                       key_mode{"euler_beta_dist", "euler_zyz"},
-                                       key_mode{"euler_gamma_dist", "euler_zyz"}}) {
-      if (h.contains(key) && mode != used_by) {
+    struct key_mode { char const* key; parameter_condition const& used_by; };
+    for (auto const& [key, used_by] : {key_mode{"orientation_dist", uniform_orientation},
+                                       key_mode{"euler_alpha_dist", euler_orientation},
+                                       key_mode{"euler_beta_dist", euler_orientation},
+                                       key_mode{"euler_gamma_dist", euler_orientation}}) {
+      if (h.contains(key) && !used_by.allows(mode)) {
         throw std::runtime_error{
             std::string{"mesh_inclusion_input: '"} + key +
-            "' is only used with orientation '" + used_by +
+            "' is only used with orientation '" + used_by.values.front() +
             "' but the active orientation mode is '" + mode +
             "' (set 'orientation' accordingly or remove the key)"};
       }
@@ -279,6 +293,9 @@ private:
   }
 
   enum class orientation_mode { none, uniform, euler_zyz };
+
+  inline static const parameter_condition uniform_orientation{"orientation", {"uniform"}};
+  inline static const parameter_condition euler_orientation{"orientation", {"euler_zyz"}};
 
   std::string _mesh_path;
   mesh_inclusion<value_type> _prototype;

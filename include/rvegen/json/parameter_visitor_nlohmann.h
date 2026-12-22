@@ -24,6 +24,8 @@ namespace rvegen {
 // as its serialised text); the schema reports it as such.
 inline constexpr std::string_view string_or_object_key = "metadata";
 
+namespace detail {
+
 template <typename... Ts>
 struct type_list {};
 
@@ -32,6 +34,8 @@ struct type_list {};
 using supported_integer_types =
     type_list<int, long, long long, std::size_t, std::int32_t, std::int64_t,
               std::uint32_t, std::uint64_t>;
+
+} // namespace detail
 
 // Concrete parameter_visitor_base<std::string> that pulls values from an
 // nlohmann::json object. Wires a JSON-driven config into numsim-core's
@@ -64,8 +68,10 @@ using supported_integer_types =
 // (`metadata`) also accepts a JSON object (serialised to its string form).
 // Other types throw std::invalid_argument naming the key.
 //
-// Adding a new supported type: add an `if (tid == typeid(T))` branch to
-// `read()`. Unknown types throw std::runtime_error with the type name.
+// Add new integer types to `detail::supported_integer_types`; for other
+// types, add an `if (tid == typeid(T))` branch to `read()` and describe the
+// type in `schema_to_json.h`. Unknown types throw std::runtime_error with
+// the type name.
 class parameter_visitor_nlohmann
     : public numsim_core::parameter_visitor_base<std::string> {
 public:
@@ -101,7 +107,7 @@ public:
     if (tid == typeid(std::string)) return std::any{read_string(key, node)};
 
     if (std::any integral; read_integral(key, node, tid, integral,
-                                         supported_integer_types{}))
+                                         detail::supported_integer_types{}))
       return integral;
 
     // Sequences.
@@ -145,7 +151,7 @@ private:
   template <typename... Ts>
   static bool read_integral(key_type const& key, nlohmann::json const& node,
                             std::type_index tid, std::any& out,
-                            type_list<Ts...>) {
+                            detail::type_list<Ts...>) {
     return ((tid == typeid(Ts)
                  ? (out = std::any{get_integral<Ts>(key, node)}, true)
                  : false) ||

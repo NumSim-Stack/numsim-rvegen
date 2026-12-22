@@ -207,6 +207,7 @@ registries and the reader.
         "has_default": false,
         "min": 1,
         "required": true,
+        "sweepable": true,
         "type": "integer"
       },
       "max_shapes": {
@@ -215,6 +216,7 @@ registries and the reader.
         "has_default": true,
         "min": 1,
         "required": false,
+        "sweepable": true,
         "type": "integer"
       },
       "min_gap": {
@@ -223,6 +225,7 @@ registries and the reader.
         "has_default": true,
         "min": 0.0,
         "required": false,
+        "sweepable": true,
         "type": "double"
       },
       "min_gap_relative": {
@@ -231,6 +234,7 @@ registries and the reader.
         "has_default": true,
         "min": 0.0,
         "required": false,
+        "sweepable": true,
         "type": "double"
       },
       "wall_gap": {
@@ -239,6 +243,7 @@ registries and the reader.
         "has_default": true,
         "min": 0.0,
         "required": false,
+        "sweepable": true,
         "type": "double"
       }
     }
@@ -260,7 +265,25 @@ parameters. The keys outside these sections (`domain_box`, `seed`, `phases`,
 | `has_default`, `default` | `has_default` is `true` when leaving the key out applies `default`. |
 | `optional` | `true` when the key is neither required nor defaulted: leaving it out means "not set", and the type decides what that means (another key may take over, or an empty value may mean the same). The three `voronoi_3d` grain-size keys (`grain_diameter_sigma`, `grain_size_tolerance`, `grain_size_max_iterations`) have defaults that apply only when `grain_diameter_mean` is given, stated in their descriptions. |
 | `unit`, `description` | Where declared. |
-| `min`, `max` | Where a range is declared, inclusive. **An absent bound means none.** A limit of the C++ type of magnitude `2^53` or more is not printed: the 64-bit integer limits, which a JSON number cannot hold exactly, and the limits of `double`, which bound nothing in practice. The limits of `float` (about 3.4e38, which the reader enforces) and of 32-bit integers are printed. The exception is an unsigned `integer`, which always has a `min` of at least 0, because `integer` itself carries no sign. |
+| `min`, `max` | Inclusive bounds when present. Unsigned integers have a minimum of at least zero. |
+| `exclusive_min`, `lte_field` | A value must exceed the exclusive minimum and must be at most the value of the named sibling, respectively. |
+| `length`, `nonzero` | A list must have the given number of entries. With `nonzero: true`, at least one entry must be nonzero. |
+| `refers_to` | The section containing the names this value can reference. |
+| `active_when` | Map of sibling names to lists of allowed values. All conditions must match, using the sibling's default if omitted. For example, `{"orientations":["fibre"]}` enables the fibre axis for fibre textures. |
+| `active_if_set` | The named sibling must also be explicitly provided to activate this field, e.g. a mean diameter for grain tuning. |
+| `required_when_active` | The user must supply this field when its activation conditions hold, e.g. both fibre axes for fibre orientation. |
+| `sweepable` | Whether the parameter can vary across runs while active. Consumers can further restrict sweeps to respect resource limits or fixed input bindings. |
+
+These hints guide editors. The native reader and generator still validate the
+complete configuration. Editors can preserve inactive draft values,
+but a submitted configuration should omit them. Native checks can reject
+incompatible settings even if their individual values are in range.
+
+The schema omits the implicit limits of `double` and 64-bit integers.
+Binary64 represents −2^63 exactly, but rounds 2^63−1 and 2^64−1. The schema
+prints the limits of 32-bit integers and `float`. The reader checks float
+bounds after conversion to float, so a value just outside a bound (up to
+about half a float ULP) can round onto it and pass.
 
 The `type` strings are exactly these; a kind the config reader does not
 support, such as an integer type outside the reader's list, prints `unknown`

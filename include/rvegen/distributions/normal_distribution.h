@@ -46,7 +46,8 @@ public:
     p.template required<value_type>("mean")
         .template add<numsim_core::description_label<"mean of the normal distribution">>();
     p.template required<value_type>("stddev")
-        .template add<min_only<value_type{0}>>()
+        .template add<min_only<min_stddev>>()
+        .template add<parameter_metadata>(parameter_hints{.exclusive_min = min_stddev})
         .template add<numsim_core::description_label<"standard deviation of the normal distribution (finite, strictly positive)">>();
     return p;
   }
@@ -60,10 +61,12 @@ public:
   }
 
 private:
+  static constexpr value_type min_stddev = value_type{0};
+
   [[nodiscard]] static portable_normal<value_type> checked_param(
       value_type mean, value_type stddev) {
     if (!std::isfinite(mean) || !std::isfinite(stddev) ||
-        !(stddev > value_type{0})) {
+        !(stddev > min_stddev)) {
       throw std::invalid_argument{
           "normal_distribution: invalid parameters mean=" +
           std::to_string(mean) + ", stddev=" + std::to_string(stddev) +

@@ -58,15 +58,19 @@ public:
   [[nodiscard]] static parameter_controller_t parameters() {
     parameter_controller_t s;
     s.template insert<std::string>("pos_x_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the circle x-position">>();
     s.template insert<std::string>("pos_y_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the circle y-position">>();
     s.template insert<std::string>("radius_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the circle radius">>();
     s.template insert<std::string>("phase_name")
+        .template add<parameter_metadata>(phase_reference)
         .template add<numsim_core::description_label<"optional phase name stamped onto every produced shape (default: empty / unassigned)">>();
     s.template insert<std::string>("metadata")
         .template add<numsim_core::description_label<"optional key/value pairs merged into every produced shape's info blob: a JSON object (e.g. {\"orientation_deg\": 42.5}), or the same object as a JSON-encoded string">>();

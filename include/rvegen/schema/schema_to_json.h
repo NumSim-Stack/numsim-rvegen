@@ -21,20 +21,28 @@
 // "unknown" for a kind the config reader does not support.
 //
 // "enum" lists all accepted values of a string option that has fixed choices.
-// "min"/"max" appear when a range hint is attached, except a type limit of
-// magnitude 2^53 or more, which is not printed: the 64-bit integer limits
-// (a JSON number cannot hold them exactly) and the limits of double, which
-// bound nothing in practice. The limits of float and of 32-bit integers are
-// printed. An absent bound means none. An unsigned integer always has "min"
-// (at least 0). "unit" / "description" appear when those hints are.
+// "min"/"max" appear when a range hint is attached. The portable form omits
+// the limits of double and 64-bit integers. The integer maxima (2^63 - 1 and
+// 2^64 - 1) cannot be represented exactly in binary64, while -2^63 can.
+// The limits of float and of 32-bit integers are printed. The reader rounds
+// to float first, so an input slightly outside a bound can round to it and
+// pass validation. An absent bound means none. An unsigned integer always
+// has "min" (at least 0). "unit" / "description" appear when those hints are.
 // "has_default" is true for fields carrying numsim_core::set_default (an
 // absent key then is not an error); in the portable form "default" then
 // holds that value. "optional": true (portable form) marks a field that is
 // neither required nor defaulted: leaving it out means "not set"; what that
 // means is up to the type.
+// The portable form includes "sweepable" for every parameter. "active_when"
+// maps a sibling field to its allowed string values. "required_when_active"
+// marks a field that must be set when its condition matches. "refers_to"
+// names a config section. "length" and "nonzero" describe vector constraints.
+// "active_if_set" names a sibling whose presence activates the parameter.
+// "exclusive_min" gives a strict numeric lower bound, and "lte_field" names
+// a sibling field whose value is an inclusive upper bound.
 //
 // "integer" is printed only for the types the JSON reader accepts
-// (supported_integer_types); any other kind is "unknown".
+// (detail::supported_integer_types); any other kind is "unknown".
 
 #include <any>
 #include <cstddef>
@@ -51,6 +59,7 @@
 
 #include "../json/parameter_visitor_nlohmann.h"
 #include "../types.h"
+#include "parameter_metadata.h"
 
 namespace rvegen {
 
@@ -65,9 +74,8 @@ template <typename T>
 using schema_typed_t =
     numsim_core::input_parameter<T, std::string, parameter_handler_t>;
 
-// A bound that is the limit of its C++ type and of magnitude 2^53 or more
-// (not float: its limit is a bound the reader enforces) says nothing and is
-// left out.
+// Omit type limits of magnitude 2^53 or more from the portable schema,
+// except float limits, which the reader enforces.
 template <typename T>
 constexpr bool unrepresentable_limit(T value, T limit) {
   if constexpr (std::is_same_v<T, float>) return false;
@@ -85,6 +93,7 @@ inline bool describe_if(schema_base_t const& base, char const* type_name,
   out["type"] = type_name;
   out["required"] = false;
   out["has_default"] = false;
+  if (portable) out["sweepable"] = std::is_arithmetic_v<T>;
   for (auto const& check : p->checks()) {
     auto const* c = check.get();
     if (dynamic_cast<numsim_core::is_required<T, std::string,
@@ -104,6 +113,24 @@ inline bool describe_if(schema_base_t const& base, char const* type_name,
       out["description"] = std::string{d->description_text()};
     if (auto const* u = dynamic_cast<numsim_core::units_hint_base const*>(c))
       out["unit"] = std::string{u->units()};
+    if (portable) {
+      if (auto const* m =
+              dynamic_cast<parameter_metadata<T, std::string, parameter_handler_t> const*>(c)) {
+        auto const& hints = m->hints();
+        if (hints.sweepable) out["sweepable"] = *hints.sweepable;
+        if (hints.active_when) {
+          auto const& condition = *hints.active_when;
+          out["active_when"][condition.field] = condition.values;
+        }
+        if (!hints.active_if_set.empty()) out["active_if_set"] = hints.active_if_set;
+        if (hints.required_when_active) out["required_when_active"] = true;
+        if (!hints.refers_to.empty()) out["refers_to"] = hints.refers_to;
+        if (hints.length) out["length"] = *hints.length;
+        if (hints.nonzero) out["nonzero"] = true;
+        if (hints.exclusive_min) out["exclusive_min"] = *hints.exclusive_min;
+        if (!hints.lte_field.empty()) out["lte_field"] = hints.lte_field;
+      }
+    }
     if constexpr (std::is_same_v<T, std::string>) {
       if (auto const* choices = dynamic_cast<string_choices<T, std::string, parameter_handler_t> const*>(c))
         out["enum"] = choices->values();
@@ -178,7 +205,10 @@ describe_schema(parameter_controller_t const& schema, schema_style style) {
             *param, portable ? "list[integer]" : "list[int]", style, f) ||
         describe_if<std::vector<std::string>>(*param, "list[string]",
                                                       style, f);
-    if (!known) f["type"] = "unknown";
+    if (!known) {
+      f["type"] = "unknown";
+      if (portable) f["sweepable"] = false;
+    }
     result[key] = std::move(f);
   }
   return result;

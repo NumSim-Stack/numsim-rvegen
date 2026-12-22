@@ -39,15 +39,16 @@ public:
   uniform_real_distribution(parameter_handler_t const& handler,
                             engine_type& engine)
       : uniform_real_distribution(handler.template get<value_type>("a"),
-                                  handler.template get<value_type>("b"),
+                                  handler.template get<value_type>(upper_bound_field),
                                   engine) {}
 
   // Static schema — co-located with the type. Returned by registry::schema().
   [[nodiscard]] static parameter_controller_t parameters() {
     parameter_controller_t p;
     p.template required<value_type>("a")
+        .template add<parameter_metadata>(parameter_hints{.lte_field = upper_bound_field})
         .template add<numsim_core::description_label<"lower bound of the uniform distribution (inclusive, finite, <= b)">>();
-    p.template required<value_type>("b")
+    p.template required<value_type>(upper_bound_field)
         .template add<numsim_core::description_label<"upper bound of the uniform distribution (exclusive: the range is [a, b))">>();
     return p;
   }
@@ -69,6 +70,8 @@ public:
   }
 
 private:
+  static constexpr char upper_bound_field[] = "b";
+
   [[nodiscard]] static portable_uniform_real<value_type> checked_param(
       value_type a, value_type b) {
     if (!std::isfinite(a) || !std::isfinite(b) || !(a <= b) ||

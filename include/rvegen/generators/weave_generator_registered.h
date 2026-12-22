@@ -59,13 +59,16 @@ template <typename T>
 inline void add_weave_optionals(parameter_controller_t& s) {
   s.template optional<std::size_t>("n_segments_per_yarn", std::size_t{32})
       .template add<min_only<std::size_t{2}>>()
+      .template add<native_range_metadata>(std::size_t{2}, weave_generator<>::max_segments_per_yarn)
       .template add<numsim_core::description_label<"centerline samples per yarn (>= 2, default 32)">>();
   s.template optional<std::string>("pattern", std::string{"plain"})
       .template add<string_choices>(std::vector<std::string>{"plain", "twill_2_2", "satin_5"})
       .template add<numsim_core::description_label<"interlacing pattern: plain, twill_2_2 or satin_5 (default plain)">>();
   s.template optional<std::string>("warp_phase_name", std::string{})
+      .template add<parameter_metadata>(phase_reference)
       .template add<numsim_core::description_label<"optional phase name for warp yarns">>();
   s.template optional<std::string>("weft_phase_name", std::string{})
+      .template add<parameter_metadata>(phase_reference)
       .template add<numsim_core::description_label<"optional phase name for weft yarns">>();
 }
 
