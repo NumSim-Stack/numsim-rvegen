@@ -372,7 +372,7 @@ protected:
                               : ""));
     std::vector<std::array<T, 3>> seeds;
     std::vector<T> weights;
-    if (_handler.contains(grain_diameter_field)) {
+    if (_handler.contains("grain_diameter_mean")) {
       if (allow_slow)
         throw std::runtime_error{
             "voronoi_3d: 'allow_slow_backend' is not available with "
