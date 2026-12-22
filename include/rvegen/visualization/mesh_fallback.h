@@ -53,13 +53,13 @@ public:
         numsim::log::level::warning, "rve.unrendered_shape",
         std::string{_writer_name} + ": skipping unsupported shape type '" +
             detail::readable_type_name(type) + "' (" + reason +
-            "); further shapes of this type are skipped silently",
+            ")",
         ""});
   }
 
 private:
   numsim::log::logger& _log;
-  char const* _writer_name;
+  std::string _writer_name;
   std::set<std::type_index> _seen;
 };
 
@@ -100,6 +100,19 @@ mesh_or_warn(shape_base<T> const& shape, unrendered_shape_warnings& warnings) {
   auto m = d.locked_call(shape);
   if (m.empty()) warnings.warn_once(shape);
   return m;
+}
+
+// Legacy single-shape calls form independent runs. Multi-shape callers
+// share an unrendered_shape_warnings instance for the duration of a write.
+[[deprecated("Warning state is local to each writer invocation")]]
+inline void reset_unrendered_warnings() {}
+
+template <typename T>
+[[deprecated("Use unrendered_shape_warnings::warn_once for a sequence of shapes")]]
+inline void warn_unrendered_once(numsim::log::logger& log, shape_base<T> const& shape,
+                                 char const* writer_name,
+                                 char const* reason = "no mesh registered / not drawable") {
+  unrendered_shape_warnings{log, writer_name}.warn_once(shape, reason);
 }
 
 // Convenience overload for callers meshing one shape.
