@@ -21,6 +21,7 @@
 //
 // Usage: rvegen_schema_cli_test <rvegen executable> <examples directory>
 
+#include <rvegen/generators/weave_generator.h>
 #include <algorithm>
 #include <array>
 #include <cctype>
