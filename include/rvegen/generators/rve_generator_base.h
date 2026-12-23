@@ -118,13 +118,13 @@ protected:
   static constexpr std::size_t unlimited_shapes = std::numeric_limits<std::size_t>::max();
 
   static void declare_max_shapes(parameter_controller_t& parameters) {
-    parameters.template insert<std::size_t>("max_shapes")
+    parameters.template optional<std::size_t>("max_shapes", unlimited_shapes)
         .template add<min_only<std::size_t{1}>>()
         .template add<numsim_core::description_label<"optional cap on primary shapes; periodic copies do not count">>();
   }
 
   [[nodiscard]] static std::size_t max_shapes_in(parameter_handler_t const& handler) {
-    return handler.contains("max_shapes") ? handler.template get<std::size_t>("max_shapes") : unlimited_shapes;
+    return handler.template get<std::size_t>("max_shapes");
   }
 
   [[nodiscard]] static stop_reason placement_reason(bool reached, bool capped) noexcept {

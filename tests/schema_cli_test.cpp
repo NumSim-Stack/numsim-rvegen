@@ -178,10 +178,6 @@ bool is_integer_kind(std::string const& t) { return t == "integer"; }
 // `optional<T>(name, value)`. For the three voronoi_3d grain-size keys the
 // default applies only when grain_diameter_mean is given.
 std::set<std::string> const unset_fields{
-    "generator/dense_periodic.max_shapes",
-    "generator/only_inside.max_shapes",
-    "generator/periodic.max_shapes",
-    "generator/random.max_shapes",
     // voronoi: a key given selects a mode (own seed, explicit seeds, an
     // orientation source, grain-size control), and giving a key of a mode
     // that is off is an error.
@@ -645,6 +641,11 @@ void check_unset_fields(json const& schema) {
 void check_declared_defaults(json const& schema) {
   auto const field = [&](char const* section, char const* type, char const* key)
       -> json const& { return schema.at(section).at(type).at(key); };
+  for (auto const* generator : {"dense_periodic", "only_inside", "periodic", "random"}) {
+    if (field("generator", generator, "max_shapes").at("default").get<std::size_t>() !=
+        std::numeric_limits<std::size_t>::max())
+      fail(std::string{generator} + ": max_shapes default differs from the unlimited cap");
+  }
   auto& posts = rvegen::post_process_registry_t<>::instance();
   json gmsh{{"type", "gmsh_geo"}, {"output_path", "schema_cli_test.geo"}};
   auto const made = rvegen::build_from_json(posts, gmsh);

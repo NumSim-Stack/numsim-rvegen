@@ -33,7 +33,7 @@ public:
     p.template optional<std::string>("model_path", std::string{})
         .template add<numsim_core::description_label<"JSON model written by an earlier geometry_model step; empty computes it here">>();
     p.template optional<std::string>("three_js_dir", std::string{})
-        .template add<numsim_core::description_label<"directory with three.module.min.js, OrbitControls.js and rve-viewer.js">>();
+        .template add<numsim_core::description_label<"directory with three.module.min.js, OrbitControls.js, their LICENSE and rve-viewer.js">>();
     return p;
   }
 
@@ -46,7 +46,7 @@ public:
   void run(shape_vector const& shapes, domain<T> const& box,
            numsim::log::logger& log) const override {
     validate(box);
-    auto const [three, orbit] = three_js_detail::embedded_modules(_dir);
+    auto const [three, orbit, license] = three_js_detail::embedded_modules(_dir);
     std::string viewer;
     for (auto const& dir : three_js_detail::search_dirs(_dir)) {
       auto const path = dir / "rve-viewer.js";
@@ -76,7 +76,9 @@ public:
 
     std::ofstream out{_path, std::ios::binary};
     if (!out) throw std::runtime_error{"geometry_view: cannot open '" + _path + "'"};
-    out << R"(<!doctype html><html lang="en"><head><meta charset="utf-8"><title>rvegen RVE</title>
+    out << R"(<!doctype html><html lang="en"><head><meta charset="utf-8">)";
+    three_js_detail::write_license(out, license);
+    out << R"(<title>rvegen RVE</title>
 <style>html,body,#view{margin:0;width:100%;height:100%;overflow:hidden}#status{position:absolute;top:8px;left:8px;background:#fff;padding:6px;font:13px sans-serif}</style>
 <script type="importmap">{"imports":{"three":"data:text/javascript;base64,)" << three
         << R"(","three/addons/controls/OrbitControls.js":"data:text/javascript;base64,)" << orbit

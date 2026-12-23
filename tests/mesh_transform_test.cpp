@@ -403,9 +403,15 @@ void test_uniform_orientation_is_isotropic() {
   // Unknown mode / missing distribution are config errors.
   auto bad = spec;
   bad["orientation"] = "bogus";
-  REQUIRE(throws_runtime([&] {
+  // The declared choices reject unknown modes before the constructor runs.
+  bool rejected_choice = false;
+  try {
     (void)rvegen::build_from_json(rvegen::input_registry_t<>::instance(), bad, dists);
-  }));
+  } catch (std::invalid_argument const& e) {
+    rejected_choice = std::string{e.what()} ==
+        "unknown orientation 'bogus'; expected one of: none uniform euler_zyz";
+  }
+  REQUIRE(rejected_choice);
   auto missing = spec;
   missing.erase("orientation_dist");
   REQUIRE(throws_runtime([&] {
