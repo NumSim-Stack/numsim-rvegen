@@ -180,6 +180,16 @@ bool is_integer_kind(std::string const& t) { return t == "integer"; }
 // `optional<T>(name, value)`. For the three voronoi_3d grain-size keys the
 // default applies only when grain_diameter_mean is given.
 std::set<std::string> const unset_fields{
+    // A missing spacing uses Lz/n_layers. Missing transforms expand to
+    // n_layers zeros. A literal default cannot represent either dependency.
+    "generator/weave.layer_spacing",
+    "generator/weave.layer_angles",
+    "generator/weave.layer_offsets_x",
+    "generator/weave.layer_offsets_y",
+    "generator/tow_weave.layer_spacing",
+    "generator/tow_weave.layer_angles",
+    "generator/tow_weave.layer_offsets_x",
+    "generator/tow_weave.layer_offsets_y",
     // voronoi: a key given selects a mode (own seed, explicit seeds, an
     // orientation source, grain-size control), and giving a key of a mode
     // that is off is an error.
