@@ -29,6 +29,13 @@ struct weave_layer {
 };
 
 template <typename T>
+struct weave_layer_layout {
+  long double spacing;
+  long double face_margin;
+  std::vector<weave_layer<T>> layers;
+};
+
+template <typename T>
 [[nodiscard]] T periodic_coordinate(T value, T period) {
   const T rest = std::fmod(value, period);
   const T positive = rest < T{0} ? rest + period : rest;
@@ -36,7 +43,7 @@ template <typename T>
 }
 
 template <typename T>
-[[nodiscard]] std::vector<weave_layer<T>>
+[[nodiscard]] weave_layer_layout<T>
 read_weave_layers(parameter_handler_t const& h, domain<T> const& box,
                   long double ply_height) {
   const auto count = h.template get<std::size_t>("n_layers");
@@ -67,8 +74,8 @@ read_weave_layers(parameter_handler_t const& h, domain<T> const& box,
   const auto angles = values("layer_angles");
   const auto x = values("layer_offsets_x");
   const auto y = values("layer_offsets_y");
-  std::vector<weave_layer<T>> layers;
-  layers.reserve(count);
+  weave_layer_layout<T> layout{spacing, (lz - span) / 2, {}};
+  layout.layers.reserve(count);
   if (count > 1) {
     const long double tolerance = 16 * std::numeric_limits<T>::epsilon() * ply_height;
     if (ply_height > spacing + tolerance)
@@ -83,14 +90,14 @@ read_weave_layers(parameter_handler_t const& h, domain<T> const& box,
     if (!std::isfinite(x[i]) || !std::isfinite(y[i]))
       throw std::runtime_error{"weave: layer offsets must be finite"};
     const auto angle = static_cast<int>(periodic_coordinate(angles[i], 360.0));
-    const auto z = static_cast<T>((lz - span) / 2 + i * spacing);
-    if (!layers.empty() && z <= layers.back().z)
+    const auto z = static_cast<T>(layout.face_margin + i * spacing);
+    if (!layout.layers.empty() && z <= layout.layers.back().z)
       throw std::runtime_error{"weave: layer centres are indistinguishable at this Z resolution"};
-    layers.push_back({angle / 90, {
+    layout.layers.push_back({angle / 90, {
       periodic_coordinate(static_cast<T>(periodic_coordinate(x[i], double(box[0]))), box[0]),
       periodic_coordinate(static_cast<T>(periodic_coordinate(y[i], double(box[1]))), box[1])}, z});
   }
-  return layers;
+  return layout;
 }
 
 // Rotate about the cell centre. The local box has exchanged x/y extents
@@ -187,6 +194,43 @@ struct weave_stack_budget {
   }
 };
 
+template <typename T>
+void validate_weave_stack_fit(
+    weave_layer_layout<T> const& layout,
+    std::array<typename weave_generator<T>::shape_vector, 2> const& plies,
+    T local_height) {
+  // Compare local extents to the requested spacing. Translating first
+  // would round the centres and bounds at the global Z scale and could
+  // turn touching plies into a spurious overlap.
+  const T local_z = local_height / T{2};
+  std::array<long double, 2> below{}, above{};
+  for (std::size_t parity = 0; parity < plies.size(); ++parity) {
+    for (auto const& shape : plies[parity]) {
+      auto const& bb = *shape->bounding_box();
+      below[parity] = std::max(below[parity], local_z -
+                             static_cast<long double>(bb.bottom_point()[2]));
+      above[parity] = std::max(above[parity],
+                             static_cast<long double>(bb.top_point()[2]) - local_z);
+    }
+  }
+
+  const long double tolerance = 16 * std::numeric_limits<T>::epsilon() *
+                                static_cast<long double>(local_height);
+  const auto& layers = layout.layers;
+  const auto bottom = below[layers.front().quarter_turns % 2];
+  const auto top = above[layers.back().quarter_turns % 2];
+  if (bottom > layout.face_margin + tolerance || top > layout.face_margin + tolerance)
+    throw std::runtime_error{"weave: layer geometry leaves the cell"};
+  if (bottom + top > 2 * layout.face_margin + tolerance)
+    throw std::runtime_error{"weave: layer geometry overlaps its periodic neighbour"};
+  for (std::size_t i = 1; i < layers.size(); ++i) {
+    const auto lower = layers[i - 1].quarter_turns % 2;
+    const auto upper = layers[i].quarter_turns % 2;
+    if (above[lower] + below[upper] > layout.spacing + tolerance)
+      throw std::runtime_error{"weave: layer geometry overlaps its neighbour"};
+  }
+}
+
 template <typename T, typename MakeWeave, typename MakeTow>
 [[nodiscard]] typename weave_generator<T>::shape_vector
 build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
@@ -195,7 +239,8 @@ build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
   const T yarn_radius = h.template get<T>("yarn_radius");
   const T half_section = std::max(yarn_radius, h.template get<T>("yarn_thickness") / T{2});
   const long double ply_height = 2 * (static_cast<long double>(amplitude) + half_section);
-  const auto layers = read_weave_layers(h, box, ply_height);
+  const auto layout = read_weave_layers(h, box, ply_height);
+  const auto& layers = layout.layers;
   const auto& first = layers.front();
   const bool unchanged = layers.size() == 1 && first.quarter_turns == 0 &&
                          first.offset == std::array<T, 2>{};
@@ -248,14 +293,12 @@ build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
     }
   }
   if (unchanged) return std::move(plies[0]);
+  if (box.is_3d()) validate_weave_stack_fit(layout, plies, local_height);
 
   shapes out;
   out.reserve(budget.shapes / images);
-  const T tolerance = T{16} * std::numeric_limits<T>::epsilon() * local_height;
-  T first_bottom{}, last_top{};
   for (std::size_t i = 0; i < layers.size(); ++i) {
     auto const& layer = layers[i];
-    T bottom = box[2], top = T{0};
     for (auto const& source : plies[layer.quarter_turns % 2]) {
       poll_cancel(cancel);
       auto placed = place_weave_shape(*source, layer, box, local_height / T{2});
@@ -264,21 +307,9 @@ build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
       placed->info().set("layer_angle", layer.quarter_turns * 90);
       placed->info().set("layer_offset_x", layer.offset[0]);
       placed->info().set("layer_offset_y", layer.offset[1]);
-      auto const& bb = *placed->bounding_box();
-      bottom = std::min(bottom, bb.bottom_point()[2]);
-      top = std::max(top, bb.top_point()[2]);
       out.push_back(std::move(placed));
     }
-    if (i == 0) first_bottom = bottom;
-    // Use the actual geometry too, since mitred tow fibres can extend
-    // beyond the nominal yarn envelope.
-    if (box.is_3d() && (bottom < -tolerance || top > box[2] + tolerance ||
-                       (i > 0 && last_top > bottom + tolerance)))
-      throw std::runtime_error{"weave: layer geometry overlaps or leaves the cell"};
-    last_top = top;
   }
-  if (box.is_3d() && last_top - box[2] > first_bottom + tolerance)
-    throw std::runtime_error{"weave: layer geometry overlaps its periodic neighbour"};
 
   // Keep the primaries first so the voxel inclusion indices agree with
   // geometry JSON group IDs. Z wraps are unnecessary after the fit checks.

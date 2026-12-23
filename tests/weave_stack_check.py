@@ -131,6 +131,13 @@ def check(rvegen, work):
     ]:
         run(stack | changes, error=error)
 
+    # Touching plies remain valid when global Z rounding is larger than
+    # local crimp rounding. These centres are still readily discernible.
+    run(ROUND | {"amplitude": 0.05, "yarn_radius": 0.025, "n_layers": 2,
+                 "layer_spacing": 0.15000000000000002}, box=[*BOX[:2], 20.0])
+    run(ROUND | {"amplitude": 0.08, "yarn_radius": 0.02, "n_layers": 2,
+                 "layer_spacing": 0.2}, box=[*BOX[:2], 500.0])
+
     # The centres or the crimp can vanish in a box that is much taller
     # than the plies. Test both lost centres and insufficient resolution
     # with centres still distinct.
@@ -149,7 +156,7 @@ def check(rvegen, work):
     }
     run(tight_tow, box=[1.0, 1.0, 0.21])
     run(tight_tow | {"layer_angles": [180]}, box=[1.0, 1.0, 0.21],
-        error="layer geometry overlaps or leaves the cell")
+        error="layer geometry leaves the cell")
 
     flat2d = ROUND | {"amplitude": 0.0}
     run(flat2d | {"n_layers": 2}, box=BOX[:2], error="2D domain")
