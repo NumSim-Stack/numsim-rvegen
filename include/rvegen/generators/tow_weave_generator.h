@@ -83,9 +83,10 @@ public:
       : _base{std::move(base)},
         _n_fibres{n_fibres_per_tow},
         _fibre_radius_factor{fibre_radius_factor} {
-    if (n_fibres_per_tow == 0) {
+    if (n_fibres_per_tow == 0 || n_fibres_per_tow > max_fibres_per_yarn) {
       throw std::runtime_error{
-          "tow_weave_generator: n_fibres_per_tow must be ≥ 1"};
+          "tow_weave_generator: n_fibres_per_tow must be between 1 and " +
+          std::to_string(max_fibres_per_yarn)};
     }
     if (!(fibre_radius_factor > T{0}) || !(fibre_radius_factor < T{1})) {
       throw std::runtime_error{
@@ -318,8 +319,13 @@ private:
   lattice(yarn_section<T> const& section, T squeeze, T r, T p, T sd, T sw) {
     std::vector<std::array<T, 2>> out;
     const T row = p * std::sqrt(T{3}) / T{2};
-    const auto rows = static_cast<long>(std::ceil(squeeze * section.half_thickness / row)) + 1;
-    const auto cols = static_cast<long>(std::ceil(section.half_width / p)) + 1;
+    const T row_extent = std::ceil(squeeze * section.half_thickness / row) + T{1};
+    const T col_extent = std::ceil(section.half_width / p) + T{1};
+    constexpr T max_candidates = T{20} * static_cast<T>(max_fibres_per_yarn);
+    if (!((T{2} * row_extent + T{1}) * (T{2} * col_extent + T{1}) <= max_candidates))
+      throw std::runtime_error{"tow_weave_generator: flat fibre lattice exceeds the resource limit"};
+    const auto rows = static_cast<long>(row_extent);
+    const auto cols = static_cast<long>(col_extent);
     for (long j = -rows; j <= rows; ++j) {
       const T w = sw + static_cast<T>(j) * row;
       const T shift = (j % 2 != 0) ? p / T{2} : T{0};
@@ -379,6 +385,9 @@ private:
           " (" + std::to_string(found.size()) + " fibres). Thinner fibres, a "
           "smaller amplitude or a lower fibre_fraction fit"};
     }
+    if (found.size() > max_fibres_per_yarn)
+      throw std::runtime_error{"tow_weave_generator: packed fibre count exceeds " +
+                               std::to_string(max_fibres_per_yarn) + " per yarn"};
     // Back from squeezed to real z.
     for (auto& q : found) q[1] /= squeeze;
     return found;

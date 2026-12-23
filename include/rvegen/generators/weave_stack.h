@@ -1,0 +1,273 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "../shapes/periodic_wraps.h"
+#include "../types.h"
+#include "tow_weave_generator.h"
+#include "weave_generator.h"
+
+namespace rvegen::detail {
+
+inline constexpr std::size_t max_weave_layers = 4096;
+
+template <typename T>
+struct weave_layer {
+  int quarter_turns;
+  std::array<T, 2> offset;
+  T z;
+};
+
+template <typename T>
+[[nodiscard]] T periodic_coordinate(T value, T period) {
+  const T rest = std::fmod(value, period);
+  const T positive = rest < T{0} ? rest + period : rest;
+  return positive == period || positive == T{0} ? T{0} : positive;
+}
+
+template <typename T>
+[[nodiscard]] std::vector<weave_layer<T>>
+read_weave_layers(parameter_handler_t const& h, domain<T> const& box) {
+  const auto count = h.template get<std::size_t>("n_layers");
+  if (count < 1 || count > max_weave_layers)
+    throw std::runtime_error{"weave: n_layers must be between 1 and " +
+                             std::to_string(max_weave_layers)};
+  if (box.is_2d() && (count != 1 || h.contains("layer_spacing")))
+    throw std::runtime_error{
+        "weave: a 2D domain requires n_layers = 1 and no layer_spacing"};
+
+  const long double lz = box[2];
+  const long double spacing = h.contains("layer_spacing")
+      ? h.template get<T>("layer_spacing") : lz / count;
+  if (box.is_3d() && !(std::isfinite(spacing) && spacing > 0))
+    throw std::runtime_error{"weave: layer_spacing must be positive and finite"};
+  const long double span = spacing * (count - 1);
+  if (!(span <= lz))
+    throw std::runtime_error{"weave: layer_spacing places layer centres outside the cell"};
+
+  auto values = [&](char const* key) {
+    if (!h.contains(key)) return std::vector<double>(count, 0.0);
+    auto v = h.template get<std::vector<double>>(key);
+    if (v.size() != count)
+      throw std::runtime_error{"weave: " + std::string{key} +
+                               " must have exactly n_layers entries"};
+    return v;
+  };
+  const auto angles = values("layer_angles");
+  const auto x = values("layer_offsets_x");
+  const auto y = values("layer_offsets_y");
+  std::vector<weave_layer<T>> layers;
+  layers.reserve(count);
+  if (count > 1) {
+    const long double amplitude = h.template get<T>("amplitude");
+    const long double section_height = std::max(
+        2 * static_cast<long double>(h.template get<T>("yarn_radius")),
+        static_cast<long double>(h.template get<T>("yarn_thickness")));
+    const long double height = 2 * amplitude + section_height;
+    const long double tolerance = 16 * std::numeric_limits<T>::epsilon() * height;
+    if (height > spacing + tolerance)
+      throw std::runtime_error{"weave: layer_spacing is smaller than the ply height"};
+    if (height > lz - span + tolerance)
+      throw std::runtime_error{
+          "weave: stack exceeds the cell thickness or overlaps its periodic neighbour"};
+  }
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!std::isfinite(angles[i]) || std::fmod(angles[i], 90.0) != 0.0)
+      throw std::runtime_error{"weave: layer_angles entries must be multiples of 90 degrees"};
+    if (!std::isfinite(x[i]) || !std::isfinite(y[i]))
+      throw std::runtime_error{"weave: layer offsets must be finite"};
+    const auto angle = static_cast<int>(periodic_coordinate(angles[i], 360.0));
+    const auto z = static_cast<T>((lz - span) / 2 + i * spacing);
+    layers.push_back({angle / 90, {
+      periodic_coordinate(static_cast<T>(periodic_coordinate(x[i], double(box[0]))), box[0]),
+      periodic_coordinate(static_cast<T>(periodic_coordinate(y[i], double(box[1]))), box[1])}, z});
+  }
+  return layers;
+}
+
+// Rotate about the cell centre. The local box has exchanged x/y extents
+// for odd quarter turns, so an axis period always maps to a box period.
+template <typename T>
+[[nodiscard]] std::array<T, 3>
+rotate_weave_point(std::array<T, 3> p, int turns, domain<T> const& box) {
+  switch (turns) {
+    case 1: return {box[0] - p[1], p[0], p[2]};
+    case 2: return {box[0] - p[0], box[1] - p[1], p[2]};
+    case 3: return {p[1], box[1] - p[0], p[2]};
+    default: return p;
+  }
+}
+
+template <typename T>
+[[nodiscard]] std::unique_ptr<shape_base<T>>
+place_weave_shape(shape_base<T> const& source, weave_layer<T> const& layer,
+                  domain<T> const& box) {
+  const auto mid = rotate_weave_point(source.get_middle_point(), layer.quarter_turns, box);
+  std::array<T, 2> shift = layer.offset;
+  for (std::size_t axis = 0; axis < shift.size(); ++axis) {
+    // Move the entire shape by one lattice vector if its centre leaves
+    // the cell. Wrapping individual nodes would break the centreline.
+    if (shift[axis] >= box[axis] - mid[axis]) shift[axis] -= box[axis];
+  }
+  auto place = [&](std::array<T, 3> p) {
+    p = rotate_weave_point(p, layer.quarter_turns, box);
+    return std::array<T, 3>{p[0] + shift[0], p[1] + shift[1],
+                            p[2] - box[2] / T{2} + layer.z};
+  };
+
+  std::unique_ptr<shape_base<T>> placed;
+  if (auto const* tube = dynamic_cast<polyline_tube<T> const*>(&source)) {
+    std::vector<std::array<T, 3>> points;
+    points.reserve(tube->centerline().size());
+    for (auto const& p : tube->centerline()) points.push_back(place({p[0], p[1], p[2]}));
+    auto out = std::make_unique<polyline_tube<T>>(points, tube->radius());
+    out->set_count_end_caps(tube->count_end_caps());
+    placed = std::move(out);
+  } else {
+    auto const& yarn = dynamic_cast<swept_yarn<T> const&>(source);
+    const int axis = (yarn.axis() + layer.quarter_turns) % 2;
+    std::vector<T> positions, heights;
+    positions.reserve(yarn.positions().size());
+    heights.reserve(yarn.heights().size());
+    T transverse{};
+    for (std::size_t j = 0; j < yarn.positions().size(); ++j) {
+      std::array<T, 3> p{};
+      p[yarn.axis()] = yarn.positions()[j];
+      p[1 - yarn.axis()] = yarn.transverse();
+      p[2] = yarn.heights()[j];
+      p = place(p);
+      positions.push_back(p[axis]);
+      heights.push_back(p[2]);
+      transverse = p[1 - axis];
+    }
+    if (positions.front() > positions.back()) {
+      std::ranges::reverse(positions);
+      std::ranges::reverse(heights);
+    }
+    placed = std::make_unique<swept_yarn<T>>(
+        axis, transverse, yarn.section(), std::move(positions), std::move(heights));
+  }
+  placed->set_info(source.info());
+  placed->make_bounding_box();
+  return placed;
+}
+
+// Bound memory and work using the emitted segment counts, including
+// automatic refinement, per-tow fibre counts and all possible XY images.
+struct weave_stack_budget {
+  static constexpr std::size_t max_shapes = 500'000;
+  static constexpr std::size_t max_points = 10'000'000;
+  std::size_t shapes{};
+  std::size_t points{};
+
+  template <typename T>
+  void add(weave_generator<T> const& ply, std::size_t layers,
+           std::size_t fibres, std::size_t images) {
+    const auto yarns = ply.n_warp_yarns() + ply.n_weft_yarns();
+    const auto nodes =
+        ply.n_warp_yarns() * (ply.n_segments_warp() + 1) +
+        ply.n_weft_yarns() * (ply.n_segments_weft() + 1);
+    // Each base yarn count is bounded by the other family's segment cap.
+    // Divide first so the expanded products cannot overflow.
+    if (fibres > (max_shapes - shapes) / yarns / images / layers ||
+        fibres > (max_points - points) / nodes / images / layers)
+      throw std::runtime_error{
+          "weave: stack exceeds the resource limit (500000 shapes or 10000000 "
+          "centreline points including periodic images)"};
+    shapes += yarns * fibres * images * layers;
+    points += nodes * fibres * images * layers;
+  }
+};
+
+template <typename T, typename MakeWeave, typename MakeTow>
+[[nodiscard]] typename weave_generator<T>::shape_vector
+build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
+                  cancel_fn const* cancel, MakeWeave make_weave, MakeTow make_tow) {
+  const auto layers = read_weave_layers(h, box);
+  const auto& first = layers.front();
+  const bool unchanged = layers.size() == 1 && first.quarter_turns == 0 &&
+                         first.offset == std::array<T, 2>{};
+  const std::size_t images = unchanged ? 1 : 9;
+  std::array<std::size_t, 2> layer_counts{};
+  for (auto const& layer : layers) ++layer_counts[layer.quarter_turns % 2];
+
+  using shapes = typename weave_generator<T>::shape_vector;
+  std::array<shapes, 2> plies;
+  std::array<std::optional<weave_generator<T>>, 2> weaves;
+  std::array<std::optional<tow_weave_generator<T>>, 2> tows;
+  weave_stack_budget budget;
+  for (std::size_t parity = 0; parity < plies.size(); ++parity) {
+    if (layer_counts[parity] == 0) continue;
+    poll_cancel(cancel);
+    const domain<T> local{box[parity], box[1 - parity], box[2]};
+    auto& weave = weaves[parity].emplace(make_weave(local));
+    // A flat tow packs against its base weave, so bound the base before
+    // constructing it as well as bounding the final expanded fibre count.
+    auto base_budget = budget;
+    base_budget.add(weave, layer_counts[parity], 1, images);
+    tows[parity] = make_tow(weave);
+    const auto fibres = tows[parity] ? tows[parity]->fibres_per_yarn() : 1;
+    budget.add(weave, layer_counts[parity], fibres, images);
+  }
+  for (std::size_t parity = 0; parity < plies.size(); ++parity) {
+    if (weaves[parity]) {
+      plies[parity] = tows[parity] ? tows[parity]->build(cancel)
+                                  : weaves[parity]->build(cancel);
+    }
+  }
+  if (unchanged) return std::move(plies[0]);
+
+  shapes out;
+  out.reserve(budget.shapes / images);
+  const T tolerance = T{16} * std::numeric_limits<T>::epsilon() * box[2];
+  T first_bottom{}, last_top{};
+  for (std::size_t i = 0; i < layers.size(); ++i) {
+    auto const& layer = layers[i];
+    T bottom = box[2], top = T{0};
+    for (auto const& source : plies[layer.quarter_turns % 2]) {
+      poll_cancel(cancel);
+      auto placed = place_weave_shape(*source, layer, box);
+      placed->info().set("layer_index", i);
+      placed->info().set("layer_center_z", layer.z);
+      placed->info().set("layer_angle", layer.quarter_turns * 90);
+      placed->info().set("layer_offset_x", layer.offset[0]);
+      placed->info().set("layer_offset_y", layer.offset[1]);
+      auto const& bb = *placed->bounding_box();
+      bottom = std::min(bottom, bb.bottom_point()[2]);
+      top = std::max(top, bb.top_point()[2]);
+      out.push_back(std::move(placed));
+    }
+    if (i == 0) first_bottom = bottom;
+    // Use the actual geometry too, since mitred tow fibres can extend
+    // beyond the nominal yarn envelope.
+    if (box.is_3d() && (bottom < -tolerance || top > box[2] + tolerance ||
+                       (i > 0 && last_top > bottom + tolerance)))
+      throw std::runtime_error{"weave: layer geometry overlaps or leaves the cell"};
+    last_top = top;
+  }
+  if (box.is_3d() && last_top - box[2] > first_bottom + tolerance)
+    throw std::runtime_error{"weave: layer geometry overlaps its periodic neighbour"};
+
+  // Keep the primaries first so the voxel inclusion indices agree with
+  // geometry JSON group IDs. Z wraps are unnecessary after the fit checks.
+  const domain<T> in_plane{box[0], box[1]};
+  const auto n_primaries = out.size();
+  for (std::size_t i = 0; i < n_primaries; ++i) {
+    poll_cancel(cancel);
+    for (auto& wrap : generate_periodic_wraps<T>(*out[i], in_plane))
+      out.push_back(std::move(wrap));
+  }
+  return out;
+}
+
+} // namespace rvegen::detail

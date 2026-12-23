@@ -1396,6 +1396,12 @@ if(Python3_Interpreter_FOUND)
             --examples ${CMAKE_CURRENT_SOURCE_DIR}/examples
             --work ${CMAKE_CURRENT_BINARY_DIR}/geometry_model_check)
   set_tests_properties(geometry_model_check PROPERTIES TIMEOUT 120 LABELS "cli")
+  add_test(NAME weave_stack_check
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/weave_stack_check.py
+            --rvegen $<TARGET_FILE:rvegen>
+            --work ${CMAKE_CURRENT_BINARY_DIR}/weave_stack_check)
+  set_tests_properties(weave_stack_check PROPERTIES TIMEOUT 120 LABELS "cli")
   endif()
 
   # Gallery smoke: render every example into a scratch directory. Needs
