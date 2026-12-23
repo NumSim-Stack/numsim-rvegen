@@ -16,6 +16,8 @@
 #include <numsim-core/input_parameter_controller.h>
 #include <numsim-core/parameter_handler.h>
 
+#include "schema/parameter_metadata.h"
+
 namespace rvegen {
 
 // The library's standard parameter handler — string keys, std::any values.

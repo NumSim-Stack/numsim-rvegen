@@ -7,8 +7,8 @@
 //     the real reader (parameter_visitor_nlohmann + build_from_json), the
 //     value every defaulted parameter takes equals the schema's "default",
 //     and dropping any required parameter is rejected;
-//   * the printed kinds are the documented closed set, bounds are printed
-//     only where they are real and exactly representable, and the fields
+//   * the printed kinds are the documented closed set, bounds are finite
+//     and integer bounds are safe integers, and the fields
 //     without a default are the listed ones;
 //   * the objects built from a required-only spec carry the declared
 //     defaults (read back where the type exposes them, else by behaviour);
@@ -21,6 +21,7 @@
 //
 // Usage: rvegen_schema_cli_test <rvegen executable> <examples directory>
 
+#include <rvegen/generators/weave_generator.h>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -520,8 +521,8 @@ void check_block(std::string const& where, std::string const& section,
       fail(where + ": required '" + key + "' missing");
 }
 
-// The printed document uses only the documented kinds, prints a bound only
-// where there is one, and keeps every number exactly representable.
+// The printed document uses only the documented kinds and finite bounds.
+// Integer bounds stay within the range of consecutive binary64 integers.
 void check_fields(json const& schema) {
   constexpr double exact = 9007199254740992.0;   // 2^53
   for (auto const& [section, types] : schema.items())
@@ -535,10 +536,11 @@ void check_fields(json const& schema) {
         for (char const* bound : {"min", "max"}) {
           if (!field.contains(bound)) continue;
           json const& b = field[bound];
-          if (!b.is_number() || !std::isfinite(b.get<double>()) ||
-              std::abs(b.get<double>()) >= exact ||
-              (is_integer_kind(t) && !b.is_number_integer()))
-            fail(where + ": " + bound + " " + b.dump() + " is no exact number");
+          if (!b.is_number() || !std::isfinite(b.get<double>()))
+            fail(where + ": " + bound + " " + b.dump() + " is not a finite number");
+          else if (is_integer_kind(t) &&
+                   (!b.is_number_integer() || std::abs(b.get<double>()) >= exact))
+            fail(where + ": " + bound + " " + b.dump() + " is not a safe integer");
           if (b.is_number_float() &&
               std::abs(b.get<double>()) == std::numeric_limits<double>::max())
             fail(where + ": " + bound + " is the limit of the type");
@@ -558,15 +560,105 @@ void check_fields(json const& schema) {
       }
 }
 
-// A limit of the C++ type is printed when a JSON number holds it exactly
-// (32-bit int and unsigned) and left out when not (64-bit, double).
+void check_parameter_metadata(json const& schema) {
+  for (auto const& [section, types] : schema.items())
+    for (auto const& [type, parameters] : types.items())
+      for (auto const& [key, field] : parameters.items()) {
+        std::string const where = section + "/" + type + "." + key;
+        if (!field.value("sweepable", json{}).is_boolean())
+          fail(where + ": missing boolean sweepable");
+        if (field.contains("active_if_set") &&
+            (!field.at("active_if_set").is_string() ||
+             !parameters.contains(field.at("active_if_set").get<std::string>())))
+          fail(where + ": invalid presence condition");
+        if (field.value("required_when_active", false) &&
+            ((!field.contains("active_when") && !field.contains("active_if_set")) ||
+             field.at("required").get<bool>()))
+          fail(where + ": invalid conditional requirement");
+        if (field.contains("active_when")) {
+          for (auto const& [sibling, values] : field.at("active_when").items()) {
+            if (!parameters.contains(sibling) || !values.is_array() || values.empty()) {
+              fail(where + ": invalid activation condition");
+              continue;
+            }
+            auto const choices = parameters.at(sibling).value("enum", json::array());
+            for (auto const& value : values)
+              if (!value.is_string() || std::find(choices.begin(), choices.end(), value) == choices.end())
+                fail(where + ": unknown activation value " + value.dump());
+          }
+        }
+      }
+
+  auto const& scalars = schema.at("distributions");
+  if (scalars.at("normal").at("stddev").value("exclusive_min", json{}) != 0 ||
+      scalars.at("uniform_real").at("a").value("lte_field", json{}) != "b")
+    fail("scalar distribution bounds");
+  auto const& kappa = schema.at("direction_distributions").at("bingham").at("kappa");
+  if (kappa.value("min", json{}) != rvegen::bingham_distribution<>::min_kappa ||
+      kappa.value("max", json{}) != rvegen::bingham_distribution<>::max_kappa)
+    fail("Bingham kappa bounds");
+
+  auto const& tube = schema.at("shapes").at("polyline_tube_oriented_input");
+  if (tube.at("length_dist").value("refers_to", json{}) != "distributions" ||
+      tube.at("phase_name").value("refers_to", json{}) != "phases" ||
+      tube.at("direction_dist").value("refers_to", json{}) != "direction_distributions" ||
+      !tube.at("direction_dist").value("sweepable", false) ||
+      tube.at("length_dist").value("sweepable", true))
+    fail("oriented tube reference metadata");
+  auto const& mesh = schema.at("shapes").at("mesh_inclusion_input");
+  if (mesh.at("orientation_dist").value("active_when", json{}) !=
+          json{{"orientation", {"uniform"}}} ||
+      mesh.at("euler_gamma_dist").value("active_when", json{}) !=
+          json{{"orientation", {"euler_zyz"}}})
+    fail("mesh orientation activation conditions");
+  for (auto const* key : {"orientation_dist", "euler_alpha_dist", "euler_beta_dist", "euler_gamma_dist"})
+    if (!mesh.at(key).value("required_when_active", false))
+      fail(std::string{"mesh orientation conditionally requires "} + key);
+
+  auto const& generators = schema.at("generator");
+  for (auto const* type : {"voronoi_2d", "voronoi_3d"}) {
+    auto const& fields = generators.at(type);
+    auto const& axis = fields.at("fibre_crystal_axis");
+    if (axis.value("active_when", json{}) != json{{"orientations", {"fibre"}}} ||
+        axis.value("length", json{}) != 3 || !axis.value("nonzero", false) ||
+        !axis.value("sweepable", false) ||
+        !axis.value("required_when_active", false) ||
+        !fields.at("fibre_sample_axis").value("required_when_active", false) ||
+        !fields.at("orientation_path").value("required_when_active", false) ||
+        fields.at("orientation_seed").value("active_when", json{}) !=
+            json{{"orientations", {"random", "fibre"}}} ||
+        fields.at("orientation_seed").value("required_when_active", false) ||
+        fields.at("seeds").value("sweepable", true))
+      fail(std::string{type} + ": orientation sweep metadata");
+  }
+  if (generators.at("voronoi_3d").at("allow_slow_backend").value("sweepable", true))
+    fail("allow_slow_backend may not be swept");
+  auto const& grain = generators.at("voronoi_3d");
+  for (auto const* key : {"grain_diameter_sigma", "grain_size_max_iterations", "grain_size_tolerance"})
+    if (grain.at(key).value("active_if_set", json{}) != "grain_diameter_mean")
+      fail(std::string{"voronoi_3d: grain-size activation condition for "} + key);
+  if (grain.at("grain_size_tolerance").value("exclusive_min", json{}) != 0 ||
+      grain.at("grain_diameter_mean").value("exclusive_min", json{}) != 0)
+    fail("voronoi_3d: grain-size strict lower bounds");
+  for (auto const* type : {"weave", "tow_weave"})
+    if (generators.at(type).at("n_segments_per_yarn").value("max", json{}) !=
+        rvegen::weave_generator<>::max_segments_per_yarn)
+      fail(std::string{type} + ": segment cap");
+}
+
+// The portable schema prints 32-bit integer and float type limits and omits
+// 64-bit integer and double type limits. Explicit floating bounds may be large.
 void check_portable_bounds() {
   rvegen::parameter_controller_t p;
   p.template insert<int>("i").template add<rvegen::min_only<1>>();
   p.template insert<unsigned>("u").template add<rvegen::min_only<2u>>();
   p.template insert<std::size_t>("z").template add<rvegen::min_only<std::size_t{1}>>();
   p.template insert<double>("d").template add<rvegen::min_only<0.5>>();
+  p.template insert<double>("large").template add<rvegen::max_only<1e30>>();
+  p.template insert<float>("f").template add<rvegen::min_only<0.0f>>();
+  p.template insert<float>("bounded").template add<rvegen::max_only<1.0f>>();
   json const j = rvegen::portable_schema_to_json(p);
+  check_fields(json{{"synthetic", {{"bounds", j}}}});
   if (j["i"].value("min", 0) != 1 || j["i"].value("max", 0) != 2147483647)
     fail("int min_only: " + j["i"].dump());
   if (j["u"].value("min", 0u) != 2u || j["u"].value("max", 0u) != 4294967295u)
@@ -575,6 +667,8 @@ void check_portable_bounds() {
     fail("size_t min_only: " + j["z"].dump());
   if (j["d"].value("min", 0.0) != 0.5 || j["d"].contains("max"))
     fail("double min_only: " + j["d"].dump());
+  if (j["large"].value("max", 0.0) != 1e30)
+    fail("double max_only: " + j["large"].dump());
   if (!rvegen::schema_to_json(p)["z"].contains("max"))
     fail("schema_to_json keeps both bounds of a range");
 
@@ -583,7 +677,6 @@ void check_portable_bounds() {
   rvegen::parameter_controller_t q;
   q.template insert<long long>("l").template add<rvegen::max_only<0LL>>();
   q.template insert<int>("n").template add<rvegen::max_only<0>>();
-  q.template insert<float>("f").template add<rvegen::min_only<0.0f>>();
   q.template insert<unsigned long long>("ull");
   json const k = rvegen::portable_schema_to_json(q);
   if (k["l"].contains("min") || k["l"].value("max", 1) != 0)
@@ -593,22 +686,27 @@ void check_portable_bounds() {
 
   // A float limit is a bound the reader enforces: printed, accepted, and
   // refused beyond it.
-  if (!k["f"].contains("max") || k["f"].value("min", 1.0) != 0.0) {
-    fail("float min_only: " + k["f"].dump());
+  if (j["f"].value("max", 0.0) != std::numeric_limits<float>::max() ||
+      j["f"].value("min", 1.0) != 0.0) {
+    fail("float min_only: " + j["f"].dump());
   } else {
-    auto const reads = [&](json const& value) {
-      json const spec{{"f", value}};
+    auto const reads = [&](std::string const& key, json const& value) {
+      json const spec{{key, value}};
       rvegen::parameter_handler_t handler;
       rvegen::parameter_visitor_nlohmann visitor{spec};
       try {
-        q.accept(visitor, handler, nullptr);
-        return handler.contains("f");
+        p.accept(visitor, handler, nullptr);
+        return handler.contains(key);
       } catch (std::exception const&) {
         return false;
       }
     };
-    if (!reads(k["f"]["max"])) fail("float max is refused by the reader");
-    if (reads(1e39)) fail("float 1e39 is accepted by the reader");
+    if (!reads("f", j["f"]["max"])) fail("float max is refused by the reader");
+    if (reads("f", 1e39)) fail("float 1e39 is accepted by the reader");
+    if (!reads("bounded", std::nextafter(1.0, 2.0)))
+      fail("double just above the float bound should round to it and pass");
+    if (reads("bounded", std::nextafter(1.0f, 2.0f)))
+      fail("next float above the bound should be refused by the reader");
   }
 
   // Only the integer types the reader accepts are named "integer".
@@ -804,6 +902,7 @@ int main(int argc, char** argv) {
     fail("--schema differs from rvegen::registry_schema()");
 
   check_fields(schema);
+  check_parameter_metadata(schema);
   check_portable_bounds();
   check_unset_fields(schema);
   check_choices(cli, schema);

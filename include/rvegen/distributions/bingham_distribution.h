@@ -164,6 +164,7 @@ public:
     p.template required<T>("mean_axis_z")
         .template add<numsim_core::description_label<"z-component of the Bingham mean axis (renormalised internally)">>();
     p.template required<T>("kappa")
+        .template add<native_range_metadata>(min_kappa, max_kappa)
         .template add<numsim_core::description_label<"Bingham concentration: κ > 0 = prolate (samples cluster on ±mean_axis), κ < 0 = oblate (samples lie near the great circle perpendicular to mean_axis), κ ≈ 0 = uniform on the sphere. Supported range [-1e10, 1e10]; values outside are rejected">>();
     return p;
   }

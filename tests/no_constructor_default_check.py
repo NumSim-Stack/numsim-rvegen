@@ -26,7 +26,7 @@ that is not listed there fails that test.
 The listed keys have no default on purpose: leaving them out means "not
 set", and the type decides what that means.
 
-usage: no_constructor_default_check.py <source root>
+usage: no_constructor_default_check.py <source root> | --self-test
 """
 import pathlib
 import re
@@ -35,10 +35,16 @@ import sys
 ROOTS = ("include/rvegen", "src", "apps", "python/src")
 SUFFIXES = (".h", ".hpp", ".cpp")
 
-CALL = re.compile(r'(?:\.|->)contains\(\s*"(\w+)"\s*\)\s*\?')
+NON_CODE = re.compile(
+    r'''(?P<literal>(?:u8|[uUL])?R"(?P<delimiter>[^\s()\\]{0,16})\(.*?\)(?P=delimiter)"
+        |"(?:\\.|[^"\\\n])*"|(?<!\w)(?:u8|[uUL])?'(?:\\.|[^'\\\n])*')
+        |//[^\n]*|/\*.*?\*/''', re.S | re.X)
+CONTAINS = re.compile(r'(?:\.|->)contains\(\s*"(\w+)"\s*\)')
+CALL = re.compile(CONTAINS.pattern + r'\s*\?')
 WRAPPER = re.compile(r'\bgiven\(\s*"(\w+)"\s*\)\s*\?')
-IF_CONTAINS = re.compile(
-    r'\bif\s*\([^;{}]*?(?:\.|->)contains\(\s*"(\w+)"\s*\)[^;{}]*?\)')
+IF_START = re.compile(r'\bif\s*\(')
+ELSE = re.compile(r'\s*else\b')
+THROW = re.compile(r'\s*\{?\s*throw\b')
 STORED = re.compile(
     r'\b(\w+)\s*(?:=|\{)\s*!?\s*[\w.>:\[\]()-]*?(?:\.|->)contains'
     r'\(\s*"(\w+)"\s*\)\s*\}?\s*;')
@@ -59,11 +65,25 @@ NOT_SET = {
 }
 
 
+def blank(m: re.Match) -> str:
+    return re.sub(r"[^\n]", " ", m.group(0))
+
+
 def blank_comments(text: str) -> str:
-    """The text with comments replaced by spaces (newlines kept)."""
-    def blank(m):
-        return re.sub(r"[^\n]", " ", m.group(0))
-    return re.sub(r'//[^\n]*|/\*.*?\*/', blank, text, flags=re.S)
+    """Blank comments while preserving literal keys and source offsets."""
+    return NON_CODE.sub(
+        lambda m: m.group(0) if m.lastgroup == "literal" else blank(m), text)
+
+
+def end_of_group(text: str, at: int, closing: str) -> int:
+    """Index after the closing delimiter of the group that starts at `at`."""
+    opening = text[at]
+    depth = 1
+    for i in range(at + 1, len(text)):
+        depth += (text[i] == opening) - (text[i] == closing)
+        if depth == 0:
+            return i + 1
+    return len(text)
 
 
 def end_of_statement(text: str, at: int) -> int:
@@ -71,29 +91,17 @@ def end_of_statement(text: str, at: int) -> int:
     while at < len(text) and text[at].isspace():
         at += 1
     if text.startswith("{", at):
-        depth = 0
-        for i in range(at, len(text)):
-            depth += (text[i] == "{") - (text[i] == "}")
-            if depth == 0:
-                return i + 1
-        return len(text)
+        return end_of_group(text, at, "}")
     semicolon = text.find(";", at)
     return len(text) if semicolon < 0 else semicolon + 1
-
-
-def starts_with_throw(text: str, at: int) -> bool:
-    return re.match(r"\s*\{?\s*throw\b", text[at:at + 40]) is not None
 
 
 def has_else(text: str, at: int) -> bool:
     """Whether the if whose condition ends at `at` has an else, and neither
     branch is a throw."""
-    end = end_of_statement(text, at)
-    rest = text[end:].lstrip()
-    if not rest.startswith("else"):
-        return False
-    after_else = end + (len(text[end:]) - len(rest)) + len("else")
-    return not (starts_with_throw(text, at) or starts_with_throw(text, after_else))
+    other = ELSE.match(text, end_of_statement(text, at))
+    return (other is not None and THROW.match(text, at) is None
+            and THROW.match(text, other.end()) is None)
 
 
 def block_after(text: str, at: int) -> str:
@@ -110,14 +118,23 @@ def block_after(text: str, at: int) -> str:
 
 
 def findings(text: str):
+    # Keep keys in `text`; use `code` for matching structural delimiters and
+    # confirming that a candidate starts outside a literal.
+    code = NON_CODE.sub(blank, text)
     for pattern in (CALL, WRAPPER):
         for m in pattern.finditer(text):
-            yield m.start(), m.group(1)
-    for m in IF_CONTAINS.finditer(text):
-        if has_else(text, m.end()):
-            yield m.start(), m.group(1)
+            if not code[m.start()].isspace():
+                yield m.start(), m.group(1)
+    for m in IF_START.finditer(code):
+        end = end_of_group(code, m.end() - 1, ")")
+        if has_else(code, end):
+            for call in CONTAINS.finditer(text, m.end(), end):
+                if not code[call.start()].isspace():
+                    yield m.start(), call.group(1)
     for m in STORED.finditer(text):
-        name, window = m.group(1), block_after(text, m.end())
+        if code[m.start()].isspace():
+            continue
+        name, window = m.group(1), block_after(code, m.end())
         if re.search(rf"\b{name}\s*\?", window):
             yield m.start(), m.group(2)
         for u in re.finditer(rf"\bif\s*\(\s*!?\s*{name}\s*\)", window):
@@ -125,7 +142,35 @@ def findings(text: str):
                 yield m.start(), m.group(2)
 
 
+def self_test() -> int:
+    text = r'''
+    auto url = "https://example.test/\"/*"; if (h.contains("nested") && ok(x)) {
+        use("}");
+    } else { fallback(); }
+    if (ok(')') && (h.contains("first") || h.contains("second"))) use(); else fallback();
+    // if (h.contains("ignored_line")) use(); else fallback();
+    /* if (h.contains("ignored_block")) use(); else fallback(); */
+    auto raw = R"cfg(if (h.contains("ignored_raw")) { use(); } else { fallback(); })cfg";
+    if (h.contains("throwing") && ok(x)) { throw error{}; } else { use(); }
+    if (h.contains("without_else") && ok(x)) use();
+    auto const present = h.contains("stored");
+    if (!present) use(); else fallback();
+    auto value = given("wrapper") ? use() : fallback();
+    auto value = h.contains("direct") ? use() : fallback();
+'''
+    expected = [(2, "nested"), (5, "first"), (5, "second"),
+                (11, "stored"), (13, "wrapper"), (14, "direct")]
+    actual = sorted({(text.count("\n", 0, start) + 1, key)
+                     for start, key in findings(blank_comments(text))})
+    if actual != expected:
+        print(f"no_constructor_default self-test: expected {expected}, got {actual}")
+        return 1
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--self-test"]:
+        return self_test()
     root = pathlib.Path(sys.argv[1])
     if not (root / ROOTS[0]).is_dir():
         print(f"no_constructor_default_check: no directory {root / ROOTS[0]}")

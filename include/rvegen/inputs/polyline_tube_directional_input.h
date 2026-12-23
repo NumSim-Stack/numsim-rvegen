@@ -87,30 +87,39 @@ public:
   [[nodiscard]] static parameter_controller_t parameters() {
     parameter_controller_t s;
     s.template insert<std::string>("position_x_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the tube centre x-coordinate">>();
     s.template insert<std::string>("position_y_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the tube centre y-coordinate">>();
     s.template insert<std::string>("position_z_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the tube centre z-coordinate">>();
     s.template insert<std::string>("direction_x_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the tube direction x-component (renormalised inside new_shape)">>();
     s.template insert<std::string>("direction_y_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the tube direction y-component (renormalised inside new_shape)">>();
     s.template insert<std::string>("direction_z_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the tube direction z-component (renormalised inside new_shape)">>();
     s.template insert<std::string>("length_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the tube length">>();
     s.template insert<std::string>("radius_dist")
+        .template add<parameter_metadata>(distribution_reference)
         .template add<numsim_core::is_required>()
         .template add<numsim_core::description_label<"name of a distribution sampled for the tube radius">>();
     s.template insert<std::string>("phase_name")
+        .template add<parameter_metadata>(phase_reference)
         .template add<numsim_core::description_label<"optional phase name stamped onto every produced shape (default: empty / unassigned)">>();
     s.template insert<std::string>("metadata")
         .template add<numsim_core::description_label<"optional key/value pairs merged into every produced shape's info blob: a JSON object (e.g. {\"orientation_deg\": 42.5}), or the same object as a JSON-encoded string">>();

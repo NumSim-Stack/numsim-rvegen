@@ -72,12 +72,16 @@ public:
                             "position_z_dist", "length_dist", "radius_dist"}) {
       s.template insert<std::string>(key)
           .template add<numsim_core::is_required>()
+          .template add<parameter_metadata>(distribution_reference)
           .template add<numsim_core::description_label<"name of a scalar distribution">>();
     }
     s.template insert<std::string>("direction_dist")
         .template add<numsim_core::is_required>()
+        .template add<parameter_metadata>(
+            parameter_hints{.sweepable = true, .refers_to = "direction_distributions"})
         .template add<numsim_core::description_label<"name of an entry in the top-level \"direction_distributions\" section (e.g. a bingham)">>();
     s.template insert<std::string>("phase_name")
+        .template add<parameter_metadata>(phase_reference)
         .template add<numsim_core::description_label<"optional phase name stamped onto every produced shape (default: empty / unassigned)">>();
     s.template insert<std::string>("metadata")
         .template add<numsim_core::description_label<"optional key/value pairs merged into every produced shape's info blob: a JSON object, or the same object as a JSON-encoded string">>();

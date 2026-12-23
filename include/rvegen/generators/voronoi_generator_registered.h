@@ -46,6 +46,11 @@ namespace rvegen {
 
 namespace detail {
 
+inline const parameter_condition random_orientation{"orientations", {"random", "fibre"}};
+inline const parameter_condition fibre_orientation{"orientations", {"fibre"}};
+inline const parameter_condition file_orientation{"orientations", {"file"}};
+inline constexpr std::size_t fibre_axis_length = 3;
+
 inline void add_voronoi_fields(parameter_controller_t& s) {
   s.template insert<std::size_t>("n_seeds")
       .template add<numsim_core::set_default>(std::size_t{0})
@@ -59,6 +64,7 @@ inline void add_voronoi_fields(parameter_controller_t& s) {
       .template add<numsim_core::description_label<"optional explicit seed coordinates, flat [x0,y0,(z0),x1,...]">>();
   s.template insert<std::string>("phase_name")
       .template add<numsim_core::set_default>(std::string{})
+      .template add<parameter_metadata>(phase_reference)
       .template add<numsim_core::description_label<"optional phase name stamped on every cell">>();
   s.template insert<bool>("periodic")
       .template add<numsim_core::set_default>(false)
@@ -69,19 +75,32 @@ inline void add_voronoi_fields(parameter_controller_t& s) {
       .template add<numsim_core::description_label<"crystal orientation per grain: 'none', 'random' (no texture), 'fibre' (a crystal axis along a sample axis) or 'file' (a list)">>();
   s.template insert<std::uint64_t>("orientation_seed")
       .template add<min_only<std::uint64_t{0}>>()
+      .template add<parameter_metadata>(
+          parameter_hints{.active_when = random_orientation})
       .template add<numsim_core::description_label<"optional RNG seed of the orientations (default: derived from the generator's seed)">>();
+  const parameter_hints fibre_axis{
+      .sweepable = true, .active_when = fibre_orientation,
+      .required_when_active = true, .length = fibre_axis_length, .nonzero = true};
   s.template insert<std::vector<double>>("fibre_crystal_axis")
+      .template add<parameter_metadata>(fibre_axis)
       .template add<numsim_core::description_label<"orientations 'fibre': the lattice direction [h, k, l] that lies along fibre_sample_axis">>();
   s.template insert<std::vector<double>>("fibre_sample_axis")
+      .template add<parameter_metadata>(fibre_axis)
       .template add<numsim_core::description_label<"orientations 'fibre': the direction [x, y, z] of the box the crystal axis lies along">>();
   s.template optional<double>("fibre_scatter_degrees", 0.0)
       .template add<min_only<0.0>>()
+      .template add<parameter_metadata>(
+          parameter_hints{.active_when = fibre_orientation})
       .template add<numsim_core::unit_label<"degrees">>()
       .template add<numsim_core::description_label<"orientations 'fibre': spread (half-normal) of an extra rotation about a random axis; the angle between the two axes then has a mean of 0.63 and an rms of 0.82 times this">>();
   s.template insert<std::string>("orientation_path")
+      .template add<parameter_metadata>(
+          parameter_hints{.active_when = file_orientation, .required_when_active = true})
       .template add<numsim_core::description_label<"orientations 'file': text file with one orientation per line, in grain order">>();
   s.template optional<std::string>("orientation_format", std::string{"bunge_degrees"})
       .template add<string_choices>(std::vector<std::string>{"bunge_degrees", "bunge_radians", "quaternion"})
+      .template add<parameter_metadata>(
+          parameter_hints{.active_when = file_orientation})
       .template add<numsim_core::description_label<"orientations 'file': 'bunge_degrees' (phi1 Phi phi2), 'bunge_radians' or 'quaternion' (w x y z)">>();
 }
 
@@ -104,13 +123,13 @@ void assign_orientations(Vec& shapes, parameter_handler_t const& h,
   };
   if (kind == "none" && given("orientation_seed"))
     refuse("orientation_seed", "\"random\" or \"fibre\"");
-  if (kind != "fibre") {
+  if (!fibre_orientation.allows(kind)) {
     for (char const* key : {"fibre_crystal_axis", "fibre_sample_axis"})
       if (axis_given(key)) refuse(key, "\"fibre\"");
     if (h.template get<double>("fibre_scatter_degrees") != 0.0)
       refuse("fibre_scatter_degrees", "\"fibre\"");
   }
-  if (kind != "file") {
+  if (!file_orientation.allows(kind)) {
     if (given("orientation_path") &&
         !h.template get<std::string>("orientation_path").empty())
       refuse("orientation_path", "\"file\"");
@@ -137,10 +156,10 @@ void assign_orientations(Vec& shapes, parameter_handler_t const& h,
     if (v.empty())
       throw std::runtime_error{std::string{who} +
                                ": orientations 'fibre' needs '" + key + "'"};
-    if (v.size() != 3)
+    if (v.size() != fibre_axis_length)
       throw std::runtime_error{std::string{who} + ": '" + key +
                                "' needs three numbers"};
-    return std::array<double, 3>{v[0], v[1], v[2]};
+    return std::array<double, fibre_axis_length>{v[0], v[1], v[2]};
   };
   std::vector<orientation_quaternion> q;
   try {
@@ -292,22 +311,31 @@ public:
         .template add<numsim_core::description_label<"tessellation backend: auto, in_house or voro_pp (default auto: Voro++ when built with it)">>();
     s.template insert<bool>("allow_slow_backend")
         .template add<numsim_core::set_default>(false)
+        .template add<parameter_metadata>(parameter_hints{.sweepable = false})
         .template add<numsim_core::description_label<"let the in-house backend run above its seed limit (300 bounded, 3000 periodic); it can take hours. Not with grain_diameter_mean">>();
     // Grain-size control (grain_size_control.h): giving the mean diameter
     // replaces n_seeds / seeds. The three tuning keys carry no schema
     // default so that giving one without grain_diameter_mean is an error
     // instead of being ignored; their defaults are grain_defaults below.
-    s.template insert<T>("grain_diameter_mean")
+    s.template insert<T>(grain_diameter_field)
         .template add<min_only<T{0}>>()
+        .template add<parameter_metadata>(parameter_hints{.exclusive_min = 0.0})
         .template add<numsim_core::description_label<"optional mean equivalent grain diameter. When given, seeds and Laguerre weights are generated so the cell volumes follow a lognormal diameter distribution; the grain count follows from the box volume, and n_seeds / seeds must not be given. Use periodic: true for grains that are not cut by the box faces">>();
     s.template insert<T>("grain_diameter_sigma")
         .template add<min_only<T{0}>>()
+        .template add<parameter_metadata>(
+            parameter_hints{.active_if_set = grain_diameter_field})
         .template add<numsim_core::description_label<"standard deviation of ln(diameter) for grain-size control (default 0.3; convergence is expected up to about 0.8). Needs grain_diameter_mean">>();
     s.template insert<T>("grain_size_tolerance")
-        .template add<min_only<T{0}>>()
+        .template add<min_only<min_grain_size_tolerance>>()
+        .template add<parameter_metadata>(parameter_hints{
+            .active_if_set = grain_diameter_field,
+            .exclusive_min = min_grain_size_tolerance})
         .template add<numsim_core::description_label<"largest allowed relative error of a cell volume against its target in grain-size control (> 0, default 0.01); the run fails if it is not reached. Needs grain_diameter_mean">>();
     s.template insert<std::size_t>("grain_size_max_iterations")
         .template add<min_only<std::size_t{1}>>()
+        .template add<parameter_metadata>(
+            parameter_hints{.active_if_set = grain_diameter_field})
         .template add<numsim_core::description_label<"weight iterations per attempt in grain-size control (default 1000). Needs grain_diameter_mean">>();
     return s;
   }
@@ -374,6 +402,9 @@ protected:
   }
 
 private:
+  static constexpr char grain_diameter_field[] = "grain_diameter_mean";
+  static constexpr T min_grain_size_tolerance = T{0};
+
   // Seeds + Laguerre weights for the requested lognormal grain diameters.
   void grain_size_seeds(domain<T> const& box, voronoi_backend backend,
                         bool periodic, std::vector<std::array<T, 3>>& seeds,
@@ -410,11 +441,11 @@ private:
         _handler.contains("grain_size_max_iterations")
             ? _handler.template get<std::size_t>("grain_size_max_iterations")
             : std::size_t{1000};
-    if (!(tolerance > T{0}))
+    if (!(tolerance > min_grain_size_tolerance))
       throw std::runtime_error{"voronoi_3d: 'grain_size_tolerance' must be > 0"};
     auto r = lognormal_grain_seeds_3d<T>(
         box[0], box[1], box[2],
-        _handler.template get<T>("grain_diameter_mean"), sigma, engine,
+        _handler.template get<T>(grain_diameter_field), sigma, engine,
         backend, periodic, tolerance, max_iterations, 2, opts);
     if (r.cancelled) throw generation_cancelled{};
     if (!r.converged) {

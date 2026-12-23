@@ -78,6 +78,26 @@ def test_schema_of_every_type():
     assert set(s["shapes"]) == set(rvegen.shapes.keys())
 
 
+def test_schema_parameter_metadata():
+    schema = rvegen.schema()
+    normal = rvegen.distributions.schema("normal")
+    assert normal == schema["distributions"]["normal"]
+    assert normal["stddev"]["exclusive_min"] == 0
+    assert normal["stddev"]["sweepable"] is True
+    mesh = rvegen.shapes.schema("mesh_inclusion_input")
+    assert mesh == schema["shapes"]["mesh_inclusion_input"]
+    assert mesh["euler_alpha_dist"]["active_when"] == {"orientation": ["euler_zyz"]}
+    assert mesh["euler_alpha_dist"]["refers_to"] == "distributions"
+    assert mesh["euler_alpha_dist"]["required_when_active"] is True
+    assert mesh["euler_alpha_dist"]["required"] is False
+    assert mesh["mesh_path"]["sweepable"] is False
+    voronoi = rvegen.generators.schema("voronoi_3d")
+    assert voronoi == schema["generator"]["voronoi_3d"]
+    assert voronoi["fibre_sample_axis"]["length"] == 3
+    assert voronoi["fibre_sample_axis"]["nonzero"] is True
+    assert voronoi["allow_slow_backend"]["sweepable"] is False
+
+
 def test_schema_kinds_do_not_depend_on_the_platform():
     s = rvegen.schema()
     kinds = {f["type"] for types in s.values() for params in types.values()
