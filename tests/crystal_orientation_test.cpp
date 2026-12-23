@@ -62,14 +62,14 @@ using rvegen::orientation_quaternion;
 constexpr double pi = std::numbers::pi;
 constexpr double deg = pi / 180.0;
 
-bool near(double a, double b, double tolerance = 1e-12) {
+bool close_to(double a, double b, double tolerance = 1e-12) {
   return std::abs(a - b) <= tolerance;
 }
 
 bool same_rotation(orientation_quaternion const& a,
                    orientation_quaternion const& b, double tolerance = 1e-12) {
   const double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-  return near(std::abs(dot), 1.0, tolerance);
+  return close_to(std::abs(dot), 1.0, tolerance);
 }
 
 void test_bunge() {
@@ -81,13 +81,13 @@ void test_bunge() {
   {
     const auto q = quaternion_from_bunge(90 * deg, 0, 0);
     const auto x = rvegen::crystal_to_sample(q, {1, 0, 0});
-    REQUIRE(near(x[0], 0.0, 1e-15) && near(x[1], 1.0) && near(x[2], 0.0));
+    REQUIRE(close_to(x[0], 0.0, 1e-15) && close_to(x[1], 1.0) && close_to(x[2], 0.0));
   }
   // Phi = 90 degrees about x: the crystal z axis points along sample -y.
   {
     const auto q = quaternion_from_bunge(0, 90 * deg, 0);
     const auto z = rvegen::crystal_to_sample(q, {0, 0, 1});
-    REQUIRE(near(z[0], 0.0) && near(z[1], -1.0) && near(z[2], 0.0, 1e-15));
+    REQUIRE(close_to(z[0], 0.0) && close_to(z[1], -1.0) && close_to(z[2], 0.0, 1e-15));
   }
   // Against the orientation matrix g = Rz(phi2) Rx(Phi) Rz(phi1), whose
   // rows are the crystal axes in sample coordinates.
@@ -104,7 +104,7 @@ void test_bunge() {
       std::array<double, 3> e{0, 0, 0};
       e[axis] = 1.0;
       const auto v = rvegen::crystal_to_sample(q, e);
-      for (int k = 0; k < 3; ++k) REQUIRE(near(v[k], g[axis][k], 1e-12));
+      for (int k = 0; k < 3; ++k) REQUIRE(close_to(v[k], g[axis][k], 1e-12));
     }
   }
   // Round trips over the whole range.
@@ -114,16 +114,16 @@ void test_bunge() {
     const double p1 = 2 * pi * u(engine), P = pi * u(engine), p2 = 2 * pi * u(engine);
     const auto q = quaternion_from_bunge(p1, P, p2);
     REQUIRE(q[0] >= 0.0);
-    REQUIRE(near(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3], 1.0));
+    REQUIRE(close_to(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3], 1.0));
     const auto e = bunge_from_quaternion(q);
-    REQUIRE(near(e[0], p1, 1e-9) && near(e[1], P, 1e-9) && near(e[2], p2, 1e-9));
+    REQUIRE(close_to(e[0], p1, 1e-9) && close_to(e[1], P, 1e-9) && close_to(e[2], p2, 1e-9));
   }
   // No tilt: only phi1 + phi2 is defined; half a turn: only phi1 - phi2.
   {
     const auto e = bunge_from_quaternion(quaternion_from_bunge(0.4, 0.0, 0.5));
-    REQUIRE(near(e[0], 0.9, 1e-12) && e[1] == 0.0 && e[2] == 0.0);
+    REQUIRE(close_to(e[0], 0.9, 1e-12) && e[1] == 0.0 && e[2] == 0.0);
     const auto f = bunge_from_quaternion(quaternion_from_bunge(1.0, pi, 0.25));
-    REQUIRE(near(f[0], 0.75, 1e-9) && near(f[1], pi, 1e-9) && f[2] == 0.0);
+    REQUIRE(close_to(f[0], 0.75, 1e-9) && close_to(f[1], pi, 1e-9) && f[2] == 0.0);
     REQUIRE(same_rotation(quaternion_from_bunge(f[0], f[1], f[2]),
                           quaternion_from_bunge(1.0, pi, 0.25), 1e-9));
   }
@@ -168,26 +168,26 @@ void test_disorientation() {
       smallest = std::min(smallest, 2.0 * std::acos(std::min(1.0, std::abs(d[0]))));
     }
     const double angle = rvegen::cubic_disorientation(q[i], q[i + 1]);
-    REQUIRE(near(angle, smallest, 1e-9));
+    REQUIRE(close_to(angle, smallest, 1e-9));
     // The same whichever equivalent describes either lattice, and
     // symmetric.
-    REQUIRE(near(rvegen::cubic_disorientation(multiply(q[i], group[i % 24]),
+    REQUIRE(close_to(rvegen::cubic_disorientation(multiply(q[i], group[i % 24]),
                                               multiply(q[i + 1], group[(i + 7) % 24])),
                  angle, 1e-9));
-    REQUIRE(near(rvegen::cubic_disorientation(q[i + 1], q[i]), angle, 1e-12));
+    REQUIRE(close_to(rvegen::cubic_disorientation(q[i + 1], q[i]), angle, 1e-12));
     largest = std::max(largest, angle);
   }
   REQUIRE(largest / deg <= rvegen::max_cubic_disorientation_degrees);
   REQUIRE(rvegen::cubic_disorientation(q[0], q[0]) < 1e-7);
-  REQUIRE(near(rvegen::max_cubic_disorientation_degrees, 62.7994296, 1e-6));
+  REQUIRE(close_to(rvegen::max_cubic_disorientation_degrees, 62.7994296, 1e-6));
   // A quarter turn about a cube axis is no misorientation; 45 degrees is.
   const orientation_quaternion none{1, 0, 0, 0};
   REQUIRE(rvegen::cubic_disorientation(none, about_axis({0, 1, 0}, pi / 2)) < 1e-7);
-  REQUIRE(near(rvegen::cubic_disorientation(none, about_axis({0, 0, 1}, pi / 4)),
+  REQUIRE(close_to(rvegen::cubic_disorientation(none, about_axis({0, 0, 1}, pi / 4)),
                pi / 4, 1e-12));
   // The largest one: 62.8 degrees about <1, 1, sqrt(2) - 1>.
   const double r = std::sqrt(2.0) - 1.0, len = std::sqrt(2.0 + r * r);
-  REQUIRE(near(rvegen::cubic_disorientation(
+  REQUIRE(close_to(rvegen::cubic_disorientation(
                    none, about_axis({1 / len, 1 / len, r / len},
                                     rvegen::max_cubic_disorientation_degrees * deg)) / deg,
                rvegen::max_cubic_disorientation_degrees, 1e-6));
@@ -206,14 +206,14 @@ void test_mackenzie() {
     largest_step = std::max(largest_step, std::abs(p - before));
     before = p;
   }
-  REQUIRE(near(integral, 1.0, 1e-6));
-  REQUIRE(near(mean, 40.7358, 1e-3));
+  REQUIRE(close_to(integral, 1.0, 1e-6));
+  REQUIRE(close_to(mean, 40.7358, 1e-3));
   REQUIRE(largest_step < 1e-5);   // no jump where the pieces meet
   REQUIRE(rvegen::mackenzie_density(0.0) == 0.0);
   REQUIRE(rvegen::mackenzie_density(end) == 0.0 && rvegen::mackenzie_density(70.0) == 0.0);
   REQUIRE(rvegen::mackenzie_density(end - 0.01) < 1e-5);
   // The peak, at 45 degrees.
-  REQUIRE(near(rvegen::mackenzie_density(45.0), 2.0 / 15.0 * (1.0 - std::sqrt(0.5)), 1e-12));
+  REQUIRE(close_to(rvegen::mackenzie_density(45.0), 2.0 / 15.0 * (1.0 - std::sqrt(0.5)), 1e-12));
   REQUIRE(rvegen::mackenzie_density(45.0) > rvegen::mackenzie_density(44.0));
   REQUIRE(rvegen::mackenzie_density(45.0) > rvegen::mackenzie_density(46.0));
 }
@@ -223,7 +223,7 @@ void test_random_matches_mackenzie() {
   REQUIRE(q.size() == 600);
   const auto h = rvegen::misorientation_distribution(q, 21);
   REQUIRE(h.pairs == 600u * 599u / 2u);
-  REQUIRE(near(h.mean_degrees, 40.7358, 0.15));
+  REQUIRE(close_to(h.mean_degrees, 40.7358, 0.15));
   // The cumulative distribution within 0.5 % of Mackenzie's everywhere.
   double measured = 0.0, reference = 0.0, worst = 0.0, total = 0.0;
   for (std::size_t b = 0; b < h.density.size(); ++b) {
@@ -235,8 +235,8 @@ void test_random_matches_mackenzie() {
   std::cout << "  600 random grains: mean disorientation " << h.mean_degrees
             << " degrees, largest CDF difference " << worst << '\n';
   REQUIRE(worst < 0.005);
-  REQUIRE(near(total, 1.0, 1e-12));
-  REQUIRE(near(reference, 1.0, 1e-4));
+  REQUIRE(close_to(total, 1.0, 1e-12));
+  REQUIRE(close_to(reference, 1.0, 1e-4));
   // Seeded: the same again, and different with another seed.
   REQUIRE(rvegen::random_orientations(600, 2024) == q);
   REQUIRE(rvegen::random_orientations(600, 2025) != q);
@@ -245,22 +245,22 @@ void test_random_matches_mackenzie() {
   // orientations taking turns: 3/4 of... half the pairs are misoriented).
   const auto thinned = rvegen::misorientation_distribution(q, 21, 5000);
   REQUIRE(thinned.pairs == 5000);
-  REQUIRE(near(thinned.mean_degrees, 40.7358, 0.6));
+  REQUIRE(close_to(thinned.mean_degrees, 40.7358, 0.6));
   REQUIRE(rvegen::misorientation_distribution(q, 21, 5000).density == thinned.density);
   {
     std::vector<orientation_quaternion> two;
     for (int i = 0; i < 3001; ++i) two.push_back(q[i % 2]);
     const double apart = rvegen::cubic_disorientation(q[0], q[1]) / deg;
     const double exact = rvegen::misorientation_distribution(two, 8, 100'000'000).mean_degrees;
-    REQUIRE(near(exact, apart * 1500.0 * 1501.0 / (3001.0 * 1500.0), 1e-9));
-    REQUIRE(near(rvegen::misorientation_distribution(two, 8, 20000).mean_degrees,
+    REQUIRE(close_to(exact, apart * 1500.0 * 1501.0 / (3001.0 * 1500.0), 1e-9));
+    REQUIRE(close_to(rvegen::misorientation_distribution(two, 8, 20000).mean_degrees,
                  exact, 0.02 * apart));
   }
   // The cost follows max_pairs, not the number of grains.
   {
     const auto many = rvegen::random_orientations(200000, 1);
     const auto h = rvegen::misorientation_distribution(many, 16, 20000);
-    REQUIRE(h.pairs == 20000 && near(h.mean_degrees, 40.7358, 0.4));
+    REQUIRE(h.pairs == 20000 && close_to(h.mean_degrees, 40.7358, 0.4));
   }
   // The random source, bit for bit: a checksum of 1000 quaternions that
   // holds on every compiler and machine.
@@ -294,10 +294,10 @@ void test_fibre() {
     double spin_cos = 0.0, spin_sin = 0.0;
     for (auto const& g : q) {
       const auto v = rvegen::crystal_to_sample(g, {1 / norm, 1 / norm, 1 / norm});
-      REQUIRE(near(v[0], 0.0, 1e-12) && near(v[1], 0.0, 1e-12) && near(v[2], 1.0, 1e-12));
+      REQUIRE(close_to(v[0], 0.0, 1e-12) && close_to(v[1], 0.0, 1e-12) && close_to(v[2], 1.0, 1e-12));
       // Where a direction normal to the axis ends up: uniform around z.
       const auto w = rvegen::crystal_to_sample(g, {1 / std::sqrt(2.0), -1 / std::sqrt(2.0), 0});
-      REQUIRE(near(w[2], 0.0, 1e-12));
+      REQUIRE(close_to(w[2], 0.0, 1e-12));
       spin_cos += w[0];
       spin_sin += w[1];
     }
@@ -318,14 +318,14 @@ void test_fibre() {
     // The tilt of the axis is the rotation angle times the sine of the
     // angle between the rotation axis and the crystal axis: mean
     // scatter * sqrt(2 / pi) * pi / 4, mean square scatter^2 * 2 / 3.
-    REQUIRE(near(sum / 4000.0, scatter * std::sqrt(2.0 / pi) * pi / 4.0, 0.04 * scatter));
-    REQUIRE(near(std::sqrt(squares / 4000.0), scatter * std::sqrt(2.0 / 3.0), 0.04 * scatter));
+    REQUIRE(close_to(sum / 4000.0, scatter * std::sqrt(2.0 / pi) * pi / 4.0, 0.04 * scatter));
+    REQUIRE(close_to(std::sqrt(squares / 4000.0), scatter * std::sqrt(2.0 / 3.0), 0.04 * scatter));
   }
   {   // axes already parallel, and opposite
     for (double sign : {1.0, -1.0}) {
       const auto q = rvegen::fibre_orientations(20, {0, 0, 1}, {0, 0, sign}, 0.0, 1);
       for (auto const& g : q)
-        REQUIRE(near(rvegen::crystal_to_sample(g, {0, 0, 1})[2], sign, 1e-12));
+        REQUIRE(close_to(rvegen::crystal_to_sample(g, {0, 0, 1})[2], sign, 1e-12));
     }
   }
   auto rejects = [](auto&& f) {
@@ -355,7 +355,7 @@ void test_files() {
   // A quaternion is normalised and given w >= 0.
   const auto quaternion = read("-2 0 0 0\n1 1 0 0\n", orientation_file_format::quaternion);
   REQUIRE(quaternion[0] == (orientation_quaternion{1, 0, 0, 0}));
-  REQUIRE(near(quaternion[1][0], std::sqrt(0.5)) && near(quaternion[1][1], std::sqrt(0.5)));
+  REQUIRE(close_to(quaternion[1][0], std::sqrt(0.5)) && close_to(quaternion[1][1], std::sqrt(0.5)));
   auto message = [&](std::string const& text, orientation_file_format f) {
     try {
       (void)read(text, f);
@@ -530,7 +530,7 @@ void test_pipeline() {
       for (std::size_t c = 0; cells_match && c < grid.size(); ++c) {
         cells_match = ids[c] == grid[c];
         for (int k = 0; k < 4; ++k)
-          cells_match = cells_match && near(cells[c][k], grains.at(ids[c])[k], 1e-6);
+          cells_match = cells_match && close_to(cells[c][k], grains.at(ids[c])[k], 1e-6);
       }
       REQUIRE(cells_match);
       // The angles are degrees and describe the cell's quaternion.
@@ -631,7 +631,7 @@ void test_pipeline_sources_and_refusals() {
     const auto q = rvegen::grain_orientations(rvegen::run_pipeline(c, silent_log, quiet()).shapes);
     for (std::size_t g = 0; g < 10; ++g) {
       const double norm = std::sqrt(4.0 + double(g * g));
-      REQUIRE(near(q.at(g + 1)[0], 2.0 / norm) && near(q.at(g + 1)[3], double(g) / norm));
+      REQUIRE(close_to(q.at(g + 1)[0], 2.0 / norm) && close_to(q.at(g + 1)[3], double(g) / norm));
     }
   }
   // The orientations do not follow the stream that placed the seeds: with
@@ -662,7 +662,7 @@ void test_pipeline_sources_and_refusals() {
           std::acos(std::clamp(rvegen::crystal_to_sample(q, {0, 0, 1})[2], -1.0, 1.0));
       squares += tilt * tilt;
     }
-    REQUIRE(near(std::sqrt(squares / 400.0) / deg, 6.0 * std::sqrt(2.0 / 3.0), 0.5));
+    REQUIRE(close_to(std::sqrt(squares / 400.0) / deg, 6.0 * std::sqrt(2.0 / 3.0), 0.5));
   }
 
   // The writer without orientations says where they come from; no file.
@@ -692,7 +692,7 @@ void test_pipeline_sources_and_refusals() {
                                        {"bins", 10}}});
   const auto result = rvegen::run_pipeline(fibre, silent_log, quiet(true));
   for (auto const& [id, q] : rvegen::grain_orientations(result.shapes))
-    REQUIRE(near(rvegen::crystal_to_sample(q, {1, 0, 0})[2], 1.0, 1e-12));
+    REQUIRE(close_to(rvegen::crystal_to_sample(q, {1, 0, 0})[2], 1.0, 1e-12));
   std::ifstream file{out};
   std::string line;
   std::size_t rows = 0;
@@ -707,15 +707,15 @@ void test_pipeline_sources_and_refusals() {
     REQUIRE(!fields.fail());
     // The reference column is Mackenzie's density, averaged over the bin.
     REQUIRE(reference > 0.0);
-    REQUIRE(near(reference, rvegen::mackenzie_density(angle), 0.004));
+    REQUIRE(close_to(reference, rvegen::mackenzie_density(angle), 0.004));
     area += density;
     ++rows;
   }
   REQUIRE(rows == 10);
-  REQUIRE(near(area * rvegen::max_cubic_disorientation_degrees / 10.0, 1.0, 1e-9));
+  REQUIRE(close_to(area * rvegen::max_cubic_disorientation_degrees / 10.0, 1.0, 1e-9));
   // <100> fibre: all misorientations are rotations about the common axis,
   // at most 45 degrees, uniformly spread: mean 22.5.
-  REQUIRE(near(mean, 22.5, 1.5));
+  REQUIRE(close_to(mean, 22.5, 1.5));
   file.close();
   std::remove(list.c_str());
   std::remove(out.c_str());

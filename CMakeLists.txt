@@ -14,8 +14,6 @@ if(MSVC)
   # Sources are UTF-8 (messages contain non-ASCII characters); the heavily
   # templated translation units exceed the default object-section limit.
   add_compile_options(/utf-8 /bigobj)
-  # M_PI and the other <cmath> constants, which two of the tests use.
-  add_compile_definitions(_USE_MATH_DEFINES)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -539,6 +537,12 @@ add_test(NAME context_test COMMAND rvegen_context_test)
 add_executable(rvegen_mesh_io_test tests/mesh_io_test.cpp)
 target_link_libraries(rvegen_mesh_io_test PRIVATE ${RVEGEN_LINK})
 add_test(NAME mesh_io_test COMMAND rvegen_mesh_io_test)
+
+if(MSVC)
+  # Expose M_PI in the tests that use it.
+  target_compile_definitions(rvegen_extra_types_smoke PRIVATE _USE_MATH_DEFINES)
+  target_compile_definitions(rvegen_mesh_io_test PRIVATE _USE_MATH_DEFINES)
+endif()
 
 add_executable(rvegen_mesh_transform_test tests/mesh_transform_test.cpp)
 target_link_libraries(rvegen_mesh_transform_test PRIVATE ${RVEGEN_LINK})

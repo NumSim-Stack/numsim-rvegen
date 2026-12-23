@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -676,6 +677,7 @@ void check_portable_bounds() {
   // (long long: 64 bits on every platform, long is 32 bits on Windows).
   rvegen::parameter_controller_t q;
   q.template insert<long long>("l").template add<rvegen::max_only<0LL>>();
+  q.template insert<long>("native_long").template add<rvegen::max_only<0L>>();
   q.template insert<int>("n").template add<rvegen::max_only<0>>();
   q.template insert<unsigned long long>("ull");
   json const k = rvegen::portable_schema_to_json(q);
@@ -683,6 +685,20 @@ void check_portable_bounds() {
     fail("long long max_only: " + k["l"].dump());
   if (k["n"].value("min", 0LL) != -2147483648LL || k["n"].value("max", 1) != 0)
     fail("int max_only: " + k["n"].dump());
+
+#if LONG_MAX > INT_MAX
+  if (k["native_long"].contains("min") || k["native_long"].value("max", 1) != 0)
+    fail("wide long max_only: " + k["native_long"].dump());
+  constexpr auto long_kind = "int64";
+#else
+  if (k["native_long"].value("min", 0L) != LONG_MIN ||
+      k["native_long"].value("max", 1) != 0)
+    fail("32-bit long max_only: " + k["native_long"].dump());
+  constexpr auto long_kind = "int";
+#endif
+  json const legacy = rvegen::schema_to_json(q);
+  if (legacy["native_long"].at("type") != long_kind)
+    fail("legacy long type: " + legacy["native_long"].dump());
 
   // A float limit is a bound the reader enforces: printed, accepted, and
   // refused beyond it.

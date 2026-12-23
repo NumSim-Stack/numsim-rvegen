@@ -790,7 +790,7 @@ void test_paths_and_verbose_lines() {
     write_tetrahedron(cwd_data / "tet.stl");
     lines l;
     rvegen::pipeline_options o;
-    o.input_dir = cfg_dir;   // has data/tet.stl, not paths_test_cwd_data/
+    o.input_dir = cfg_dir.generic_string();   // forward slashes even on Windows
     o.output_dir = out_dir;
     json old_style = cfg;
     old_style["shapes"][0]["mesh_path"] = "paths_test_cwd_data/tet.stl";
@@ -804,6 +804,8 @@ void test_paths_and_verbose_lines() {
     REQUIRE(rvegen::run_pipeline(old_style, l.log, o).shapes.size() == 3);
     REQUIRE(l.warn.size() == 1);
     REQUIRE(lines::has(l.warn, "exists relative to the working directory"));
+    REQUIRE(lines::has(l.warn, "was not found in '" +
+                                fs::path{cfg_dir}.make_preferred().string() + "'"));
     REQUIRE(lines::has(l.warn, "shapes[0] ('mesh_inclusion_input'): mesh_path"));
     // With the fallback on, a file that IS in input_dir still wins.
     l.warn.clear();

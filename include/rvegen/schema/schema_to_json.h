@@ -161,8 +161,9 @@ inline bool describe_if(schema_base_t const& base, char const* type_name,
 template <typename T>
 constexpr char const* legacy_integer_name() {
   if constexpr (std::is_same_v<T, int>) return "int";
-  else if constexpr (std::is_same_v<T, long> || std::is_same_v<T, long long>)
-    return "int64";
+  else if constexpr (std::is_same_v<T, long>)
+    return std::numeric_limits<long>::digits == 63 ? "int64" : "int";
+  else if constexpr (std::is_same_v<T, long long>) return "int64";
   else if constexpr (std::is_same_v<T, std::size_t>) return "size_t";
   else if constexpr (std::is_same_v<T, std::uint32_t>) return "uint32";
   else if constexpr (std::is_same_v<T, std::uint64_t>) return "uint64";
