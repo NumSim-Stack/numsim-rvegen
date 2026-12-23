@@ -56,7 +56,8 @@ the nominal ply height. The generator rejects a stack when the layer
 centres or the ply features cannot be resolved at their Z coordinates.
 A stack accepts up to 4096 layers, subject to tighter total limits of
 500000 shapes and 10000000 centreline points including possible periodic
-copies.
+copies. The CLI's `--check` option applies the stack and transformed-ply
+checks without writing any output files.
 
 The optional lists `layer_angles`, `layer_offsets_x` and `layer_offsets_y`
 each take one entry per ply, from bottom to top. Omitted lists supply

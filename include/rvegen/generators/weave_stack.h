@@ -234,7 +234,8 @@ void validate_weave_stack_fit(
 template <typename T, typename MakeWeave, typename MakeTow>
 [[nodiscard]] typename weave_generator<T>::shape_vector
 build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
-                  cancel_fn const* cancel, MakeWeave make_weave, MakeTow make_tow) {
+                  cancel_fn const* cancel, bool check_only,
+                  MakeWeave make_weave, MakeTow make_tow) {
   const T amplitude = h.template get<T>("amplitude");
   const T yarn_radius = h.template get<T>("yarn_radius");
   const T half_section = std::max(yarn_radius, h.template get<T>("yarn_thickness") / T{2});
@@ -244,6 +245,7 @@ build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
   const auto& first = layers.front();
   const bool unchanged = layers.size() == 1 && first.quarter_turns == 0 &&
                          first.offset == std::array<T, 2>{};
+  if (unchanged && check_only) return {};
   // Keep the source crimp near the origin while building transformed
   // plies. A large global Lz/2 can round away its small z displacements.
   const T local_height = unchanged ? box[2]
@@ -294,6 +296,7 @@ build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
   }
   if (unchanged) return std::move(plies[0]);
   if (box.is_3d()) validate_weave_stack_fit(layout, plies, local_height);
+  if (check_only) return {};
 
   shapes out;
   out.reserve(budget.shapes / images);

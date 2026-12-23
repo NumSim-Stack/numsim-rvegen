@@ -44,6 +44,10 @@ public:
   // seed from it unless they have an explicit override of their own.
   virtual void set_pipeline_seed(std::uint64_t /*seed*/) {}
 
+  // Check domain-dependent parameters for config validation. Implementations
+  // can inspect representative geometry before the pipeline places shapes.
+  virtual void validate(domain<T> const& /*domain_box*/) const {}
+
   // What the last compute() has to say about how the result came about (a
   // backend it chose, for example), one line each; the pipeline prints
   // them after the shape count.

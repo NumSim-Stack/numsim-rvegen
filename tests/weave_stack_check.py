@@ -35,7 +35,7 @@ def check(rvegen, work):
             assert field["type"] == "list[double]" and field["optional"]
             assert not field["sweepable"]
 
-    def run(generator, *, box=BOX, phases=False, error=None):
+    def run(generator, *, box=BOX, phases=False, error=None, check_only=False):
         config = {
             "domain_box": box, "generator": generator,
             "postprocess": [
@@ -47,15 +47,17 @@ def check(rvegen, work):
         if phases:
             config["phases"] = [{"name": "warp"}, {"name": "weft"}]
         source.write_text(json.dumps(config))
-        result = subprocess.run(
-            [rvegen, "--quiet", "--output-dir", str(work), str(source)],
-            capture_output=True, text=True,
-        )
+        command = [rvegen, "--quiet", "--output-dir", str(work), str(source)]
+        if check_only:
+            command.insert(1, "--check")
+        result = subprocess.run(command, capture_output=True, text=True)
         output = result.stdout + result.stderr
         if error is not None:
             assert result.returncode != 0 and error in output, output
             return
         assert result.returncode == 0, output
+        if check_only:
+            return
         entities = json.loads((work / "model.json").read_text())["entities"]
         grid = [int(line) for line in (work / "grid.vox").read_text().splitlines()
                 if line.strip() and not line.startswith("#")]
@@ -131,6 +133,19 @@ def check(rvegen, work):
     ]:
         run(stack | changes, error=error)
 
+    # Workbench calls --check before a run. Domain-dependent layer
+    # errors must be reported there, without writing geometry or voxels.
+    for changes, error in [
+        ({"layer_spacing": 0.1}, "ply height"),
+        ({"layer_spacing": 0.24}, "periodic neighbour"),
+        ({"layer_angles": [0, 45, 0]}, "multiples of 90"),
+    ]:
+        run(stack | changes, error=error, check_only=True)
+    (work / "model.json").unlink()
+    (work / "grid.vox").unlink()
+    run(shifted, check_only=True)
+    assert not (work / "model.json").exists() and not (work / "grid.vox").exists()
+
     # Touching plies remain valid when global Z rounding is larger than
     # local crimp rounding. These centres are still readily discernible.
     run(ROUND | {"amplitude": 0.05, "yarn_radius": 0.025, "n_layers": 2,
@@ -155,8 +170,9 @@ def check(rvegen, work):
         "n_fibres_per_tow": 19, "fibre_radius_factor": 0.15,
     }
     run(tight_tow, box=[1.0, 1.0, 0.21])
-    run(tight_tow | {"layer_angles": [180]}, box=[1.0, 1.0, 0.21],
-        error="layer geometry leaves the cell")
+    for check_only in [False, True]:
+        run(tight_tow | {"layer_angles": [180]}, box=[1.0, 1.0, 0.21],
+            error="layer geometry leaves the cell", check_only=check_only)
 
     flat2d = ROUND | {"amplitude": 0.0}
     run(flat2d | {"n_layers": 2}, box=BOX[:2], error="2D domain")

@@ -155,15 +155,24 @@ public:
     return s;
   }
 
+  void validate(domain<T> const& domain_box) const override {
+    (void)stack(domain_box, nullptr, true);
+  }
+
 protected:
   [[nodiscard]] typename deterministic_generator<T>::shape_vector
   build(domain<T> const& domain_box) const override {
-    return detail::build_weave_stack<T>(_handler, domain_box, this->cancel(),
+    return stack(domain_box, this->cancel(), false);
+  }
+
+private:
+  [[nodiscard]] typename deterministic_generator<T>::shape_vector
+  stack(domain<T> const& domain_box, cancel_fn const* cancel, bool check_only) const {
+    return detail::build_weave_stack<T>(_handler, domain_box, cancel, check_only,
       [this](domain<T> const& box) { return detail::make_weave<T>(_handler, box); },
       [](weave_generator<T> const&) { return std::optional<tow_weave_generator<T>>{}; });
   }
 
-private:
   parameter_handler_t _handler;
 };
 
@@ -189,15 +198,24 @@ public:
     return s;
   }
 
+  void validate(domain<T> const& domain_box) const override {
+    (void)stack(domain_box, nullptr, true);
+  }
+
 protected:
   [[nodiscard]] typename deterministic_generator<T>::shape_vector
   build(domain<T> const& domain_box) const override {
-    return detail::build_weave_stack<T>(_handler, domain_box, this->cancel(),
+    return stack(domain_box, this->cancel(), false);
+  }
+
+private:
+  [[nodiscard]] typename deterministic_generator<T>::shape_vector
+  stack(domain<T> const& domain_box, cancel_fn const* cancel, bool check_only) const {
+    return detail::build_weave_stack<T>(_handler, domain_box, cancel, check_only,
       [this](domain<T> const& box) { return detail::make_weave<T>(_handler, box); },
       [this](weave_generator<T> const& weave) { return make_tow(weave); });
   }
 
-private:
   [[nodiscard]] tow_weave_generator<T>
   make_tow(weave_generator<T> weave) const {
     const auto n_fibres = _handler.template get<std::size_t>("n_fibres_per_tow");
