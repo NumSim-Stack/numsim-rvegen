@@ -116,6 +116,7 @@ public:
     };
     constexpr std::size_t palette_size = std::size(palette);
 
+    unrendered_shape_warnings warnings{log, "svg_writer"};
     std::size_t idx = 0;
     for (auto const& shape : shapes) {
       auto const* raw = shape.get();
@@ -166,8 +167,7 @@ public:
             << "stroke=\"#222\" stroke-width=\"" << stroke_w << "\"/>\n";
       } else {
         // 2D writer: 3D / unknown shapes cannot be drawn. Warn once per type.
-        warn_unrendered_once(log, *raw, "svg_writer",
-                             "the 2D writer cannot draw a 3D shape; use svg_3d or three_js");
+        warnings.warn_once(*raw, "the 2D writer cannot draw a 3D shape; use svg_3d or three_js");
         out << "  <!-- (skipped 3D / unsupported shape) -->\n";
       }
       ++idx;

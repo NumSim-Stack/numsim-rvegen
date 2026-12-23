@@ -140,8 +140,8 @@ void test_tube_mitred_bends_keep_volume() {
 
 // The warnings a writer sends to its log, one line each.
 template <typename Writer>
-std::string warnings_of(Writer w, shapes_t const& s, rvegen::domain<double> const& box,
-                        std::ostream& out) {
+std::string warnings_of(Writer const& w, shapes_t const& s,
+                        rvegen::domain<double> const& box, std::ostream& out) {
   std::string text;
   numsim::log::logger log;
   log.add_sink([&](numsim::log::record const& r) {
@@ -154,7 +154,6 @@ std::string warnings_of(Writer w, shapes_t const& s, rvegen::domain<double> cons
 void test_2d_writer_message_for_3d_shape_and_large_output_warning() {
   shapes_t s;
   s.emplace_back(std::make_unique<rvegen::sphere<double>>(0.5, 0.5, 0.5, 0.1));
-  rvegen::reset_unrendered_warnings();
   std::ostringstream o;
   std::ostringstream eb{warnings_of(rvegen::svg_writer<double>{}, s, {1, 1, 0}, o)};
   REQUIRE(eb.str().find("2D writer cannot draw a 3D shape") != std::string::npos);
@@ -246,7 +245,6 @@ void test_tube_rendered_via_dispatcher() {
   // An empty context of its own: the writers install the built-ins there.
   rvegen::context<double> ctx{rvegen::context<double>::empty};
   rvegen::context_scope scope{ctx};
-  rvegen::reset_unrendered_warnings();
   shapes_t shapes;
   shapes.emplace_back(std::make_unique<rvegen::polyline_tube<double>>(
       std::vector<std::array<double, 3>>{{0.1, 0.5, 0.5}, {0.9, 0.5, 0.5}},
@@ -280,18 +278,27 @@ void test_unrenderable_shape_warns_once() {
   rvegen::context_scope scope{ctx};
   auto& d = ctx.meshes();
   d.register_shape<rvegen::sphere<double>>();
-  rvegen::reset_unrendered_warnings();
 
   shapes_t shapes;
   shapes.emplace_back(std::make_unique<dummy_shape>());
   shapes.emplace_back(std::make_unique<dummy_shape>());
 
   std::ostringstream o;
-  const auto after3js = warnings_of(rvegen::three_js_writer<double>{}, shapes, {1, 1, 1}, o) +
-                        warnings_of(rvegen::three_js_writer<double>{}, shapes, {1, 1, 1}, o);
-  const auto svg3d = warnings_of(rvegen::svg_3d_writer<double>{600, ""}, shapes, {1, 1, 1}, o);
+  const rvegen::three_js_writer<double> writer;
+  writer.write(o, shapes, {1, 1, 1}, silent_log);
 
-  REQUIRE(count_of(after3js, "three_js_writer: skipping") == 1);  // once/type
+  numsim::log::logger log;
+  std::size_t warnings = 0;
+  log.add_sink([&](numsim::log::record const& r) {
+    if (r.kind == "diagnostic" && r.fields.value("code", "") == "rve.unrendered_shape")
+      ++warnings;
+  });
+  writer.write(o, shapes, {1, 1, 1}, log);
+  REQUIRE(warnings == 1);
+  writer.write(o, shapes, {1, 1, 1}, log);
+  REQUIRE(warnings == 2);
+
+  const auto svg3d = warnings_of(rvegen::svg_3d_writer<double>{600, ""}, shapes, {1, 1, 1}, o);
   REQUIRE(count_of(svg3d, "svg_3d_writer: skipping") == 1);
 
   // 2D writer: a sphere is dropped with a warning too.
@@ -331,7 +338,6 @@ void test_custom_registration_keeps_builtins() {
   rvegen::context<double> ctx{rvegen::context<double>::empty};
   rvegen::context_scope scope{ctx};
   auto& d = ctx.meshes();
-  rvegen::reset_unrendered_warnings();
   // Host registers only one shape; the tube must still be meshed.
   d.register_shape<rvegen::sphere<double>>();
   shapes_t shapes;
@@ -347,7 +353,6 @@ void test_warning_uses_readable_type_name() {
   // An empty context of its own: the writers install the built-ins there.
   rvegen::context<double> ctx{rvegen::context<double>::empty};
   rvegen::context_scope scope{ctx};
-  rvegen::reset_unrendered_warnings();
   shapes_t shapes;
   shapes.emplace_back(std::make_unique<dummy_shape>());
   std::ostringstream js;
@@ -363,6 +368,7 @@ void test_concurrent_writers_auto_register() {
   rvegen::context<double> ctx{rvegen::context<double>::empty};
   std::vector<std::thread> th;
   std::atomic<int> bad{0};
+  const rvegen::three_js_writer<double> writer;
   for (int i = 0; i < 8; ++i) {
     th.emplace_back([&] {
       rvegen::context_scope scope{ctx};
@@ -371,9 +377,12 @@ void test_concurrent_writers_auto_register() {
         s.emplace_back(std::make_unique<rvegen::polyline_tube<double>>(
             std::vector<std::array<double, 3>>{{0.1, 0.5, 0.5}, {0.9, 0.5, 0.5}},
             0.05));
+        s.emplace_back(std::make_unique<dummy_shape>());
         std::ostringstream js;
-        rvegen::three_js_writer<double>{}.write(js, s, {1, 1, 1}, silent_log);
-        if (js.str().find("{ colour: ") == std::string::npos) ++bad;
+        const auto warnings = warnings_of(writer, s, {1, 1, 1}, js);
+        if (js.str().find("{ colour: ") == std::string::npos ||
+            count_of(warnings, "three_js_writer: skipping") != 1)
+          ++bad;
       }
     });
   }

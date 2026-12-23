@@ -1,12 +1,10 @@
 #pragma once
 
 // Shared "render through mesh_dispatcher or warn" helper for the 3D writers
-// (three_js_writer, svg_3d_writer) and the 2D svg_writer.
+// (three_js_writer, svg_3d_writer, geometry_model_writer) and the 2D svg_writer.
 //
 // Policy for shapes a writer cannot show: emit ONE warning to the log per
-// (writer, concrete shape type) per process and skip the shape. Never throw
-// (a post-process must not abort a run over a cosmetic output) and never drop
-// silently. `reset_unrendered_warnings()` re-arms the warnings (tests).
+// concrete shape type per writer run and skip the shape.
 
 #include <cstddef>
 #include <cstdlib>
@@ -14,12 +12,10 @@
 #if defined(__GNUC__) || defined(__clang__)
 #include <cxxabi.h>
 #endif
-#include <mutex>
 #include <set>
 #include <string>
 #include <typeindex>
 #include <typeinfo>
-#include <utility>
 
 #include "../run_log.h"
 #include "../shapes/shape_base.h"
@@ -40,39 +36,32 @@ inline std::string readable_type_name(std::type_info const& ti) {
 #endif
   return ti.name();
 }
-
-struct unrendered_registry {
-  std::mutex mtx;
-  std::set<std::pair<std::string, std::type_index>> seen;
-  static unrendered_registry& instance() {
-    static unrendered_registry r;
-    return r;
-  }
-};
 } // namespace detail
 
-inline void reset_unrendered_warnings() {
-  auto& r = detail::unrendered_registry::instance();
-  std::lock_guard<std::mutex> lk{r.mtx};
-  r.seen.clear();
-}
+// Keep one of these local to each writer invocation.
+class unrendered_shape_warnings {
+public:
+  unrendered_shape_warnings(numsim::log::logger& log, char const* writer_name)
+      : _log{log}, _writer_name{writer_name} {}
 
-// Warn (once per writer + dynamic type) that `shape` is not rendered.
-template <typename T>
-inline void warn_unrendered_once(numsim::log::logger& log, shape_base<T> const& shape,
-                                 char const* writer_name,
-                                 char const* reason =
-                                     "no mesh registered / not drawable") {
-  auto& r = detail::unrendered_registry::instance();
-  std::lock_guard<std::mutex> lk{r.mtx};
-  if (!r.seen.emplace(writer_name, std::type_index{typeid(shape)}).second) return;
-  log.emit(numsim::log::core::diagnostic{
-      numsim::log::level::warning, "rve.unrendered_shape",
-      std::string{writer_name} + ": skipping unsupported shape type '" +
-          detail::readable_type_name(typeid(shape)) + "' (" + reason +
-          "); further shapes of this type are skipped silently",
-      ""});
-}
+  template <typename T>
+  void warn_once(shape_base<T> const& shape,
+                 char const* reason = "no mesh registered / not drawable") {
+    auto const& type = typeid(shape);
+    if (!_seen.emplace(type).second) return;
+    _log.emit(numsim::log::core::diagnostic{
+        numsim::log::level::warning, "rve.unrendered_shape",
+        std::string{_writer_name} + ": skipping unsupported shape type '" +
+            detail::readable_type_name(type) + "' (" + reason +
+            ")",
+        ""});
+  }
+
+private:
+  numsim::log::logger& _log;
+  std::string _writer_name;
+  std::set<std::type_index> _seen;
+};
 
 // Warn that a writer was handed a very large number of shapes (call once
 // per writer run). `bytes_per_shape` is the measured output size.
@@ -96,7 +85,7 @@ inline void warn_large_output(numsim::log::logger& log, char const* writer_name,
 // shape cannot be meshed.
 template <typename T>
 [[nodiscard]] inline triangle_mesh<T>
-mesh_or_warn(numsim::log::logger& log, shape_base<T> const& shape, char const* writer_name) {
+mesh_or_warn(shape_base<T> const& shape, unrendered_shape_warnings& warnings) {
   auto& d = mesh_dispatcher<T>::current();
   // Nobody else populates the default dispatcher in library code; if the
   // host app has no conversion for this shape, install any missing
@@ -109,8 +98,29 @@ mesh_or_warn(numsim::log::logger& log, shape_base<T> const& shape, char const* w
   d.refresh_if([&](mesh_dispatcher<T> const& m) { return !m.handles(shape); },
                [](mesh_dispatcher<T>& m) { register_missing_meshes<T>(m); });
   auto m = d.locked_call(shape);
-  if (m.empty()) warn_unrendered_once(log, shape, writer_name);
+  if (m.empty()) warnings.warn_once(shape);
   return m;
+}
+
+// Legacy single-shape calls form independent runs. Multi-shape callers
+// share an unrendered_shape_warnings instance for the duration of a write.
+[[deprecated("Warning state is local to each writer invocation")]]
+inline void reset_unrendered_warnings() {}
+
+template <typename T>
+[[deprecated("Use unrendered_shape_warnings::warn_once for a sequence of shapes")]]
+inline void warn_unrendered_once(numsim::log::logger& log, shape_base<T> const& shape,
+                                 char const* writer_name,
+                                 char const* reason = "no mesh registered / not drawable") {
+  unrendered_shape_warnings{log, writer_name}.warn_once(shape, reason);
+}
+
+// Convenience overload for callers meshing one shape.
+template <typename T>
+[[nodiscard]] inline triangle_mesh<T>
+mesh_or_warn(numsim::log::logger& log, shape_base<T> const& shape, char const* writer_name) {
+  unrendered_shape_warnings warnings{log, writer_name};
+  return mesh_or_warn(shape, warnings);
 }
 
 } // namespace rvegen

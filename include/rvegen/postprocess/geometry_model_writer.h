@@ -68,6 +68,7 @@ public:
       if (shapes[i] && shapes[i]->is_primary() && shapes[i]->inclusion_id())
         primary_of.try_emplace(*shapes[i]->inclusion_id(), i + 1);
 
+    unrendered_shape_warnings warnings{log, "geometry_model"};
     for (std::size_t i = 0; i < shapes.size(); ++i) {
       auto const* s = shapes[i].get();
       if (!s) continue;
@@ -109,7 +110,7 @@ public:
         e["center"] = s->get_middle_point();
         e["size"] = {rectangle_shape->width(), rectangle_shape->height(), T{0}};
       } else {
-        auto mesh = mesh_or_warn(log, *s, "geometry_model");
+        auto mesh = mesh_or_warn(*s, warnings);
         if (mesh.empty()) continue;
         e["kind"] = "mesh";
         e["center"] = s->get_middle_point();
