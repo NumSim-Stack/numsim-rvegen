@@ -50,9 +50,13 @@ The nominal ply height is `H = 2 * (amplitude + h)`, where `h` is the
 round yarn radius or half the flat yarn thickness. For more than one ply,
 require `s >= H` and `(n_layers - 1) * s + H <= Lz`. The second rule also
 leaves room between the top ply and the bottom ply in the next periodic
-cell. The generator checks the actual fibre extents as well. A stack
-accepts up to 4096 layers, subject to tighter total limits of 500000 shapes
-and 10000000 centreline points including possible periodic copies.
+cell. A stack or transformed single ply must also fit its actual fibre
+extents. Mitred fibres in a round tow can require more clearance than
+the nominal ply height. The generator rejects a stack when the layer
+centres or the ply features cannot be resolved at their Z coordinates.
+A stack accepts up to 4096 layers, subject to tighter total limits of
+500000 shapes and 10000000 centreline points including possible periodic
+copies.
 
 The optional lists `layer_angles`, `layer_offsets_x` and `layer_offsets_y`
 each take one entry per ply, from bottom to top. Omitted lists supply

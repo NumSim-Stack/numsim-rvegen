@@ -37,7 +37,8 @@ template <typename T>
 
 template <typename T>
 [[nodiscard]] std::vector<weave_layer<T>>
-read_weave_layers(parameter_handler_t const& h, domain<T> const& box) {
+read_weave_layers(parameter_handler_t const& h, domain<T> const& box,
+                  long double ply_height) {
   const auto count = h.template get<std::size_t>("n_layers");
   if (count < 1 || count > max_weave_layers)
     throw std::runtime_error{"weave: n_layers must be between 1 and " +
@@ -69,15 +70,10 @@ read_weave_layers(parameter_handler_t const& h, domain<T> const& box) {
   std::vector<weave_layer<T>> layers;
   layers.reserve(count);
   if (count > 1) {
-    const long double amplitude = h.template get<T>("amplitude");
-    const long double section_height = std::max(
-        2 * static_cast<long double>(h.template get<T>("yarn_radius")),
-        static_cast<long double>(h.template get<T>("yarn_thickness")));
-    const long double height = 2 * amplitude + section_height;
-    const long double tolerance = 16 * std::numeric_limits<T>::epsilon() * height;
-    if (height > spacing + tolerance)
+    const long double tolerance = 16 * std::numeric_limits<T>::epsilon() * ply_height;
+    if (ply_height > spacing + tolerance)
       throw std::runtime_error{"weave: layer_spacing is smaller than the ply height"};
-    if (height > lz - span + tolerance)
+    if (ply_height > lz - span + tolerance)
       throw std::runtime_error{
           "weave: stack exceeds the cell thickness or overlaps its periodic neighbour"};
   }
@@ -88,6 +84,8 @@ read_weave_layers(parameter_handler_t const& h, domain<T> const& box) {
       throw std::runtime_error{"weave: layer offsets must be finite"};
     const auto angle = static_cast<int>(periodic_coordinate(angles[i], 360.0));
     const auto z = static_cast<T>((lz - span) / 2 + i * spacing);
+    if (!layers.empty() && z <= layers.back().z)
+      throw std::runtime_error{"weave: layer centres are indistinguishable at this Z resolution"};
     layers.push_back({angle / 90, {
       periodic_coordinate(static_cast<T>(periodic_coordinate(x[i], double(box[0]))), box[0]),
       periodic_coordinate(static_cast<T>(periodic_coordinate(y[i], double(box[1]))), box[1])}, z});
@@ -111,7 +109,7 @@ rotate_weave_point(std::array<T, 3> p, int turns, domain<T> const& box) {
 template <typename T>
 [[nodiscard]] std::unique_ptr<shape_base<T>>
 place_weave_shape(shape_base<T> const& source, weave_layer<T> const& layer,
-                  domain<T> const& box) {
+                  domain<T> const& box, T local_center_z) {
   const auto mid = rotate_weave_point(source.get_middle_point(), layer.quarter_turns, box);
   std::array<T, 2> shift = layer.offset;
   for (std::size_t axis = 0; axis < shift.size(); ++axis) {
@@ -122,7 +120,7 @@ place_weave_shape(shape_base<T> const& source, weave_layer<T> const& layer,
   auto place = [&](std::array<T, 3> p) {
     p = rotate_weave_point(p, layer.quarter_turns, box);
     return std::array<T, 3>{p[0] + shift[0], p[1] + shift[1],
-                            p[2] - box[2] / T{2} + layer.z};
+                            p[2] - local_center_z + layer.z};
   };
 
   std::unique_ptr<shape_base<T>> placed;
@@ -193,10 +191,34 @@ template <typename T, typename MakeWeave, typename MakeTow>
 [[nodiscard]] typename weave_generator<T>::shape_vector
 build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
                   cancel_fn const* cancel, MakeWeave make_weave, MakeTow make_tow) {
-  const auto layers = read_weave_layers(h, box);
+  const T amplitude = h.template get<T>("amplitude");
+  const T yarn_radius = h.template get<T>("yarn_radius");
+  const T half_section = std::max(yarn_radius, h.template get<T>("yarn_thickness") / T{2});
+  const long double ply_height = 2 * (static_cast<long double>(amplitude) + half_section);
+  const auto layers = read_weave_layers(h, box, ply_height);
   const auto& first = layers.front();
   const bool unchanged = layers.size() == 1 && first.quarter_turns == 0 &&
                          first.offset == std::array<T, 2>{};
+  // Keep the source crimp near the origin while building transformed
+  // plies. A large global Lz/2 can round away its small z displacements.
+  const T local_height = unchanged ? box[2]
+      : std::min(box[2], T{2} * (amplitude + half_section));
+  if (!unchanged && box.is_3d()) {
+    T feature = std::min(amplitude, half_section);
+    if (h.contains("fibre_radius")) {
+      const T fibre_radius = yarn_radius > T{0}
+          ? yarn_radius * h.template get<T>("fibre_radius_factor")
+          : h.template get<T>("fibre_radius");
+      feature = std::min(feature, fibre_radius);
+    }
+    const T last_z = layers.back().z;
+    const T coordinate_step = std::nextafter(last_z, std::numeric_limits<T>::infinity()) - last_z;
+    // Leave room for crimp and cross-section geometry after adding a
+    // global centre. Using a tolerance proportional to Lz would hide
+    // overlaps when an otherwise thin stack sits far from the origin.
+    if (feature > T{0} && coordinate_step > feature / T{32})
+      throw std::runtime_error{"weave: Z resolution is too coarse for the ply geometry"};
+  }
   const std::size_t images = unchanged ? 1 : 9;
   std::array<std::size_t, 2> layer_counts{};
   for (auto const& layer : layers) ++layer_counts[layer.quarter_turns % 2];
@@ -209,7 +231,7 @@ build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
   for (std::size_t parity = 0; parity < plies.size(); ++parity) {
     if (layer_counts[parity] == 0) continue;
     poll_cancel(cancel);
-    const domain<T> local{box[parity], box[1 - parity], box[2]};
+    const domain<T> local{box[parity], box[1 - parity], local_height};
     auto& weave = weaves[parity].emplace(make_weave(local));
     // A flat tow packs against its base weave, so bound the base before
     // constructing it as well as bounding the final expanded fibre count.
@@ -229,14 +251,14 @@ build_weave_stack(parameter_handler_t const& h, domain<T> const& box,
 
   shapes out;
   out.reserve(budget.shapes / images);
-  const T tolerance = T{16} * std::numeric_limits<T>::epsilon() * box[2];
+  const T tolerance = T{16} * std::numeric_limits<T>::epsilon() * local_height;
   T first_bottom{}, last_top{};
   for (std::size_t i = 0; i < layers.size(); ++i) {
     auto const& layer = layers[i];
     T bottom = box[2], top = T{0};
     for (auto const& source : plies[layer.quarter_turns % 2]) {
       poll_cancel(cancel);
-      auto placed = place_weave_shape(*source, layer, box);
+      auto placed = place_weave_shape(*source, layer, box, local_height / T{2});
       placed->info().set("layer_index", i);
       placed->info().set("layer_center_z", layer.z);
       placed->info().set("layer_angle", layer.quarter_turns * 90);

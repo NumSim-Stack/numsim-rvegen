@@ -131,6 +131,26 @@ def check(rvegen, work):
     ]:
         run(stack | changes, error=error)
 
+    # The centres or the crimp can vanish in a box that is much taller
+    # than the plies. Test both lost centres and insufficient resolution
+    # with centres still distinct.
+    tall = [*BOX[:2], 1e16]
+    run(ROUND | {"n_layers": 2, "layer_spacing": 0.2},
+        box=tall, error="Z resolution")
+    run(ROUND | {"n_layers": 2, "layer_spacing": 100.0},
+        box=tall, error="Z resolution")
+    run(ROUND | {"layer_angles": [90]}, box=tall, error="Z resolution")
+
+    # The legacy one-ply tow output keeps its existing fit behaviour.
+    # A transformed ply checks the bounds of the fibres after mitring.
+    tight_tow = ROUND | {
+        "type": "tow_weave", "yarn_radius": 0.025, "amplitude": 0.08,
+        "n_fibres_per_tow": 19, "fibre_radius_factor": 0.15,
+    }
+    run(tight_tow, box=[1.0, 1.0, 0.21])
+    run(tight_tow | {"layer_angles": [180]}, box=[1.0, 1.0, 0.21],
+        error="layer geometry overlaps or leaves the cell")
+
     flat2d = ROUND | {"amplitude": 0.0}
     run(flat2d | {"n_layers": 2}, box=BOX[:2], error="2D domain")
     run(flat2d | {"layer_spacing": 0.1}, box=BOX[:2], error="2D domain")
