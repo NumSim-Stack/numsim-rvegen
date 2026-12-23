@@ -57,6 +57,8 @@ NOT_SET = {
     VORONOI: {"seed", "orientation_seed", "grain_diameter_mean",
               "grain_diameter_sigma", "grain_size_tolerance",
               "grain_size_max_iterations"},
+    # Automatic ply spacing is Lz/n_layers, only known for a concrete cell.
+    "include/rvegen/generators/weave_stack.h": {"layer_spacing"},
     # mesh_path or its alias stl_path, whichever is given.
     "include/rvegen/inputs/mesh_inclusion_input.h": {"mesh_path"},
     # nz: 0 is outside its range, a 3D run needs it; periodic: follow the

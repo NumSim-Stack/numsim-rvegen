@@ -33,3 +33,67 @@ other. Real fabrics have flat yarns. Give `weave` a
 - Flat yarns are `swept_yarn` shapes: voxel, VTK and viewer output and the
   statistics take them; the gmsh writer does not (as for round yarns).
   Round-yarn configs give what they always gave.
+
+## Stacking plies
+
+Set `n_layers` on either `weave` or `tow_weave` to repeat the interlacing
+through the thickness. Each ply has the same yarn counts, cross sections,
+amplitude and warp and weft phase assignments. The default is one ply.
+A 2D cell requires one ply.
+
+In a 3D cell of height `Lz`, layer centres are equally spaced and centred
+around `Lz / 2`. The centre-to-centre distance `s` defaults to
+`Lz / n_layers`. Set `layer_spacing` to give a positive distance in domain
+length units. A single ply stays at `Lz / 2`.
+
+The nominal ply height is `H = 2 * (amplitude + h)`, where `h` is the
+round yarn radius or half the flat yarn thickness. For more than one ply,
+require `s >= H` and `(n_layers - 1) * s + H <= Lz`. The second rule also
+leaves room between the top ply and the bottom ply in the next periodic
+cell. A stack or transformed single ply must also fit its actual fibre
+extents. Mitred fibres in a round tow can require more clearance than
+the nominal ply height. The generator rejects a stack when the layer
+centres or the ply features cannot be resolved at their Z coordinates.
+A stack accepts up to 4096 layers, subject to tighter total limits of
+500000 shapes and 10000000 centreline points including possible periodic
+copies. The CLI's `--check` option applies the stack and transformed-ply
+checks without writing any output files.
+
+The optional lists `layer_angles`, `layer_offsets_x` and `layer_offsets_y`
+each take one entry per ply, from bottom to top. Omitted lists supply
+zeros. Angles are counterclockwise about the cell centre in degrees, in
+multiples of 90. For 90° and 270° in a rectangular cell, the ply is built
+with exchanged local X and Y cell lengths, so each yarn runs a full
+period along its rotated axis. Offsets translate the rotated ply in global
+X and Y, in domain length units, and are reduced modulo the corresponding
+cell length. Numeric sweeps support `n_layers` and `layer_spacing`. Any
+explicit lists must match the layer count of each run.
+
+This configuration produces two plies at `z = 0.1` and `z = 0.3`.
+
+```json
+{
+  "domain_box": [1.0, 1.0, 0.4],
+  "generator": {
+    "type": "weave",
+    "n_warp_yarns": 2,
+    "n_weft_yarns": 4,
+    "yarn_radius": 0.02,
+    "amplitude": 0.05,
+    "n_layers": 2,
+    "layer_angles": [0, 90],
+    "layer_offsets_x": [0, 0.125]
+  },
+  "postprocess": [
+    {"type": "geometry_model", "output_path": "stack.json"},
+    {"type": "voxel", "output_path": "stack.vox",
+     "nx": 64, "ny": 64, "nz": 32, "min_voxels_per_feature": 0}
+  ]
+}
+```
+
+For stacks and transformed plies, geometry JSON entities carry
+`metadata.layer_index` (zero-based), `layer_center_z`, `layer_angle`,
+`layer_offset_x` and `layer_offset_y`. Periodic pieces share their primary
+entity's group ID and layer metadata. The voxel output uses the same group
+IDs when no phases are configured.

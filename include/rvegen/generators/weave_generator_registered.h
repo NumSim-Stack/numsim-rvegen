@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -21,6 +22,7 @@
 #include "deterministic_generator.h"
 #include "tow_weave_generator.h"
 #include "weave_generator.h"
+#include "weave_stack.h"
 
 namespace rvegen {
 
@@ -54,9 +56,22 @@ template <typename T>
   return s;
 }
 
-// Optional knobs shared by both adapters (the handler always carries
-// them: optional<> stores the default).
-inline void add_weave_optionals(parameter_controller_t& s) {
+// Shared optional fields. insert() leaves omitted keys out of the handler
+// so the stack can derive its defaults from the cell and layer count.
+template <typename T>
+void add_weave_optionals(parameter_controller_t& s) {
+  s.template optional<std::size_t>("n_layers", std::size_t{1})
+      .template add<numsim_core::range<std::size_t{1}, max_weave_layers>>()
+      .template add<numsim_core::description_label<"number of woven plies through z (default 1; 2D requires 1); the stack is centred at Lz/2 and each gap, including the periodic gap, must fit a ply">>();
+  s.template insert<T>("layer_spacing")
+      .template add<parameter_metadata>(parameter_hints{.exclusive_min = 0.0})
+      .template add<numsim_core::description_label<"optional centre-to-centre distance along z in domain length units (3D, > 0); defaults to Lz/n_layers">>();
+  s.template insert<std::vector<double>>("layer_angles")
+      .template add<numsim_core::description_label<"counterclockwise angles about +z in degrees, one per layer from bottom to top; multiples of 90 only, default all zero">>();
+  s.template insert<std::vector<double>>("layer_offsets_x")
+      .template add<numsim_core::description_label<"periodic translations along global x in domain length units, one per layer from bottom to top; reduced modulo Lx, default all zero">>();
+  s.template insert<std::vector<double>>("layer_offsets_y")
+      .template add<numsim_core::description_label<"periodic translations along global y in domain length units, one per layer from bottom to top; reduced modulo Ly, default all zero">>();
   s.template optional<std::size_t>("n_segments_per_yarn", std::size_t{32})
       .template add<min_only<std::size_t{2}>>()
       .template add<native_range_metadata>(std::size_t{2}, weave_generator<>::max_segments_per_yarn)
@@ -136,17 +151,28 @@ public:
 
   [[nodiscard]] static parameter_controller_t parameters() {
     auto s = detail::weave_required<T>();
-    detail::add_weave_optionals(s);
+    detail::add_weave_optionals<T>(s);
     return s;
+  }
+
+  void validate(domain<T> const& domain_box) const override {
+    (void)stack(domain_box, nullptr, true);
   }
 
 protected:
   [[nodiscard]] typename deterministic_generator<T>::shape_vector
   build(domain<T> const& domain_box) const override {
-    return detail::make_weave<T>(_handler, domain_box).build(this->cancel());
+    return stack(domain_box, this->cancel(), false);
   }
 
 private:
+  [[nodiscard]] typename deterministic_generator<T>::shape_vector
+  stack(domain<T> const& domain_box, cancel_fn const* cancel, bool check_only) const {
+    return detail::build_weave_stack<T>(_handler, domain_box, cancel, check_only,
+      [this](domain<T> const& box) { return detail::make_weave<T>(_handler, box); },
+      [](weave_generator<T> const&) { return std::optional<tow_weave_generator<T>>{}; });
+  }
+
   parameter_handler_t _handler;
 };
 
@@ -158,9 +184,9 @@ public:
 
   [[nodiscard]] static parameter_controller_t parameters() {
     auto s = detail::weave_required<T>();
-    detail::add_weave_optionals(s);
+    detail::add_weave_optionals<T>(s);
     s.template optional<std::size_t>("n_fibres_per_tow", std::size_t{0})
-        .template add<min_only<std::size_t{0}>>()
+        .template add<numsim_core::range<std::size_t{0}, tow_weave_generator<T>::max_fibres_per_yarn>>()
         .template add<numsim_core::description_label<"round yarns: fibres hex-packed into each yarn cross-section (count, >= 1; required for round yarns)">>();
     s.template optional<T>("fibre_radius_factor", T{0.2})
         .template add<numsim_core::description_label<"round yarns: fibre radius as a fraction of the yarn radius, in (0, 1) (default 0.2)">>();
@@ -172,10 +198,26 @@ public:
     return s;
   }
 
+  void validate(domain<T> const& domain_box) const override {
+    (void)stack(domain_box, nullptr, true);
+  }
+
 protected:
   [[nodiscard]] typename deterministic_generator<T>::shape_vector
   build(domain<T> const& domain_box) const override {
-    auto weave = detail::make_weave<T>(_handler, domain_box);
+    return stack(domain_box, this->cancel(), false);
+  }
+
+private:
+  [[nodiscard]] typename deterministic_generator<T>::shape_vector
+  stack(domain<T> const& domain_box, cancel_fn const* cancel, bool check_only) const {
+    return detail::build_weave_stack<T>(_handler, domain_box, cancel, check_only,
+      [this](domain<T> const& box) { return detail::make_weave<T>(_handler, box); },
+      [this](weave_generator<T> const& weave) { return make_tow(weave); });
+  }
+
+  [[nodiscard]] tow_weave_generator<T>
+  make_tow(weave_generator<T> weave) const {
     const auto n_fibres = _handler.template get<std::size_t>("n_fibres_per_tow");
     const T fibre_radius = _handler.template get<T>("fibre_radius");
     if (weave.section()) {
@@ -191,11 +233,10 @@ protected:
         throw std::runtime_error{
             "tow_weave: flat yarns (yarn_width, yarn_thickness) need "
             "fibre_radius"};
-      tow_weave_generator<T> g{
+      return tow_weave_generator<T>{
           std::move(weave),
           typename tow_weave_generator<T>::flat_tow{
               fibre_radius, _handler.template get<T>("fibre_fraction")}};
-      return g.build(this->cancel());
     }
     if (fibre_radius > T{0})
       throw std::runtime_error{
@@ -208,12 +249,10 @@ protected:
     if (n_fibres == 0)
       throw std::runtime_error{
           "tow_weave: n_fibres_per_tow (>= 1) is required for round yarns"};
-    tow_weave_generator<T> g{std::move(weave), n_fibres,
-                             _handler.template get<T>("fibre_radius_factor")};
-    return g.build(this->cancel());
+    return tow_weave_generator<T>{std::move(weave), n_fibres,
+                                  _handler.template get<T>("fibre_radius_factor")};
   }
 
-private:
   parameter_handler_t _handler;
 };
 

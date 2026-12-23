@@ -687,7 +687,13 @@ generate_impl(nlohmann::json const& given_config, numsim::log::logger& log,
         block_label("termination", config.at("termination")), opts,
         log, out.domain_box);
   }
-  if (check_only) return out;
+  if (check_only) {
+    if (det_gen)
+      with_context(block_label("generator", config.at("generator")), [&] {
+        det_gen->validate(out.domain_box);
+      });
+    return out;
+  }
 
   // The generator reports its progress to the log every 25 shapes; sinks
   // decide how often it is shown (the CLI's --log file throttles by time).
